@@ -946,6 +946,7 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("lcd", ["Retro LCD", "LCD retro", "LCD rétro", "LCD retrô"]),
+    ("outline", ["Outline", "Contorno", "Contour", "Contorno"]),
     ("drip", ["Drip", "Goteo", "Gouttes", "Gotejamento"]),
     (
         "drip_rate",

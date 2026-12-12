@@ -1,5 +1,6 @@
 //! More looks for the desktop clock: flip cards, neon, the time in words,
-//! rings, LED dots, an orbit, a big gradient and a retro LCD.
+//! rings, LED dots, an orbit, a big gradient, a retro LCD and hollow
+//! outlined numbers. Each draws its date in its own look too.
 
 use std::f32::consts::{PI, TAU};
 
@@ -27,6 +28,7 @@ pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) -> bool {
         "orbit" => orbit(ui, widget, r, main),
         "gradient" => gradient(ui, widget, r, main),
         "lcd" => lcd(ui, widget, r, main),
+        "outline" => outline(ui, widget, r, main),
         _ => return false,
     }
     true
@@ -209,12 +211,25 @@ fn flip(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         x += cw + if i % 2 == 1 { cw * 0.3 } else { cw * 0.08 };
     }
     if let Some(date) = date {
-        ui.p.text(
-            &date,
-            Rect::new(r.x, top + ch + date_h * 0.15, r.w, date_h),
-            TextStyle::new(date_h * 0.55).weight(500.0).center(),
-            ui.pal.on_surface_variant,
+        // On a strip of the same dark glass as the cards.
+        let style = TextStyle::new(date_h * 0.5).weight(600.0).center();
+        let (w, _) = ui.p.measure(&date, style);
+        let w = (w + date_h * 0.9).min(r.w);
+        let strip = Rect::new(
+            r.x + (r.w - w) / 2.0,
+            top + ch + date_h * 0.2,
+            w,
+            date_h * 0.75,
         );
+        let radius = strip.h * 0.3;
+        ui.p.rect_vgradient(
+            strip,
+            radius,
+            mix(Color::rgba(0.1, 0.1, 0.13, 0.5), main, 0.12),
+            mix(Color::rgba(0.03, 0.03, 0.05, 0.68), main, 0.06),
+        );
+        ui.p.outline(strip, radius, 1.0, white(0.1));
+        ui.p.text(&date, strip, style, mix(white(0.9), main, 0.12));
     }
 }
 
@@ -254,12 +269,22 @@ fn neon(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     }
     ui.p.text(&time, at, style, mix(main, white(1.0), 0.72));
     if let Some(date) = date {
-        ui.p.text(
-            &date,
-            Rect::new(r.x, at.bottom(), r.w, date_h),
-            TextStyle::new(date_h * 0.6).weight(600.0).center(),
-            ui.pal.tertiary,
-        );
+        let at = Rect::new(r.x, at.bottom(), r.w, date_h);
+        let size = date_h * 0.6;
+        let style = TextStyle::new(size).weight(600.0).center();
+        let tube = ui.pal.tertiary;
+        for (reach, alpha) in [(size * 0.12, 0.1), (size * 0.05, 0.2)] {
+            for k in 0..8 {
+                let a = k as f32 / 8.0 * TAU;
+                ui.p.text(
+                    &date,
+                    at.offset(a.cos() * reach, a.sin() * reach),
+                    style,
+                    tube.with_alpha(alpha),
+                );
+            }
+        }
+        ui.p.text(&date, at, style, mix(tube, white(1.0), 0.6));
     }
 }
 
@@ -471,8 +496,8 @@ fn rings(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
             ui.p.text(
                 &date,
                 Rect::new(x, top + size * 2.1, w, size * 0.45),
-                TextStyle::new(size * 0.3).weight(500.0),
-                p.on_surface_variant,
+                TextStyle::new(size * 0.3).weight(700.0),
+                p.tertiary,
             );
         }
     }
@@ -552,11 +577,17 @@ fn dots(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         }
     }
     if let Some(date) = date {
-        ui.p.text(
+        // Letters made of dots, like the digits.
+        let at = Rect::new(r.x, top + step * 7.3, r.w, date_h);
+        let style = TextStyle::new(date_h * 0.62).weight(800.0).center();
+        ui.p.text(&date, at, style, p.on_surface.with_alpha(0.06));
+        ui.p.text_outline(
             &date,
-            Rect::new(r.x, top + step * 7.3, r.w, date_h),
-            TextStyle::new(date_h * 0.55).weight(600.0).center(),
-            p.on_surface_variant,
+            at,
+            style,
+            (date_h * 0.06).clamp(1.2, 2.6),
+            p.on_surface,
+            true,
         );
     }
 }
@@ -613,8 +644,8 @@ fn orbit(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         ui.p.text(
             &date,
             Rect::new(r.x, r.y + size * 1.3, r.w, size),
-            TextStyle::new(size * 0.6).weight(500.0),
-            p.on_surface_variant,
+            TextStyle::new(size * 0.6).weight(600.0),
+            main,
         );
     }
 }
@@ -645,11 +676,12 @@ fn gradient(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         p.tertiary,
     );
     if let Some(date) = date {
-        ui.p.text(
+        ui.p.text_gradient(
             &date,
             Rect::new(r.x, at.bottom(), r.w, date_h),
-            TextStyle::new(date_h * 0.6).weight(500.0).center(),
-            p.on_surface_variant,
+            TextStyle::new(date_h * 0.6).weight(800.0).center(),
+            main,
+            p.tertiary,
         );
     }
 }
@@ -703,6 +735,38 @@ fn lcd(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
             small,
             main,
         );
+    }
+}
+
+// ---- outline -------------------------------------------------------------
+
+/// Hollow numbers: only their edges, in white, and the date the same way.
+fn outline(ui: &mut Ui, widget: &Widget, r: Rect, _main: Color) {
+    let c = ui.state.clock;
+    let time = time_text(ui, widget, &c);
+    let date = date(ui, widget, "dddd, d MMMM");
+    let date_h = if date.is_some() { r.h * 0.18 } else { 0.0 };
+    let size = (r.h * 0.62).min(r.w / (time.len() as f32 * 0.6));
+    let at = Rect::new(
+        r.x,
+        r.y + (r.h - date_h - size * 1.15) / 2.0,
+        r.w,
+        size * 1.15,
+    );
+    let style = TextStyle::new(size)
+        .weight(800.0)
+        .center()
+        .face(&widget.font);
+    let width = (size * 0.035).clamp(1.5, 4.0);
+    // A soft dark edge behind the white one, so it reads on light walls.
+    ui.p.text_outline(&time, at, style, width * 2.6, black(0.22), false);
+    ui.p.text_outline(&time, at, style, width, white(1.0), false);
+    if let Some(date) = date {
+        let at = Rect::new(r.x, at.bottom(), r.w, date_h);
+        let style = TextStyle::new(date_h * 0.62).weight(800.0).center();
+        let width = (width * 0.5).max(1.0);
+        ui.p.text_outline(&date, at, style, width * 2.6, black(0.22), false);
+        ui.p.text_outline(&date, at, style, width, white(1.0), false);
     }
 }
 
