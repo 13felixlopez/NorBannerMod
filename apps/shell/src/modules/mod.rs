@@ -2,6 +2,7 @@
 //! a drawer that grows out of one edge of the frame.
 
 pub mod bar;
+pub mod battery;
 pub mod bluetooth;
 pub mod categories;
 pub mod clocks;

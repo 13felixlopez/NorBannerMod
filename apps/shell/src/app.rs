@@ -280,7 +280,7 @@ pub fn is_known_command(command: &str) -> bool {
             | [
                 "drawers",
                 "toggle" | "open" | "close",
-                "launcher" | "session" | "dashboard" | "wifi" | "bluetooth"
+                "launcher" | "session" | "dashboard" | "wifi" | "bluetooth" | "battery"
             ]
             | [
                 "launcher" | "session" | "dashboard",
@@ -295,7 +295,10 @@ pub fn is_known_command(command: &str) -> bool {
             | ["desktop", "edit", "on" | "off"]
             | ["workspace", _]
             | ["osd", "show" | "mixer"]
-            | ["wifi" | "bluetooth", "toggle" | "open" | "close"]
+            | [
+                "wifi" | "bluetooth" | "battery",
+                "toggle" | "open" | "close"
+            ]
             | ["update", "available", _]
     )
 }
@@ -2127,12 +2130,14 @@ impl App {
             if i != index {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
+                screen.battery.set(false, scale, now);
                 screen.set_activatable(false);
             }
         }
         let screen = &mut self.screens[index];
         if launcher {
             screen.session.set(false, scale, now);
+            screen.battery.set(false, scale, now);
             // The dashboard hangs from the top; on short screens the two
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
@@ -2155,6 +2160,7 @@ impl App {
             // The other panels on that side make way for it.
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
+            screen.battery.set(false, scale, now);
             screen.mixer.set(false, scale, now);
             screen.session.set(true, scale, now);
             screen.session_pinned = true;
@@ -2187,6 +2193,7 @@ impl App {
             screen.session_pinned = false;
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
+            screen.battery.set(false, scale, now);
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -2219,6 +2226,26 @@ impl App {
         self.keyboard = Some(id);
         take_focus(hwnd);
         self.wifi_work(|| None);
+    }
+
+    /// Opens the battery panel on the pointer's screen, or closes it.
+    fn toggle_battery(&mut self) {
+        if self.state.battery.is_none() {
+            return;
+        }
+        if self.screens.iter().any(|s| s.battery.wanted) {
+            self.close_keyboard_drawers();
+            return;
+        }
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        self.close_keyboard_drawers();
+        let (scale, now) = (self.config.appearance.anim_scale, Instant::now());
+        let screen = &mut self.screens[i];
+        screen.battery.set(true, scale, now);
+        screen.set_activatable(true);
+        screen.dirty = true;
     }
 
     /// Opens the Bluetooth panel on the pointer's screen (it takes the
@@ -2902,6 +2929,7 @@ impl App {
                 }
             }
             Action::ToggleBluetooth => self.toggle_bluetooth(),
+            Action::ToggleBattery => self.toggle_battery(),
             Action::BluetoothSearch => {
                 if !self.state.bt_panel.searching {
                     self.bluetooth_work(|| None, true);
@@ -3178,6 +3206,7 @@ impl App {
                     "dashboard" => self.screens.iter().any(|s| s.dashboard.wanted),
                     "wifi" => self.screens.iter().any(|s| s.wifi.wanted),
                     "bluetooth" => self.screens.iter().any(|s| s.bluetooth.wanted),
+                    "battery" => self.screens.iter().any(|s| s.battery.wanted),
                     _ => false,
                 };
                 let want = match *verb {
@@ -3192,6 +3221,7 @@ impl App {
                         "dashboard" => self.toggle_dashboard(),
                         "wifi" => self.toggle_wifi(),
                         "bluetooth" => self.toggle_bluetooth(),
+                        "battery" => self.toggle_battery(),
                         _ => {}
                     }
                 }
@@ -4515,6 +4545,8 @@ mod tests {
         assert!(is_known_command("drawers toggle launcher"));
         assert!(is_known_command("drawers open wifi"));
         assert!(is_known_command("drawers close bluetooth"));
+        assert!(is_known_command("drawers toggle battery"));
+        assert!(is_known_command("battery toggle"));
         assert!(is_known_command("launcher toggle"));
         assert!(!is_known_command("drawers toggle"));
         assert!(!is_known_command("drawers toggle unknown"));

@@ -91,6 +91,8 @@ pub enum Action {
     CleanDrip(u32),
     /// Opens or closes the Bluetooth panel beside the bar's Bluetooth icon.
     ToggleBluetooth,
+    /// Opens or closes the battery panel beside the bar's battery icon.
+    ToggleBattery,
     /// Looks for Bluetooth devices nearby.
     BluetoothSearch,
     /// Turns the Bluetooth radio on or off.

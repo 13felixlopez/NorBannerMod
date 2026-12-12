@@ -917,6 +917,45 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "battery_title",
+        ["Battery", "Batería", "Batterie", "Bateria"],
+    ),
+    (
+        "battery_charging",
+        ["Charging", "Cargando", "En charge", "Carregando"],
+    ),
+    (
+        "battery_on_battery",
+        ["On battery", "Con batería", "Sur batterie", "Na bateria"],
+    ),
+    (
+        "battery_saver",
+        [
+            "Energy saver",
+            "Ahorro de energía",
+            "Économiseur d’énergie",
+            "Economia de energia",
+        ],
+    ),
+    (
+        "battery_saver_off",
+        [
+            "Energy saver off",
+            "Ahorro de energía desactivado",
+            "Économiseur d’énergie désactivé",
+            "Economia de energia desativada",
+        ],
+    ),
+    (
+        "battery_settings",
+        [
+            "Power settings",
+            "Configuración de energía",
+            "Paramètres d’alimentation",
+            "Configurações de energia",
+        ],
+    ),
+    (
         "mixer_empty",
         [
             "No app is playing sound",

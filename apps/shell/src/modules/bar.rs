@@ -32,6 +32,8 @@ pub struct BarState {
     pub network: Option<Rect>,
     /// The Bluetooth icon last frame, for the Bluetooth panel.
     pub bluetooth: Option<Rect>,
+    /// The battery icon last frame, for the battery panel.
+    pub battery: Option<Rect>,
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
@@ -46,6 +48,7 @@ impl Default for BarState {
             tray: None,
             network: None,
             bluetooth: None,
+            battery: None,
             power: None,
         }
     }
@@ -267,6 +270,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.tray = None;
     state.network = None;
     state.bluetooth = None;
+    state.battery = None;
     state.power = None;
     let mut along_pos = along.span(bar).0 + v_padding;
     for (entry, height) in entries.iter().zip(&heights) {
@@ -896,7 +900,8 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             Status::Battery => {
                 if let Some(battery) = ui.state.battery {
                     battery_capsule(ui, cell, battery.percent, battery.charging);
-                    ui.click(cell, Action::OpenPowerSettings);
+                    state.battery = Some(cell);
+                    ui.click(cell, Action::ToggleBattery);
                 }
             }
         }
