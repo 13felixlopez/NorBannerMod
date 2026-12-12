@@ -383,6 +383,17 @@ fn wallpaper_result_is_current(current: u64, received: u64) -> bool {
     current == received
 }
 
+fn first_decodable<T>(
+    engine: Option<PathBuf>,
+    current: Option<PathBuf>,
+    decode: impl Fn(&Path) -> Option<T>,
+) -> Option<T> {
+    engine
+        .as_deref()
+        .and_then(&decode)
+        .or_else(|| current.as_deref().and_then(decode))
+}
+
 /// The bar's logo: the image at `path` (any format Windows decodes, PNG
 /// with transparency included), or Norbanner's own when empty or unreadable.
 /// Requires COM on the calling thread.
@@ -1106,21 +1117,19 @@ impl App {
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                // The same wallpaper the colours come from: Wallpaper
-                // Engine's when it runs.
-                let source = norbanner_shell::wallpaper::engine()
-                    .or_else(norbanner_shell::wallpaper::current);
+                use norbanner_shell::wallpaper;
+                let engine = wallpaper::engine();
+                let current = wallpaper::current();
                 if let Some(side) = full_side
-                    && let Some(full) = source
-                        .as_ref()
-                        .and_then(|path| norbanner_shell::wallpaper::full(path, side))
+                    && let Some(full) = first_decodable(engine.clone(), current.clone(), |path| {
+                        wallpaper::full(path, side)
+                    })
                 {
                     let _ = tx.send(Work::Wallpaper(generation, full));
                     wake(control);
                 }
-                let Some(mut image) = source
-                    .as_ref()
-                    .and_then(|path| norbanner_shell::wallpaper::thumbnail(path, 360))
+                let Some(mut image) =
+                    first_decodable(engine, current, |path| wallpaper::thumbnail(path, 360))
                 else {
                     return;
                 };
@@ -4517,6 +4526,16 @@ mod tests {
     fn rejects_stale_wallpaper_results() {
         assert!(wallpaper_result_is_current(7, 7));
         assert!(!wallpaper_result_is_current(7, 6));
+    }
+
+    #[test]
+    fn falls_back_when_engine_wallpaper_cannot_decode() {
+        let engine = PathBuf::from("engine");
+        let current = PathBuf::from("current");
+        let decoded = first_decodable(Some(engine), Some(current.clone()), |path| {
+            (path == current).then_some(42)
+        });
+        assert_eq!(decoded, Some(42));
     }
 
     #[test]
