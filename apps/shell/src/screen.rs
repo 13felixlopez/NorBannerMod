@@ -288,13 +288,15 @@ pub struct Placements {
 
 impl Screen {
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
-        // One pixel in from every edge of the monitor. A window covering it
-        // exactly makes Windows report a full-screen app
+        // One pixel short on the right edge only. A window covering the
+        // monitor exactly makes Windows report a full-screen app
         // (SHQueryUserNotificationState), and wallpaper programs such as
-        // Wallpaper Engine pause themselves for that. `rect` itself stays the
-        // monitor's for everything that maps coordinates or reserves space.
-        let width = rect.right - rect.left - 2;
-        let height = rect.bottom - rect.top - 2;
+        // Wallpaper Engine pause themselves for that; a single side is
+        // enough, and the right one is the least seen. `rect` itself stays
+        // the monitor's for everything that maps coordinates or reserves
+        // space.
+        let width = rect.right - rect.left - 1;
+        let height = rect.bottom - rect.top;
         // SAFETY: Creates a top-level popup of our registered class; the
         // handle is destroyed in Drop.
         let hwnd = unsafe {
@@ -309,8 +311,8 @@ impl Screen {
                 CLASS,
                 w!("Norbanner"),
                 WS_POPUP,
-                rect.left + 1,
-                rect.top + 1,
+                rect.left,
+                rect.top,
                 width,
                 height,
                 None,
