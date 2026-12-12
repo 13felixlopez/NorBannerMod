@@ -227,7 +227,7 @@ pub struct Screen {
     /// The panel listing an app's windows, beside its tile.
     pub windows: Drawer,
     /// Which app that panel lists, and the height it opens at.
-    pub window_app: Option<(f32, crate::state::DesktopApp)>,
+    pub window_app: Option<((f32, f32), crate::state::DesktopApp)>,
     /// The dashboard was opened by a shortcut or click, not hover: it stays
     /// until the pointer has been over it and left.
     pub dashboard_pinned: bool,
@@ -778,13 +778,21 @@ impl Screen {
                 let app = self.window_app.as_ref().map(|(_, app)| app);
                 let (ww, wh) = window_list::size(ctx, app);
                 let along = match bar_edge {
-                    // The top of the panel lines up with the tile.
                     Edge::Left | Edge::Right => {
-                        self.window_app.as_ref().map_or(center_along, |(y, _)| *y)
+                        self.window_app
+                            .as_ref()
+                            .map_or(center_along, |(at, _)| at.1)
                             - ctx.t.bar_inner * 0.4
                             + wh / 2.0
                     }
-                    Edge::Top | Edge::Bottom => center_along,
+                    // The panel's near edge lines up with the tile.
+                    Edge::Top | Edge::Bottom => {
+                        self.window_app
+                            .as_ref()
+                            .map_or(center_along, |(at, _)| at.0)
+                            - ctx.t.bar_inner * 0.4
+                            + ww / 2.0
+                    }
                 };
                 place(
                     inner,

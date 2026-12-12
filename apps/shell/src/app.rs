@@ -1407,13 +1407,13 @@ impl App {
                 .cloned()
         };
         for screen in &mut self.screens {
-            let Some((y, shown)) = screen.window_app.clone() else {
+            let Some((at, shown)) = screen.window_app.clone() else {
                 continue;
             };
             match find(&shown.app_id) {
                 Some(app) => {
                     if app.windows != shown.windows {
-                        screen.window_app = Some((y, app));
+                        screen.window_app = Some((at, app));
                         screen.dirty = true;
                     }
                 }
@@ -4167,7 +4167,7 @@ impl App {
                         .as_ref()
                         .is_none_or(|(_, shown)| shown.app_id != app.app_id);
                     if changed {
-                        screen.window_app = Some((rect.center().1, app.clone()));
+                        screen.window_app = Some((rect.center(), app.clone()));
                         screen.dirty = true;
                         wanted_previews = Some(app.windows.clone());
                     }
