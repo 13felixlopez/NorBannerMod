@@ -6,19 +6,27 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [Unreleased]
+## [0.1.64]
 
 ### English
 
-- The **dashboard has two tabs**, Dashboard and Weather. The weather no longer squeezes into the resources card: its tab is a full-size page with the conditions now (animated icon, temperature, feels-like, today's high and low), humidity, wind, chance of rain, sunrise and sunset, the next hours and a seven-day forecast.
-- New **Weather** item for the bar (Settings → Bar → Items, off by default): the animated icon and the temperature, on a side bar or a top/bottom one. A click opens the dashboard on its Weather tab. While it is on, the weather refreshes by itself every half hour.
-- The weather is looked up again when the tab opens with stale data, and a refresh button (or "Try again" after an error) looks it up on demand.
+- The **Dashboard has two tabs**, Dashboard and Weather. Weather is a full-size page with animated conditions, temperature, feels-like, today's high/low, humidity, wind, rain chance, sunrise/sunset, the next hours and a seven-day forecast.
+- A new **Weather** bar item (Settings → Bar → Items, off by default) shows the animated icon and temperature on side, top or bottom bars. A click opens the Dashboard on Weather; enabled items refresh every 30 minutes.
+- Weather uses IP-based location when no place is configured, refreshes stale data when opened, and offers Refresh/Try again actions.
+- The **battery status** now opens a matching popout with charge, charging state, Energy Saver state and a Power Settings button. It closes on outside clicks and keeps the same glass/colour treatment as the rest of the shell.
+- CPU, memory and disk meters have clearer labels, transparent tracks and gradient fills.
+- Settings now reports malformed `shell.json` errors instead of silently replacing them with defaults, serializes saves to avoid races, and refreshes wallpaper previews after clearing the wallpaper.
+- Fixed stale wallpaper worker results, fallback to the normal wallpaper when Wallpaper Engine's file cannot decode, and malformed drawer IPC commands.
 
 ### Español
 
-- El **panel tiene dos pestañas**, Panel y Tiempo. El tiempo ya no se aprieta en la tarjeta de recursos: su pestaña es una página a tamaño completo con las condiciones actuales (icono animado, temperatura, sensación térmica, máxima y mínima de hoy), humedad, viento, probabilidad de lluvia, amanecer y atardecer, las próximas horas y un pronóstico de siete días.
-- Nuevo elemento **Tiempo** para la barra (Ajustes → Barra → Elementos, desactivado por defecto): el icono animado y la temperatura, en una barra lateral o en una superior/inferior. Un clic abre el panel en su pestaña de Tiempo. Mientras está activo, el tiempo se actualiza solo cada media hora.
-- El tiempo se consulta de nuevo al abrir la pestaña con datos antiguos, y un botón de actualizar (o «Reintentar» tras un error) lo consulta a petición.
+- El **Panel tiene dos pestañas**, Panel y Tiempo. Tiempo ocupa una página completa con condiciones animadas, temperatura, sensación térmica, máximas/mínimas de hoy, humedad, viento, probabilidad de lluvia, amanecer/atardecer, próximas horas y pronóstico de siete días.
+- Nuevo elemento **Tiempo** en la barra (Ajustes → Barra → Elementos, desactivado por defecto): icono animado y temperatura en barras laterales, superiores o inferiores. Un clic abre el Panel en Tiempo; los elementos activos se actualizan cada 30 minutos.
+- Tiempo detecta la ubicación por IP cuando no se configura una ciudad, renueva datos antiguos al abrirse y ofrece acciones Actualizar/Reintentar.
+- El **estado de batería** abre ahora un panel coherente con carga, estado de carga, ahorro de energía y botón de Configuración de energía. Se cierra al hacer clic fuera y usa el mismo cristal y colores del resto de la shell.
+- Los medidores de CPU, memoria y disco tienen etiquetas más claras, pistas transparentes y rellenos degradados.
+- Configuración informa ahora de errores de `shell.json` mal formado, guarda cambios en orden para evitar carreras y actualiza la vista previa del fondo al borrarlo.
+- Corregidos resultados antiguos de workers de fondo, el fallback al fondo normal si el archivo de Wallpaper Engine no se puede decodificar y comandos IPC de paneles mal formados.
 
 ## [0.1.63]
 
