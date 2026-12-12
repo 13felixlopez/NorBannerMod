@@ -88,7 +88,7 @@ impl App {
             desk.dirty = true;
         }
         if self.state.wallpaper.is_none() {
-            self.load_backdrop();
+            self.load_backdrop(self.wallpaper_generation);
         }
         self.request_desk_items();
     }

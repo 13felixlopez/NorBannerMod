@@ -123,7 +123,7 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 
 /// Results from background workers.
 enum Work {
-    Theme(u32),
+    Theme(u64, u32),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
     /// much Windows has seen each used.
     Apps(
@@ -133,7 +133,7 @@ enum Work {
     ),
     Avatar(IconImage),
     Logo(IconImage),
-    Backdrop(IconImage),
+    Backdrop(u64, IconImage),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
     /// The apps running in the background, for the tray bubble.
@@ -160,7 +160,7 @@ enum Work {
     /// An app to add to the bar's pins (asked for from its menu).
     Pinned(norbanner_shell::pins::Pin),
     /// The wallpaper at the screens' size, for the desktop.
-    Wallpaper(norbanner_shell::icons::IconImage),
+    Wallpaper(u64, norbanner_shell::icons::IconImage),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
     /// What the Desktop folder holds, and (the first time) where Windows'
@@ -377,6 +377,21 @@ fn wallpaper_stamp() -> Option<(PathBuf, Option<std::time::SystemTime>)> {
     let path = norbanner_shell::wallpaper::current()?;
     let written = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     Some((path, written))
+}
+
+fn wallpaper_result_is_current(current: u64, received: u64) -> bool {
+    current == received
+}
+
+fn first_decodable<T>(
+    engine: Option<PathBuf>,
+    current: Option<PathBuf>,
+    decode: impl Fn(&Path) -> Option<T>,
+) -> Option<T> {
+    engine
+        .as_deref()
+        .and_then(&decode)
+        .or_else(|| current.as_deref().and_then(decode))
 }
 
 /// The bar's logo: the image at `path` (any format Windows decodes, PNG
@@ -705,6 +720,8 @@ pub struct App {
     tokens: Tokens,
     theme: Theme,
     wallpaper_source: Option<u32>,
+    /// Rejects wallpaper results from an older file change.
+    wallpaper_generation: u64,
     state: SystemState,
     launcher: LauncherState,
     session: SessionState,
@@ -857,6 +874,7 @@ impl App {
             tokens,
             theme: Theme::default(),
             wallpaper_source: None,
+            wallpaper_generation: 0,
             state: SystemState::default(),
             launcher: LauncherState::default(),
             session: SessionState::default(),
@@ -991,7 +1009,7 @@ impl App {
                 );
             }
         };
-        self.load_backdrop();
+        self.load_backdrop(self.wallpaper_generation);
         // Apps, the account picture and the logo, once.
         let tx = self.work_tx.clone();
         let logo_path = self.config.bar.logo.clone();
@@ -1073,14 +1091,15 @@ impl App {
             return;
         }
         self.wallpaper_stamp = stamp;
+        self.wallpaper_generation = self.wallpaper_generation.wrapping_add(1);
         // The current colours stay until the new ones are ready.
-        self.compute_wallpaper_source();
-        self.load_backdrop();
+        self.compute_wallpaper_source(self.wallpaper_generation);
+        self.load_backdrop(self.wallpaper_generation);
     }
 
     /// Blurs the wallpaper for the launcher's frosted glass, off the UI
     /// thread.
-    fn load_backdrop(&self) {
+    fn load_backdrop(&self, generation: u64) {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
         // The desktop shows the wallpaper itself, at the largest screen's
@@ -1098,27 +1117,25 @@ impl App {
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                // The same wallpaper the colours come from: Wallpaper
-                // Engine's when it runs.
-                let source = norbanner_shell::wallpaper::engine()
-                    .or_else(norbanner_shell::wallpaper::current);
+                use norbanner_shell::wallpaper;
+                let engine = wallpaper::engine();
+                let current = wallpaper::current();
                 if let Some(side) = full_side
-                    && let Some(full) = source
-                        .as_ref()
-                        .and_then(|path| norbanner_shell::wallpaper::full(path, side))
+                    && let Some(full) = first_decodable(engine.clone(), current.clone(), |path| {
+                        wallpaper::full(path, side)
+                    })
                 {
-                    let _ = tx.send(Work::Wallpaper(full));
+                    let _ = tx.send(Work::Wallpaper(generation, full));
                     wake(control);
                 }
-                let Some(mut image) = source
-                    .as_ref()
-                    .and_then(|path| norbanner_shell::wallpaper::thumbnail(path, 360))
+                let Some(mut image) =
+                    first_decodable(engine, current, |path| wallpaper::thumbnail(path, 360))
                 else {
                     return;
                 };
                 let radius = (image.width.max(image.height) / 30).max(2) as usize;
                 crate::backdrop::blur(&mut image, radius);
-                let _ = tx.send(Work::Backdrop(image));
+                let _ = tx.send(Work::Backdrop(generation, image));
                 // SAFETY: As in `start_workers`.
                 unsafe {
                     let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -1131,7 +1148,7 @@ impl App {
             });
     }
 
-    fn compute_wallpaper_source(&self) {
+    fn compute_wallpaper_source(&self, generation: u64) {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
         let _ = thread::Builder::new()
@@ -1147,7 +1164,7 @@ impl App {
                     .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
                     .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
                 if let Some(source) = source {
-                    let _ = tx.send(Work::Theme(source));
+                    let _ = tx.send(Work::Theme(generation, source));
                     // SAFETY: As in `start_workers`.
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -1171,7 +1188,7 @@ impl App {
         let source = match self.config.theme.source {
             SchemeSource::Wallpaper => {
                 if self.wallpaper_source.is_none() {
-                    self.compute_wallpaper_source();
+                    self.compute_wallpaper_source(self.wallpaper_generation);
                 }
                 self.wallpaper_source
             }
@@ -3683,7 +3700,10 @@ impl App {
     fn receive_work(&mut self) {
         while let Ok(work) = self.work_rx.try_recv() {
             match work {
-                Work::Theme(source) => {
+                Work::Theme(generation, source) => {
+                    if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
+                        continue;
+                    }
                     self.wallpaper_source = Some(source);
                     self.recompute_theme();
                 }
@@ -3693,7 +3713,10 @@ impl App {
                     self.set_pins(pins);
                 }
                 Work::Pins(pins) => self.set_pins(pins),
-                Work::Wallpaper(image) => {
+                Work::Wallpaper(generation, image) => {
+                    if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
+                        continue;
+                    }
                     let next = self.state.wallpaper.as_ref().map_or(0, |(n, _)| n + 1);
                     self.state.wallpaper = Some((next, Arc::new(image)));
                     self.mark_desks_dirty();
@@ -3715,7 +3738,10 @@ impl App {
                 }
                 Work::Avatar(image) => self.state.avatar = Some(Arc::new(image)),
                 Work::Logo(image) => self.state.logo = Some(Arc::new(image)),
-                Work::Backdrop(image) => {
+                Work::Backdrop(generation, image) => {
+                    if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
+                        continue;
+                    }
                     let next = self.state.backdrop.as_ref().map_or(0, |(n, _)| n + 1);
                     self.state.backdrop = Some((next, Arc::new(image)));
                     self.mark_all_dirty();
@@ -4494,6 +4520,22 @@ mod tests {
         assert!(!is_known_command("drawers toggle unknown"));
         assert!(!is_known_command("drawers toggle launcher extra"));
         assert!(!is_known_command("drawers toggle unknown extra"));
+    }
+
+    #[test]
+    fn rejects_stale_wallpaper_results() {
+        assert!(wallpaper_result_is_current(7, 7));
+        assert!(!wallpaper_result_is_current(7, 6));
+    }
+
+    #[test]
+    fn falls_back_when_engine_wallpaper_cannot_decode() {
+        let engine = PathBuf::from("engine");
+        let current = PathBuf::from("current");
+        let decoded = first_decodable(Some(engine), Some(current.clone()), |path| {
+            (path == current).then_some(42)
+        });
+        assert_eq!(decoded, Some(42));
     }
 
     #[test]
