@@ -71,6 +71,7 @@ enum Entry {
     Spacer,
     ActiveWindow,
     Tray,
+    Weather,
     Clock,
     StatusIcons,
     Power,
@@ -83,6 +84,7 @@ fn entry(id: &str) -> Option<Entry> {
         "spacer" => Entry::Spacer,
         "activeWindow" => Entry::ActiveWindow,
         "tray" => Entry::Tray,
+        "weather" => Entry::Weather,
         "clock" => Entry::Clock,
         "statusIcons" => Entry::StatusIcons,
         "power" => Entry::Power,
@@ -91,13 +93,14 @@ fn entry(id: &str) -> Option<Entry> {
 }
 
 /// What the bar leaves out when the screen is too short for everything.
-/// The open apps go last: first the weekday and the tray button, then fewer
-/// app tiles.
+/// The open apps go last: first the weekday, the tray button and the
+/// weather, then fewer app tiles.
 #[derive(Clone, Copy, Debug)]
 struct Fit {
     max_tiles: usize,
     no_tray: bool,
     no_weekday: bool,
+    no_weather: bool,
 }
 
 impl Fit {
@@ -107,6 +110,7 @@ impl Fit {
             max_tiles,
             no_tray: false,
             no_weekday: false,
+            no_weather: false,
         };
         let mut levels = vec![
             full,
@@ -122,6 +126,7 @@ impl Fit {
             Self {
                 no_weekday: true,
                 no_tray: true,
+                no_weather: true,
                 ..full
             },
         ];
@@ -195,6 +200,12 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         w + 6.0
     };
     let has_active = entries.iter().any(|e| matches!(e, Entry::ActiveWindow));
+    let vertical = matches!(along, Along::Vertical);
+    let weather_len = if entries.iter().any(|e| matches!(e, Entry::Weather)) {
+        super::weather::chip_length(ui, vertical)
+    } else {
+        0.0
+    };
     let spacing = t.spacing.medium;
     let v_padding = t.padding.large;
     let heights_for = |fit: Fit| -> Vec<Option<f32>> {
@@ -205,6 +216,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
+                Entry::Weather => Some(if fit.no_weather { 0.0 } else { weather_len }),
                 Entry::Clock => Some(clock_height(ui, fit)),
                 Entry::StatusIcons => Some(status_height(ui)),
                 Entry::Power => Some(inner),
@@ -295,6 +307,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 state.tray = Some(rect);
                 tray(ui, rect);
             }
+            Entry::Weather => super::weather::chip(ui, rect, vertical),
             Entry::Clock => clock(ui, rect, fit, along),
             Entry::StatusIcons => status_icons(ui, rect, state, along),
             Entry::Power => {

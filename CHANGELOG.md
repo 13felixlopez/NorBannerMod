@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- The **dashboard has two tabs**, Dashboard and Weather. The weather no longer squeezes into the resources card: its tab is a full-size page with the conditions now (animated icon, temperature, feels-like, today's high and low), humidity, wind, chance of rain, sunrise and sunset, the next hours and a seven-day forecast.
+- New **Weather** item for the bar (Settings → Bar → Items, off by default): the animated icon and the temperature, on a side bar or a top/bottom one. A click opens the dashboard on its Weather tab. While it is on, the weather refreshes by itself every half hour.
+- The weather is looked up again when the tab opens with stale data, and a refresh button (or "Try again" after an error) looks it up on demand.
+
+### Español
+
+- El **panel tiene dos pestañas**, Panel y Tiempo. El tiempo ya no se aprieta en la tarjeta de recursos: su pestaña es una página a tamaño completo con las condiciones actuales (icono animado, temperatura, sensación térmica, máxima y mínima de hoy), humedad, viento, probabilidad de lluvia, amanecer y atardecer, las próximas horas y un pronóstico de siete días.
+- Nuevo elemento **Tiempo** para la barra (Ajustes → Barra → Elementos, desactivado por defecto): el icono animado y la temperatura, en una barra lateral o en una superior/inferior. Un clic abre el panel en su pestaña de Tiempo. Mientras está activo, el tiempo se actualiza solo cada media hora.
+- El tiempo se consulta de nuevo al abrir la pestaña con datos antiguos, y un botón de actualizar (o «Reintentar» tras un error) lo consulta a petición.
+
 ## [0.1.63]
 
 ### English

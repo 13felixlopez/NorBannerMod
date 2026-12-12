@@ -31,8 +31,11 @@ Caelestia's design, not its code.
   half) or brightness (bottom half).
 - **Dashboard** (hover the top edge): you and your uptime, a large clock, the
   month, CPU/memory/disk meters and what is playing, with controls and a
-  progress arc around the cover. A weather icon opens a separate animated
-  panel with the current conditions and a five-day forecast.
+  progress arc around the cover. The **Weather** tab opens a
+  full-size animated page: conditions now, feels-like, humidity, wind, chance
+  of rain, sunrise and sunset, the next hours and a seven-day forecast. The
+  bar can also show the temperature (Settings → Bar → Items → Weather); a
+  click on it opens that page.
 - **Launcher** (tap the Windows key, or click the logo): fuzzy search over the
   Start menu's apps with their icons; type `>` for commands — calculator,
   wallpaper switcher, colour scheme variant, light/dark, lock, sign out,
@@ -180,7 +183,8 @@ network request paths:
   [Better Lyrics API](https://github.com/better-lyrics/api).
 - The weather panel makes an IP-based location request to `ipapi.co` and
   asks Open-Meteo for the current conditions and forecast. It runs only
-  after you tap the weather icon.
+  when you open the Weather tab, or while the bar's weather item (off by
+  default) is switched on.
 
 ## Credits
 

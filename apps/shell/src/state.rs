@@ -205,6 +205,8 @@ pub struct WeatherView {
     pub report: Option<crate::weather::Report>,
     pub loading: bool,
     pub error: Option<String>,
+    /// When `report` was fetched, to look again once it is stale.
+    pub fetched: Option<Instant>,
 }
 
 /// The Bluetooth panel's state.

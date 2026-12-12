@@ -2534,12 +2534,68 @@ impl App {
         }
         screen.dash_state.weather_open = !screen.dash_state.weather_open;
         screen.dirty = true;
-        if screen.dash_state.weather_open
-            && self.state.weather.report.is_none()
-            && !self.state.weather.loading
-        {
+        if screen.dash_state.weather_open && self.weather_stale() {
             self.weather_work();
         }
+    }
+
+    /// The bar's weather item: the dashboard opens (and stays, as after a
+    /// click) on its weather page; a second click closes it again.
+    fn open_weather(&mut self) {
+        if !self.config.dashboard.enabled {
+            return;
+        }
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let now = Instant::now();
+        let scale = self.config.appearance.anim_scale;
+        {
+            let screen = &mut self.screens[i];
+            if screen.dashboard.wanted && screen.dash_state.weather_open {
+                screen.dashboard.set(false, scale, now);
+                screen.dashboard_pinned = false;
+                screen.dash_state.weather_open = false;
+                screen.dirty = true;
+                return;
+            }
+        }
+        // Never both: the dashboard asks the launcher to make way (which
+        // also puts the weather page away, so this comes first).
+        if self.screens[i].launcher.wanted {
+            self.close_keyboard_drawers();
+        }
+        let screen = &mut self.screens[i];
+        screen.dash_state.weather_open = true;
+        screen.dashboard.set(true, scale, now);
+        screen.dashboard_pinned = true;
+        screen.dirty = true;
+        self.state.usage = self.sampler.sample();
+        if self.weather_stale() {
+            self.weather_work();
+        }
+    }
+
+    /// Whether the weather should be looked up again: never looked up, or
+    /// the last look is old (sooner after a failure).
+    fn weather_stale(&self) -> bool {
+        let view = &self.state.weather;
+        if view.loading {
+            return false;
+        }
+        let wait = if view.error.is_some() { 120 } else { 30 * 60 };
+        view.fetched
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(wait))
+    }
+
+    /// Whether the bar shows the weather, so it is kept up to date without
+    /// the dashboard being open.
+    fn bar_shows_weather(&self) -> bool {
+        self.config
+            .bar
+            .entries
+            .iter()
+            .any(|e| e.enabled && e.id == "weather")
     }
 
     /// Settings found a newer version (and the user installs by hand): its
@@ -2616,6 +2672,8 @@ impl App {
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
             Action::ToggleWeather => self.toggle_weather(),
+            Action::OpenWeather => self.open_weather(),
+            Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
                 self.close_keyboard_drawers();
                 let scale = self.config.appearance.anim_scale;
@@ -4011,6 +4069,7 @@ impl App {
                 }
                 Work::Weather(result) => {
                     self.state.weather.loading = false;
+                    self.state.weather.fetched = Some(Instant::now());
                     match result {
                         Ok(report) => {
                             self.state.weather.report = Some(report);
@@ -4050,6 +4109,12 @@ impl App {
                 .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
         {
             self.bluetooth_work(|| None, false);
+        }
+        // The bar's weather item looks the weather up on its own (the
+        // location lookup and Open-Meteo see this machine's address, so only
+        // when the item is switched on).
+        if self.bar_shows_weather() && self.weather_stale() {
+            self.weather_work();
         }
         let clock = Clock::now();
         // Some changes (a slideshow, Spotlight) may not announce themselves.

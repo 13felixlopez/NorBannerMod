@@ -24,12 +24,33 @@ pub struct Day {
     pub low: f32,
 }
 
+/// One step of the hourly strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hour {
+    /// Hour of the day, 0-23.
+    pub hour: u32,
+    pub code: u32,
+    pub temperature: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
     pub location: String,
     pub temperature: f32,
     pub code: u32,
     pub is_day: bool,
+    pub feels_like: f32,
+    /// Relative humidity, percent.
+    pub humidity: u32,
+    /// Wind speed in km/h.
+    pub wind_kmh: f32,
+    /// Today's highest chance of rain or snow, percent.
+    pub rain_chance: u32,
+    /// "HH:MM", local time at the place.
+    pub sunrise: String,
+    pub sunset: String,
+    /// The next hours, two apart.
+    pub hourly: Vec<Hour>,
     pub forecast: Vec<Day>,
 }
 
@@ -50,6 +71,19 @@ pub fn kind(code: u32) -> Kind {
         71 | 73 | 75 | 77 | 85 | 86 => Kind::Snow,
         95 | 96 | 99 => Kind::Thunder,
         _ => Kind::Cloudy,
+    }
+}
+
+/// The key of the words that name this kind of weather (see `strings`).
+pub fn label_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Clear => "weather_clear",
+        Kind::PartlyCloudy => "weather_partly_cloudy",
+        Kind::Cloudy => "weather_cloudy",
+        Kind::Fog => "weather_fog",
+        Kind::Rain => "weather_rain",
+        Kind::Snow => "weather_snow",
+        Kind::Thunder => "weather_thunder",
     }
 }
 
@@ -120,7 +154,7 @@ fn configured_location(name: &str) -> Result<Location, String> {
 
 fn forecast(location: Location) -> Result<Report, String> {
     let path = format!(
-        "/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5",
+        "/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=7",
         location.latitude, location.longitude
     );
     let json = get_json("api.open-meteo.com", &path)?;
@@ -155,9 +189,31 @@ fn forecast(location: Location) -> Result<Report, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // The extras are nice to have: a response without them still shows the
+    // rest of the page.
+    let temperature = number(current, "temperature_2m")?;
+    let feels_like = number(current, "apparent_temperature").unwrap_or(temperature);
+    let humidity = number(current, "relative_humidity_2m").map_or(0, |v| v.round().max(0.0) as u32);
+    let wind_kmh = number(current, "wind_speed_10m").unwrap_or(0.0);
+    let rain_chance = daily
+        .get("precipitation_probability_max")
+        .and_then(Value::as_array)
+        .and_then(|values| values.first())
+        .and_then(Value::as_f64)
+        .map_or(0, |v| v.round().max(0.0) as u32);
+    let clock_of = |key: &str| {
+        daily
+            .get(key)
+            .and_then(Value::as_array)
+            .and_then(|values| values.first())
+            .and_then(Value::as_str)
+            .and_then(time_part)
+            .unwrap_or_default()
+    };
+    let now = current.get("time").and_then(Value::as_str).unwrap_or("");
     Ok(Report {
         location: location.name,
-        temperature: number(current, "temperature_2m")?,
+        temperature,
         code: u32_value(
             current
                 .get("weather_code")
@@ -167,8 +223,59 @@ fn forecast(location: Location) -> Result<Report, String> {
             .get("is_day")
             .and_then(Value::as_u64)
             .is_some_and(|is_day| is_day != 0),
+        feels_like,
+        humidity,
+        wind_kmh,
+        rain_chance,
+        sunrise: clock_of("sunrise"),
+        sunset: clock_of("sunset"),
+        hourly: hourly(&json, now),
         forecast,
     })
+}
+
+/// "2026-12-13T07:12" -> "07:12".
+fn time_part(stamp: &str) -> Option<String> {
+    stamp
+        .split('T')
+        .nth(1)
+        .map(|time| time.chars().take(5).collect())
+}
+
+/// The hours after `now` ("2026-12-13T14:15"), two apart, eight of them.
+fn hourly(json: &Value, now: &str) -> Vec<Hour> {
+    let Some(hourly) = json.get("hourly").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let (Ok(times), Ok(codes), Ok(temps)) = (
+        array(hourly, "time"),
+        array(hourly, "weather_code"),
+        array(hourly, "temperature_2m"),
+    ) else {
+        return Vec::new();
+    };
+    // Stamps compare as text; the hour in progress counts as the first.
+    let current_hour: String = now.chars().take(13).collect();
+    let first = times
+        .iter()
+        .position(|time| {
+            time.as_str()
+                .is_some_and(|time| time.chars().take(13).collect::<String>() >= current_hour)
+        })
+        .unwrap_or(0);
+    (first..times.len().min(codes.len()).min(temps.len()))
+        .step_by(2)
+        .take(8)
+        .filter_map(|i| {
+            let stamp = times[i].as_str()?;
+            let hour = time_part(stamp)?.get(..2)?.parse().ok()?;
+            Some(Hour {
+                hour,
+                code: u32_value(&codes[i]).ok()?,
+                temperature: f32_value(&temps[i]).ok()?,
+            })
+        })
+        .collect()
 }
 
 fn get_json(host: &str, path: &str) -> Result<Value, String> {
@@ -253,6 +360,27 @@ mod tests {
         assert_eq!(kind(61), Kind::Rain);
         assert_eq!(kind(71), Kind::Snow);
         assert_eq!(kind(95), Kind::Thunder);
+    }
+
+    #[test]
+    fn clock_times_are_cut_from_stamps() {
+        assert_eq!(time_part("2026-12-13T07:12").as_deref(), Some("07:12"));
+        assert_eq!(time_part("nonsense"), None);
+    }
+
+    #[test]
+    fn every_kind_has_words() {
+        for kind in [
+            Kind::Clear,
+            Kind::PartlyCloudy,
+            Kind::Cloudy,
+            Kind::Fog,
+            Kind::Rain,
+            Kind::Snow,
+            Kind::Thunder,
+        ] {
+            assert!(label_key(kind).starts_with("weather_"));
+        }
     }
 
     #[test]

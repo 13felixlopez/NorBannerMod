@@ -78,7 +78,7 @@ liquid.
 | Hyprland workspaces | Windows virtual desktops (registry + `IVirtualDesktopManager`, switching via Ctrl+Win+←/→) | ✅ |
 | `modules/dashboard` Dash tab (user, date/time, calendar, resources, media) | `modules/dashboard.rs` | ✅ |
 | Dashboard Media and Performance tabs | — | Phase 2 |
-| Weather panel (current conditions, 5-day forecast, auto location) | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
+| Weather tab (dashboard) and bar item: conditions, details, hourly strip, 7-day forecast, auto location | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
 | `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants) | `modules/launcher.rs` (Start menu apps via `shell:AppsFolder`) | ✅ |
 | `modules/session` | `modules/session.rs` + `norbanner_shell::session` | ✅ |
 | `modules/osd` (volume, brightness) | `modules/osd.rs` (brightness via DDC/CI on external monitors) | ✅ |
