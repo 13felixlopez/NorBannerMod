@@ -16,9 +16,9 @@ use windows::{
             },
             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
             D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
-            D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP,
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
-            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT,
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
             D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap1,
             ID2D1BitmapBrush1, ID2D1SolidColorBrush, ID2D1StrokeStyle,
         },
@@ -544,6 +544,65 @@ impl<'a> Painter<'a> {
                 &brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP,
             );
+        }
+    }
+
+    /// Draws only the edges of `text`'s letters, laid out like [`text`]:
+    /// hollow letters with a `width` stroke. `dotted` strokes them with
+    /// round dots instead of a line.
+    pub fn text_outline(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        style: TextStyle,
+        width: f32,
+        c: Color,
+        dotted: bool,
+    ) {
+        if text.is_empty() || c.a <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let Some(layout) = self.layout(text, style, rect.w, rect.h) else {
+            return;
+        };
+        let Some(brush) = self.brush(c) else { return };
+        // SAFETY: Plain layout setter on an owned object.
+        unsafe {
+            let _ = layout.SetParagraphAlignment(if style.wrap {
+                DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+            } else {
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+            });
+        }
+        let shapes = super::outline::shapes(&self.gpu.d2d_factory, &layout, rect.x, rect.y);
+        let stroke = if dotted {
+            let dashes = [0.0, 2.2];
+            // SAFETY: Plain factory call; the dashes outlive it.
+            unsafe {
+                self.gpu.d2d_factory.CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES1 {
+                        startCap: D2D1_CAP_STYLE_ROUND,
+                        endCap: D2D1_CAP_STYLE_ROUND,
+                        dashCap: D2D1_CAP_STYLE_ROUND,
+                        lineJoin: D2D1_LINE_JOIN_ROUND,
+                        dashStyle: D2D1_DASH_STYLE_CUSTOM,
+                        ..Default::default()
+                    },
+                    Some(&dashes),
+                )
+            }
+            .ok()
+            .and_then(|s| s.cast().ok())
+        } else {
+            self.round_stroke()
+        };
+        for shape in &shapes {
+            // SAFETY: Drawing between BeginDraw and EndDraw.
+            unsafe {
+                self.gpu
+                    .dc
+                    .DrawGeometry(shape, &brush, width, stroke.as_ref())
+            };
         }
     }
 

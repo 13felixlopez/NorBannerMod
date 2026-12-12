@@ -5,6 +5,7 @@
 
 mod blob;
 mod fonts;
+mod outline;
 pub mod paint;
 
 use anyhow::{Context, Result};
