@@ -10,7 +10,13 @@
 
 mod wallpapers;
 
-use std::{env, io, path::PathBuf, process::Command, sync::Mutex, time::Duration};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Mutex,
+    time::Duration,
+};
 
 use norbanner_config::Config;
 use norbanner_shell::{autostart, launcher, shell_link};
@@ -24,11 +30,16 @@ fn shell_exe() -> io::Result<PathBuf> {
 }
 
 #[tauri::command]
-fn get_config() -> Config {
-    norbanner_config::load(&norbanner_config::default_path())
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+fn get_config() -> Result<Config, String> {
+    read_config(&norbanner_config::default_path())
+}
+
+fn read_config(path: &Path) -> Result<Config, String> {
+    let (config, error) = norbanner_config::load_or_default(path);
+    match error {
+        Some(error) => Err(error.to_string()),
+        None => Ok(config),
+    }
 }
 
 /// The defaults live in `norbanner-config`; the window asks for them to reset.
@@ -401,7 +412,14 @@ const UPDATE_ARG: &str = "--update";
 /// tells the shell, whose bubble offers to install it here. Exits when
 /// there is nothing to do or anything fails: the next try is tomorrow.
 async fn update_in_background(app: AppHandle) {
-    let config = get_config();
+    let config = match get_config() {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("norbanner-settings: could not read the configuration: {error}");
+            app.exit(0);
+            return;
+        }
+    };
     let found = match app.updater_builder().timeout(Duration::from_secs(60)) {
         // The installer starts the shell again; this app need not come back.
         builder if config.general.check_updates => {
@@ -504,5 +522,22 @@ fn main() {
         .run(tauri::generate_context!());
     if let Err(error) = result {
         eprintln!("norbanner-settings: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn malformed_config_is_reported() {
+        let path = env::temp_dir().join(format!(
+            "norbanner-settings-config-{}.json",
+            std::process::id()
+        ));
+        assert!(fs::write(&path, "{").is_ok());
+        assert!(read_config(&path).is_err());
+        let _ = fs::remove_file(path);
     }
 }
