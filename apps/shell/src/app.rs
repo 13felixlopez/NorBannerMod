@@ -386,6 +386,14 @@ fn wallpaper_result_is_current(current: u64, received: u64) -> bool {
     current == received
 }
 
+fn battery_click_outside(
+    content: norbanner_core::geom::Rect,
+    point: (f32, f32),
+    action: Option<&Action>,
+) -> bool {
+    !content.contains(point.0, point.1) && action != Some(&Action::ToggleBattery)
+}
+
 fn first_decodable<T>(
     engine: Option<PathBuf>,
     current: Option<PathBuf>,
@@ -2200,6 +2208,19 @@ impl App {
         self.keyboard = None;
     }
 
+    fn close_battery(&mut self) {
+        let now = Instant::now();
+        let scale = self.config.appearance.anim_scale;
+        for screen in &mut self.screens {
+            if screen.battery.wanted {
+                screen.battery.set(false, scale, now);
+                screen.set_activatable(false);
+                screen.dirty = true;
+            }
+        }
+        self.keyboard = None;
+    }
+
     /// Opens the Wi-Fi panel on the pointer's screen (it takes the keyboard,
     /// for passwords), or closes it.
     fn toggle_wifi(&mut self) {
@@ -2246,6 +2267,13 @@ impl App {
         screen.battery.set(true, scale, now);
         screen.set_activatable(true);
         screen.dirty = true;
+        let (hwnd, id) = (screen.hwnd, screen.id());
+        let front = tracker::foreground_window();
+        if !self.screens.iter().any(|s| s.id() == front) {
+            self.previous_front = front;
+        }
+        self.keyboard = Some(id);
+        take_focus(hwnd);
     }
 
     /// Opens the Bluetooth panel on the pointer's screen (it takes the
@@ -2787,7 +2815,10 @@ impl App {
             Action::OpenNetworkSettings => open_uri("ms-settings:network"),
             Action::OpenBluetoothSettings => open_uri("ms-settings:bluetooth"),
             Action::OpenSoundSettings => open_uri("ms-settings:sound"),
-            Action::OpenPowerSettings => open_uri("ms-settings:powersleep"),
+            Action::OpenPowerSettings => {
+                self.close_battery();
+                open_uri("ms-settings:powersleep");
+            }
             Action::OpenDateSettings => open_uri("ms-settings:dateandtime"),
             Action::TaskManager => {
                 if let Err(error) = shell_launcher::open("taskmgr.exe") {
@@ -3351,6 +3382,15 @@ impl App {
                         HitKind::Click(action) => Some(action.clone()),
                         _ => None,
                     });
+                let battery_outside = screen.battery.wanted
+                    && battery_click_outside(
+                        screen.placements.battery.content,
+                        (lx, ly),
+                        released.as_ref(),
+                    );
+                if battery_outside {
+                    self.close_battery();
+                }
                 if let (Some(pressed), Some(released)) = (pressed, released)
                     && pressed == released
                 {
@@ -4552,6 +4592,18 @@ mod tests {
         assert!(!is_known_command("drawers toggle unknown"));
         assert!(!is_known_command("drawers toggle launcher extra"));
         assert!(!is_known_command("drawers toggle unknown extra"));
+    }
+
+    #[test]
+    fn battery_clicks_only_close_outside_the_popout() {
+        let content = norbanner_core::geom::Rect::new(100.0, 100.0, 200.0, 200.0);
+        assert!(!battery_click_outside(content, (150.0, 150.0), None));
+        assert!(battery_click_outside(content, (50.0, 50.0), None));
+        assert!(!battery_click_outside(
+            content,
+            (50.0, 50.0),
+            Some(&Action::ToggleBattery)
+        ));
     }
 
     #[test]
