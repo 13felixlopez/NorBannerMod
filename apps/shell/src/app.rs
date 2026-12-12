@@ -1407,13 +1407,13 @@ impl App {
                 .cloned()
         };
         for screen in &mut self.screens {
-            let Some((at, shown)) = screen.window_app.clone() else {
+            let Some((rect, shown)) = screen.window_app.clone() else {
                 continue;
             };
             match find(&shown.app_id) {
                 Some(app) => {
                     if app.windows != shown.windows {
-                        screen.window_app = Some((at, app));
+                        screen.window_app = Some((rect, app));
                         screen.dirty = true;
                     }
                 }
@@ -4158,7 +4158,7 @@ impl App {
                     && bubble_reached(
                         pointer,
                         panel,
-                        tile.as_ref().map(|(rect, _)| *rect),
+                        screen.window_app.as_ref().map(|(r, _)| *r),
                         bar_edge,
                     );
                 if let Some((rect, app)) = &tile {
@@ -4167,7 +4167,7 @@ impl App {
                         .as_ref()
                         .is_none_or(|(_, shown)| shown.app_id != app.app_id);
                     if changed {
-                        screen.window_app = Some((rect.center(), app.clone()));
+                        screen.window_app = Some((*rect, app.clone()));
                         screen.dirty = true;
                         wanted_previews = Some(app.windows.clone());
                     }
