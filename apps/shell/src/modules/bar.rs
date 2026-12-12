@@ -32,6 +32,8 @@ pub struct BarState {
     pub network: Option<Rect>,
     /// The Bluetooth icon last frame, for the Bluetooth panel.
     pub bluetooth: Option<Rect>,
+    /// The battery icon last frame, for the battery panel.
+    pub battery: Option<Rect>,
     /// The power button (the user's picture) last frame, for the session
     /// bubble.
     pub power: Option<Rect>,
@@ -46,6 +48,7 @@ impl Default for BarState {
             tray: None,
             network: None,
             bluetooth: None,
+            battery: None,
             power: None,
         }
     }
@@ -68,6 +71,7 @@ enum Entry {
     Spacer,
     ActiveWindow,
     Tray,
+    Weather,
     Clock,
     StatusIcons,
     Power,
@@ -80,6 +84,7 @@ fn entry(id: &str) -> Option<Entry> {
         "spacer" => Entry::Spacer,
         "activeWindow" => Entry::ActiveWindow,
         "tray" => Entry::Tray,
+        "weather" => Entry::Weather,
         "clock" => Entry::Clock,
         "statusIcons" => Entry::StatusIcons,
         "power" => Entry::Power,
@@ -88,13 +93,14 @@ fn entry(id: &str) -> Option<Entry> {
 }
 
 /// What the bar leaves out when the screen is too short for everything.
-/// The open apps go last: first the weekday and the tray button, then fewer
-/// app tiles.
+/// The open apps go last: first the weekday, the tray button and the
+/// weather, then fewer app tiles.
 #[derive(Clone, Copy, Debug)]
 struct Fit {
     max_tiles: usize,
     no_tray: bool,
     no_weekday: bool,
+    no_weather: bool,
 }
 
 impl Fit {
@@ -104,6 +110,7 @@ impl Fit {
             max_tiles,
             no_tray: false,
             no_weekday: false,
+            no_weather: false,
         };
         let mut levels = vec![
             full,
@@ -119,6 +126,7 @@ impl Fit {
             Self {
                 no_weekday: true,
                 no_tray: true,
+                no_weather: true,
                 ..full
             },
         ];
@@ -192,6 +200,12 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         w + 6.0
     };
     let has_active = entries.iter().any(|e| matches!(e, Entry::ActiveWindow));
+    let vertical = matches!(along, Along::Vertical);
+    let weather_len = if entries.iter().any(|e| matches!(e, Entry::Weather)) {
+        super::weather::chip_length(ui, vertical)
+    } else {
+        0.0
+    };
     let spacing = t.spacing.medium;
     let v_padding = t.padding.large;
     let heights_for = |fit: Fit| -> Vec<Option<f32>> {
@@ -202,6 +216,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
+                Entry::Weather => Some(if fit.no_weather { 0.0 } else { weather_len }),
                 Entry::Clock => Some(clock_height(ui, fit)),
                 Entry::StatusIcons => Some(status_height(ui)),
                 Entry::Power => Some(inner),
@@ -267,6 +282,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.tray = None;
     state.network = None;
     state.bluetooth = None;
+    state.battery = None;
     state.power = None;
     let mut along_pos = along.span(bar).0 + v_padding;
     for (entry, height) in entries.iter().zip(&heights) {
@@ -291,6 +307,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 state.tray = Some(rect);
                 tray(ui, rect);
             }
+            Entry::Weather => super::weather::chip(ui, rect, vertical),
             Entry::Clock => clock(ui, rect, fit, along),
             Entry::StatusIcons => status_icons(ui, rect, state, along),
             Entry::Power => {
@@ -896,7 +913,8 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             Status::Battery => {
                 if let Some(battery) = ui.state.battery {
                     battery_capsule(ui, cell, battery.percent, battery.charging);
-                    ui.click(cell, Action::OpenPowerSettings);
+                    state.battery = Some(cell);
+                    ui.click(cell, Action::ToggleBattery);
                 }
             }
         }

@@ -155,6 +155,7 @@ enum Work {
     /// words' key for when it did not.
     BluetoothDone(String, bool, &'static str),
     Brightness(isize, f32),
+    Weather(Result<crate::weather::Report, String>),
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
@@ -280,7 +281,7 @@ pub fn is_known_command(command: &str) -> bool {
             | [
                 "drawers",
                 "toggle" | "open" | "close",
-                "launcher" | "session" | "dashboard" | "wifi" | "bluetooth"
+                "launcher" | "session" | "dashboard" | "wifi" | "bluetooth" | "battery"
             ]
             | [
                 "launcher" | "session" | "dashboard",
@@ -295,7 +296,10 @@ pub fn is_known_command(command: &str) -> bool {
             | ["desktop", "edit", "on" | "off"]
             | ["workspace", _]
             | ["osd", "show" | "mixer"]
-            | ["wifi" | "bluetooth", "toggle" | "open" | "close"]
+            | [
+                "wifi" | "bluetooth" | "battery",
+                "toggle" | "open" | "close"
+            ]
             | ["update", "available", _]
     )
 }
@@ -381,6 +385,14 @@ fn wallpaper_stamp() -> Option<(PathBuf, Option<std::time::SystemTime>)> {
 
 fn wallpaper_result_is_current(current: u64, received: u64) -> bool {
     current == received
+}
+
+fn battery_click_outside(
+    content: norbanner_core::geom::Rect,
+    point: (f32, f32),
+    action: Option<&Action>,
+) -> bool {
+    !content.contains(point.0, point.1) && action != Some(&Action::ToggleBattery)
 }
 
 fn first_decodable<T>(
@@ -2127,12 +2139,16 @@ impl App {
             if i != index {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
+                screen.battery.set(false, scale, now);
+                screen.dash_state.weather_open = false;
                 screen.set_activatable(false);
             }
         }
         let screen = &mut self.screens[index];
         if launcher {
             screen.session.set(false, scale, now);
+            screen.battery.set(false, scale, now);
+            screen.dash_state.weather_open = false;
             // The dashboard hangs from the top; on short screens the two
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
@@ -2155,6 +2171,7 @@ impl App {
             // The other panels on that side make way for it.
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
+            screen.battery.set(false, scale, now);
             screen.mixer.set(false, scale, now);
             screen.session.set(true, scale, now);
             screen.session_pinned = true;
@@ -2187,8 +2204,23 @@ impl App {
             screen.session_pinned = false;
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
+            screen.battery.set(false, scale, now);
+            screen.dash_state.weather_open = false;
             screen.set_activatable(false);
             screen.dirty = true;
+        }
+        self.keyboard = None;
+    }
+
+    fn close_battery(&mut self) {
+        let now = Instant::now();
+        let scale = self.config.appearance.anim_scale;
+        for screen in &mut self.screens {
+            if screen.battery.wanted {
+                screen.battery.set(false, scale, now);
+                screen.set_activatable(false);
+                screen.dirty = true;
+            }
         }
         self.keyboard = None;
     }
@@ -2219,6 +2251,33 @@ impl App {
         self.keyboard = Some(id);
         take_focus(hwnd);
         self.wifi_work(|| None);
+    }
+
+    /// Opens the battery panel on the pointer's screen, or closes it.
+    fn toggle_battery(&mut self) {
+        if self.state.battery.is_none() {
+            return;
+        }
+        if self.screens.iter().any(|s| s.battery.wanted) {
+            self.close_keyboard_drawers();
+            return;
+        }
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        self.close_keyboard_drawers();
+        let (scale, now) = (self.config.appearance.anim_scale, Instant::now());
+        let screen = &mut self.screens[i];
+        screen.battery.set(true, scale, now);
+        screen.set_activatable(true);
+        screen.dirty = true;
+        let (hwnd, id) = (screen.hwnd, screen.id());
+        let front = tracker::foreground_window();
+        if !self.screens.iter().any(|s| s.id() == front) {
+            self.previous_front = front;
+        }
+        self.keyboard = Some(id);
+        take_focus(hwnd);
     }
 
     /// Opens the Bluetooth panel on the pointer's screen (it takes the
@@ -2323,6 +2382,24 @@ impl App {
             let _ = tx.send(Work::Wifi(norbanner_shell::wifi::scan()));
             post();
         });
+    }
+
+    fn weather_work(&mut self) {
+        if self.state.weather.loading {
+            return;
+        }
+        self.state.weather.loading = true;
+        self.state.weather.error = None;
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let location = self.config.services.weather_location.clone();
+        let _ = thread::Builder::new()
+            .name("weather".into())
+            .spawn(move || {
+                let result = crate::weather::fetch(&location);
+                let _ = tx.send(Work::Weather(result));
+                wake(control);
+            });
     }
 
     /// Joins the open row's network, with the typed password if it asks
@@ -2442,7 +2519,83 @@ impl App {
             if launcher_open {
                 self.close_keyboard_drawers();
             }
+        } else {
+            screen.dash_state.weather_open = false;
         }
+    }
+
+    fn toggle_weather(&mut self) {
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let screen = &mut self.screens[i];
+        if !screen.dashboard.wanted {
+            return;
+        }
+        screen.dash_state.weather_open = !screen.dash_state.weather_open;
+        screen.dirty = true;
+        if screen.dash_state.weather_open && self.weather_stale() {
+            self.weather_work();
+        }
+    }
+
+    /// The bar's weather item: the dashboard opens (and stays, as after a
+    /// click) on its weather page; a second click closes it again.
+    fn open_weather(&mut self) {
+        if !self.config.dashboard.enabled {
+            return;
+        }
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let now = Instant::now();
+        let scale = self.config.appearance.anim_scale;
+        {
+            let screen = &mut self.screens[i];
+            if screen.dashboard.wanted && screen.dash_state.weather_open {
+                screen.dashboard.set(false, scale, now);
+                screen.dashboard_pinned = false;
+                screen.dash_state.weather_open = false;
+                screen.dirty = true;
+                return;
+            }
+        }
+        // Never both: the dashboard asks the launcher to make way (which
+        // also puts the weather page away, so this comes first).
+        if self.screens[i].launcher.wanted {
+            self.close_keyboard_drawers();
+        }
+        let screen = &mut self.screens[i];
+        screen.dash_state.weather_open = true;
+        screen.dashboard.set(true, scale, now);
+        screen.dashboard_pinned = true;
+        screen.dirty = true;
+        self.state.usage = self.sampler.sample();
+        if self.weather_stale() {
+            self.weather_work();
+        }
+    }
+
+    /// Whether the weather should be looked up again: never looked up, or
+    /// the last look is old (sooner after a failure).
+    fn weather_stale(&self) -> bool {
+        let view = &self.state.weather;
+        if view.loading {
+            return false;
+        }
+        let wait = if view.error.is_some() { 120 } else { 30 * 60 };
+        view.fetched
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(wait))
+    }
+
+    /// Whether the bar shows the weather, so it is kept up to date without
+    /// the dashboard being open.
+    fn bar_shows_weather(&self) -> bool {
+        self.config
+            .bar
+            .entries
+            .iter()
+            .any(|e| e.enabled && e.id == "weather")
     }
 
     /// Settings found a newer version (and the user installs by hand): its
@@ -2518,6 +2671,9 @@ impl App {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
+            Action::ToggleWeather => self.toggle_weather(),
+            Action::OpenWeather => self.open_weather(),
+            Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
                 self.close_keyboard_drawers();
                 let scale = self.config.appearance.anim_scale;
@@ -2760,7 +2916,10 @@ impl App {
             Action::OpenNetworkSettings => open_uri("ms-settings:network"),
             Action::OpenBluetoothSettings => open_uri("ms-settings:bluetooth"),
             Action::OpenSoundSettings => open_uri("ms-settings:sound"),
-            Action::OpenPowerSettings => open_uri("ms-settings:powersleep"),
+            Action::OpenPowerSettings => {
+                self.close_battery();
+                open_uri("ms-settings:powersleep");
+            }
             Action::OpenDateSettings => open_uri("ms-settings:dateandtime"),
             Action::TaskManager => {
                 if let Err(error) = shell_launcher::open("taskmgr.exe") {
@@ -2902,6 +3061,7 @@ impl App {
                 }
             }
             Action::ToggleBluetooth => self.toggle_bluetooth(),
+            Action::ToggleBattery => self.toggle_battery(),
             Action::BluetoothSearch => {
                 if !self.state.bt_panel.searching {
                     self.bluetooth_work(|| None, true);
@@ -3178,6 +3338,7 @@ impl App {
                     "dashboard" => self.screens.iter().any(|s| s.dashboard.wanted),
                     "wifi" => self.screens.iter().any(|s| s.wifi.wanted),
                     "bluetooth" => self.screens.iter().any(|s| s.bluetooth.wanted),
+                    "battery" => self.screens.iter().any(|s| s.battery.wanted),
                     _ => false,
                 };
                 let want = match *verb {
@@ -3192,6 +3353,7 @@ impl App {
                         "dashboard" => self.toggle_dashboard(),
                         "wifi" => self.toggle_wifi(),
                         "bluetooth" => self.toggle_bluetooth(),
+                        "battery" => self.toggle_battery(),
                         _ => {}
                     }
                 }
@@ -3321,6 +3483,15 @@ impl App {
                         HitKind::Click(action) => Some(action.clone()),
                         _ => None,
                     });
+                let battery_outside = screen.battery.wanted
+                    && battery_click_outside(
+                        screen.placements.battery.content,
+                        (lx, ly),
+                        released.as_ref(),
+                    );
+                if battery_outside {
+                    self.close_battery();
+                }
                 if let (Some(pressed), Some(released)) = (pressed, released)
                     && pressed == released
                 {
@@ -3896,6 +4067,21 @@ impl App {
                 Work::Brightness(monitor, value) => {
                     self.state.brightness.insert(monitor, value);
                 }
+                Work::Weather(result) => {
+                    self.state.weather.loading = false;
+                    self.state.weather.fetched = Some(Instant::now());
+                    match result {
+                        Ok(report) => {
+                            self.state.weather.report = Some(report);
+                            self.state.weather.error = None;
+                        }
+                        Err(error) => {
+                            norbanner_shell::log::line(&format!("weather lookup failed: {error}"));
+                            self.state.weather.error = Some(error);
+                        }
+                    }
+                    self.mark_all_dirty();
+                }
             }
         }
     }
@@ -3923,6 +4109,12 @@ impl App {
                 .is_none_or(|at| at.elapsed() > Duration::from_secs(20))
         {
             self.bluetooth_work(|| None, false);
+        }
+        // The bar's weather item looks the weather up on its own (the
+        // location lookup and Open-Meteo see this machine's address, so only
+        // when the item is switched on).
+        if self.bar_shows_weather() && self.weather_stale() {
+            self.weather_work();
         }
         let clock = Clock::now();
         // Some changes (a slideshow, Spotlight) may not announce themselves.
@@ -4515,11 +4707,25 @@ mod tests {
         assert!(is_known_command("drawers toggle launcher"));
         assert!(is_known_command("drawers open wifi"));
         assert!(is_known_command("drawers close bluetooth"));
+        assert!(is_known_command("drawers toggle battery"));
+        assert!(is_known_command("battery toggle"));
         assert!(is_known_command("launcher toggle"));
         assert!(!is_known_command("drawers toggle"));
         assert!(!is_known_command("drawers toggle unknown"));
         assert!(!is_known_command("drawers toggle launcher extra"));
         assert!(!is_known_command("drawers toggle unknown extra"));
+    }
+
+    #[test]
+    fn battery_clicks_only_close_outside_the_popout() {
+        let content = norbanner_core::geom::Rect::new(100.0, 100.0, 200.0, 200.0);
+        assert!(!battery_click_outside(content, (150.0, 150.0), None));
+        assert!(battery_click_outside(content, (50.0, 50.0), None));
+        assert!(!battery_click_outside(
+            content,
+            (50.0, 50.0),
+            Some(&Action::ToggleBattery)
+        ));
     }
 
     #[test]

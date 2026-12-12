@@ -10,6 +10,13 @@ pub enum Action {
     ToggleLauncher,
     ToggleSession,
     ToggleDashboard,
+    /// Switches the dashboard between its two tabs: the overview and the
+    /// weather page.
+    ToggleWeather,
+    /// Opens the dashboard on its weather page (the bar's weather item).
+    OpenWeather,
+    /// Looks the weather up again.
+    RefreshWeather,
     CloseDrawers,
     /// Opens the app with this shell id and closes the launcher.
     Launch(String),
@@ -91,6 +98,8 @@ pub enum Action {
     CleanDrip(u32),
     /// Opens or closes the Bluetooth panel beside the bar's Bluetooth icon.
     ToggleBluetooth,
+    /// Opens or closes the battery panel beside the bar's battery icon.
+    ToggleBattery,
     /// Looks for Bluetooth devices nearby.
     BluetoothSearch,
     /// Turns the Bluetooth radio on or off.

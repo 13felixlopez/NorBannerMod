@@ -20,7 +20,7 @@ use crate::{
     media::Control,
     render::paint::TextStyle,
     state::{self, format_date},
-    strings::text,
+    strings::{text, word},
     ui::{Ctx, Ui},
 };
 
@@ -28,6 +28,8 @@ use crate::{
 pub struct DashState {
     /// Months away from the current one the calendar shows.
     pub month_offset: i32,
+    /// The weather page (the dashboard's second tab) is showing.
+    pub weather_open: bool,
 }
 
 struct Layout {
@@ -76,6 +78,10 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
     let area = rect.inset(t.padding.large);
+    if dash.weather_open {
+        weather_tab(ui, area, dash);
+        return;
+    }
     let left_w = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
     let user = Rect::new(area.x, area.y, left_w, l.user_h);
     let row_y = area.y + l.user_h + gap;
@@ -83,14 +89,88 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let calendar = Rect::new(date.right() + gap, row_y, l.calendar_w, l.row_h);
     let resources = Rect::new(calendar.right() + gap, row_y, l.resources_w, l.row_h);
     let media = Rect::new(area.x + left_w + gap, area.y, l.media_w, area.h);
-    user_card(ui, user);
+    user_card(ui, user, dash);
     date_card(ui, date);
     calendar_card(ui, calendar, dash);
     resources_card(ui, resources);
     media_card(ui, media);
 }
 
-fn user_card(ui: &mut Ui, rect: Rect) {
+/// Height of the tab switch.
+fn tabs_height(t: &crate::tokens::Tokens) -> f32 {
+    t.font.normal * 2.6
+}
+
+/// Width of one tab of the switch.
+fn tab_width(t: &crate::tokens::Tokens) -> f32 {
+    t.font.normal * 7.5
+}
+
+fn tabs_width(t: &crate::tokens::Tokens) -> f32 {
+    tab_width(t) * 2.0 + TAB_INSET * 2.0
+}
+
+const TAB_INSET: f32 = 3.0;
+
+/// The switch between the dashboard and its weather page: two tabs in a
+/// pill, the open one filled. The other one is a click away.
+fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let track = Rect::new(at.0, at.1, tabs_width(&t), tabs_height(&t));
+    ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    let tabs = [
+        ("tab_dashboard", !dash.weather_open),
+        ("tab_weather", dash.weather_open),
+    ];
+    for (i, (key, open)) in tabs.into_iter().enumerate() {
+        let pill = Rect::new(
+            track.x + TAB_INSET + tab_width(&t) * i as f32,
+            track.y + TAB_INSET,
+            tab_width(&t),
+            track.h - TAB_INSET * 2.0,
+        );
+        let radius = pill.h / 2.0;
+        if open {
+            ui.p.rect(pill, radius, pal.secondary_container);
+        } else {
+            ui.button(pill, radius, pal.on_surface, Action::ToggleWeather);
+        }
+        ui.p.text(
+            word(key),
+            pill,
+            TextStyle::new(t.font.normal).weight(600.0).center(),
+            if open {
+                pal.on_secondary_container
+            } else {
+                pal.on_surface_variant
+            },
+        );
+    }
+}
+
+/// The dashboard's second tab: the tab switch and a refresh button over
+/// the weather page, which takes all the room the dashboard has.
+fn weather_tab(ui: &mut Ui, area: Rect, dash: &DashState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let gap = t.spacing.medium;
+    let head = tabs_height(&t);
+    tabs(ui, (area.x, area.y), dash);
+    ui.icon_button(
+        Rect::new(area.right() - head, area.y, head, head),
+        icons::CACHED,
+        t.icon.medium,
+        0.0,
+        Some(pal.surface_container_high),
+        pal.on_surface_variant,
+        Action::RefreshWeather,
+    );
+    let body = Rect::new(area.x, area.y + head + gap, area.w, area.h - head - gap);
+    super::weather::page(ui, body);
+}
+
+fn user_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
     let pal = *ui.pal;
     ui.card(rect, t.rounding.extra_large);
@@ -120,7 +200,7 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         );
     }
     let x = avatar.right() + t.spacing.large;
-    let w = rect.right() - x - t.padding.large;
+    let w = rect.right() - x - t.padding.large * 2.0 - tabs_width(&t);
     let name = ui.state.user_name.clone();
     ui.p.text(
         &name,
@@ -148,6 +228,14 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         ),
         TextStyle::new(t.font.normal),
         pal.on_surface_variant,
+    );
+    tabs(
+        ui,
+        (
+            rect.right() - t.padding.large - tabs_width(&t),
+            rect.y + t.padding.large,
+        ),
+        dash,
     );
 }
 
@@ -339,15 +427,15 @@ fn resources_card(ui: &mut Ui, rect: Rect) {
     let area = rect.inset(t.padding.large);
     let column = area.w / 3.0;
     let bar_w = t.dash_progress * 1.6;
-    let icon_h = t.icon.medium + t.spacing.small;
+    let icon_h = t.icon.medium + t.spacing.small + t.font.smaller * 1.4;
     let percent_h = t.font.small * 1.6;
     for (i, (glyph, value, label, colour)) in meters.into_iter().enumerate() {
         let x = area.x + column * i as f32 + (column - bar_w) / 2.0;
         let track = Rect::new(x, area.y + percent_h, bar_w, area.h - icon_h - percent_h);
-        ui.p.rect(track, t.full, pal.secondary_container);
+        ui.p.rect(track, t.full, ui.layer);
         let filled = track.h * value.clamp(0.0, 1.0);
         if filled > 0.5 {
-            ui.p.rect(
+            ui.p.rect_gradient(
                 Rect::new(
                     track.x,
                     track.bottom() - filled,
@@ -356,6 +444,7 @@ fn resources_card(ui: &mut Ui, rect: Rect) {
                 ),
                 t.full,
                 colour,
+                pal.on_surface.with_alpha(0.12),
             );
         }
         let cx = x + bar_w / 2.0;
@@ -381,15 +470,19 @@ fn resources_card(ui: &mut Ui, rect: Rect) {
             column,
             icon_h,
         );
-        ui.p.icon(
-            glyph,
-            cx,
-            cell.y + cell.h / 2.0 + t.spacing.small / 2.0,
-            t.icon.medium,
-            0.0,
-            colour,
+        let icon_y = cell.y + t.icon.medium / 2.0 + t.spacing.small / 2.0;
+        ui.p.icon(glyph, cx, icon_y, t.icon.medium, 0.0, colour);
+        ui.p.text(
+            &label,
+            Rect::new(
+                cell.x,
+                icon_y + t.icon.medium / 2.0 + t.spacing.small,
+                cell.w,
+                t.font.smaller * 1.4,
+            ),
+            TextStyle::new(t.font.smaller).weight(500.0).center(),
+            pal.on_surface_variant,
         );
-        let _ = label;
     }
 }
 
