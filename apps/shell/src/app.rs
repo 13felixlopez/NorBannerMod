@@ -2140,6 +2140,7 @@ impl App {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
                 screen.battery.set(false, scale, now);
+                screen.dash_state.weather_open = false;
                 screen.set_activatable(false);
             }
         }
@@ -2147,6 +2148,7 @@ impl App {
         if launcher {
             screen.session.set(false, scale, now);
             screen.battery.set(false, scale, now);
+            screen.dash_state.weather_open = false;
             // The dashboard hangs from the top; on short screens the two
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
