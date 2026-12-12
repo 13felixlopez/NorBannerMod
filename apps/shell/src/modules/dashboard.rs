@@ -28,6 +28,8 @@ use crate::{
 pub struct DashState {
     /// Months away from the current one the calendar shows.
     pub month_offset: i32,
+    /// The weather section replaces the resource card while open.
+    pub weather_open: bool,
 }
 
 struct Layout {
@@ -83,14 +85,18 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let calendar = Rect::new(date.right() + gap, row_y, l.calendar_w, l.row_h);
     let resources = Rect::new(calendar.right() + gap, row_y, l.resources_w, l.row_h);
     let media = Rect::new(area.x + left_w + gap, area.y, l.media_w, area.h);
-    user_card(ui, user);
+    user_card(ui, user, dash);
     date_card(ui, date);
     calendar_card(ui, calendar, dash);
-    resources_card(ui, resources);
+    if dash.weather_open {
+        super::weather::draw(ui, resources);
+    } else {
+        resources_card(ui, resources);
+    }
     media_card(ui, media);
 }
 
-fn user_card(ui: &mut Ui, rect: Rect) {
+fn user_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
     let pal = *ui.pal;
     ui.card(rect, t.rounding.extra_large);
@@ -148,6 +154,26 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         ),
         TextStyle::new(t.font.normal),
         pal.on_surface_variant,
+    );
+    let weather_side = t.icon.medium + t.padding.small * 2.0;
+    let weather = Rect::new(
+        rect.right() - t.padding.large - weather_side,
+        rect.y + t.padding.large,
+        weather_side,
+        weather_side,
+    );
+    ui.icon_button(
+        weather,
+        icons::LIGHT_MODE,
+        t.icon.medium,
+        if dash.weather_open { 1.0 } else { 0.0 },
+        dash.weather_open.then_some(pal.secondary_container),
+        if dash.weather_open {
+            pal.on_secondary_container
+        } else {
+            pal.on_surface_variant
+        },
+        Action::ToggleWeather,
     );
 }
 
@@ -339,15 +365,15 @@ fn resources_card(ui: &mut Ui, rect: Rect) {
     let area = rect.inset(t.padding.large);
     let column = area.w / 3.0;
     let bar_w = t.dash_progress * 1.6;
-    let icon_h = t.icon.medium + t.spacing.small;
+    let icon_h = t.icon.medium + t.spacing.small + t.font.smaller * 1.4;
     let percent_h = t.font.small * 1.6;
     for (i, (glyph, value, label, colour)) in meters.into_iter().enumerate() {
         let x = area.x + column * i as f32 + (column - bar_w) / 2.0;
         let track = Rect::new(x, area.y + percent_h, bar_w, area.h - icon_h - percent_h);
-        ui.p.rect(track, t.full, pal.secondary_container);
+        ui.p.rect(track, t.full, ui.layer);
         let filled = track.h * value.clamp(0.0, 1.0);
         if filled > 0.5 {
-            ui.p.rect(
+            ui.p.rect_gradient(
                 Rect::new(
                     track.x,
                     track.bottom() - filled,
@@ -356,6 +382,7 @@ fn resources_card(ui: &mut Ui, rect: Rect) {
                 ),
                 t.full,
                 colour,
+                pal.on_surface.with_alpha(0.12),
             );
         }
         let cx = x + bar_w / 2.0;
@@ -381,15 +408,19 @@ fn resources_card(ui: &mut Ui, rect: Rect) {
             column,
             icon_h,
         );
-        ui.p.icon(
-            glyph,
-            cx,
-            cell.y + cell.h / 2.0 + t.spacing.small / 2.0,
-            t.icon.medium,
-            0.0,
-            colour,
+        let icon_y = cell.y + t.icon.medium / 2.0 + t.spacing.small / 2.0;
+        ui.p.icon(glyph, cx, icon_y, t.icon.medium, 0.0, colour);
+        ui.p.text(
+            &label,
+            Rect::new(
+                cell.x,
+                icon_y + t.icon.medium / 2.0 + t.spacing.small,
+                cell.w,
+                t.font.smaller * 1.4,
+            ),
+            TextStyle::new(t.font.smaller).weight(500.0).center(),
+            pal.on_surface_variant,
         );
-        let _ = label;
     }
 }
 

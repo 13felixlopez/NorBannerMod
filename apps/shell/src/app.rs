@@ -155,6 +155,7 @@ enum Work {
     /// words' key for when it did not.
     BluetoothDone(String, bool, &'static str),
     Brightness(isize, f32),
+    Weather(Result<crate::weather::Report, String>),
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
@@ -2202,6 +2203,7 @@ impl App {
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
+            screen.dash_state.weather_open = false;
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -2380,6 +2382,24 @@ impl App {
         });
     }
 
+    fn weather_work(&mut self) {
+        if self.state.weather.loading {
+            return;
+        }
+        self.state.weather.loading = true;
+        self.state.weather.error = None;
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let location = self.config.services.weather_location.clone();
+        let _ = thread::Builder::new()
+            .name("weather".into())
+            .spawn(move || {
+                let result = crate::weather::fetch(&location);
+                let _ = tx.send(Work::Weather(result));
+                wake(control);
+            });
+    }
+
     /// Joins the open row's network, with the typed password if it asks
     /// for one (handed to Windows and dropped here).
     fn wifi_connect(&mut self) {
@@ -2497,6 +2517,26 @@ impl App {
             if launcher_open {
                 self.close_keyboard_drawers();
             }
+        } else {
+            screen.dash_state.weather_open = false;
+        }
+    }
+
+    fn toggle_weather(&mut self) {
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let screen = &mut self.screens[i];
+        if !screen.dashboard.wanted {
+            return;
+        }
+        screen.dash_state.weather_open = !screen.dash_state.weather_open;
+        screen.dirty = true;
+        if screen.dash_state.weather_open
+            && self.state.weather.report.is_none()
+            && !self.state.weather.loading
+        {
+            self.weather_work();
         }
     }
 
@@ -2573,6 +2613,7 @@ impl App {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
+            Action::ToggleWeather => self.toggle_weather(),
             Action::CloseDrawers => {
                 self.close_keyboard_drawers();
                 let scale = self.config.appearance.anim_scale;
@@ -3965,6 +4006,20 @@ impl App {
                 }
                 Work::Brightness(monitor, value) => {
                     self.state.brightness.insert(monitor, value);
+                }
+                Work::Weather(result) => {
+                    self.state.weather.loading = false;
+                    match result {
+                        Ok(report) => {
+                            self.state.weather.report = Some(report);
+                            self.state.weather.error = None;
+                        }
+                        Err(error) => {
+                            norbanner_shell::log::line(&format!("weather lookup failed: {error}"));
+                            self.state.weather.error = Some(error);
+                        }
+                    }
+                    self.mark_all_dirty();
                 }
             }
         }

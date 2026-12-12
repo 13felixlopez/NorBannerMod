@@ -456,6 +456,7 @@ impl Screen {
             || self.bluetooth.animating(now)
             || self.battery.animating(now)
             || self.windows.animating(now)
+            || self.dash_state.weather_open
             || self.bar_width.animating(now)
             || self.fullscreen.animating(now)
             || self.bar_state.animating(now)

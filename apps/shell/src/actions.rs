@@ -10,6 +10,8 @@ pub enum Action {
     ToggleLauncher,
     ToggleSession,
     ToggleDashboard,
+    /// Shows or hides the dashboard's weather section.
+    ToggleWeather,
     CloseDrawers,
     /// Opens the app with this shell id and closes the launcher.
     Launch(String),

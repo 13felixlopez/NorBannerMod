@@ -144,6 +144,7 @@ pub struct SystemState {
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,
     pub battery: Option<Battery>,
+    pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,
     pub kb_layout: Option<String>,
@@ -197,6 +198,13 @@ pub struct SystemState {
     /// A newer Norbanner on GitHub (its version), until the user opens
     /// Settings to install it or closes the bubble.
     pub update: Option<String>,
+}
+
+#[derive(Default)]
+pub struct WeatherView {
+    pub report: Option<crate::weather::Report>,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 /// The Bluetooth panel's state.

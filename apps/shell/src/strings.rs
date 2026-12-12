@@ -956,6 +956,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "weather_loading",
+        [
+            "Finding the weather…",
+            "Buscando el tiempo…",
+            "Recherche de la météo…",
+            "Buscando o tempo…",
+        ],
+    ),
+    (
         "mixer_empty",
         [
             "No app is playing sound",

@@ -17,6 +17,7 @@ pub mod overlay;
 pub mod session;
 pub mod tray;
 pub mod update;
+pub mod weather;
 pub mod widgets;
 pub mod wifi;
 pub mod window_list;

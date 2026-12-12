@@ -401,7 +401,7 @@ impl Drop for Handle {
 /// An HTTPS GET of `path` on `host`: the body of a 200 response,
 /// `Ok(None)` for any other answer (nothing there), `Err` when the service
 /// could not be reached or did not answer in time.
-fn get(host: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
+pub(crate) fn get(host: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
     match request(host, path) {
         Some((200, body)) => Ok(Some(body)),
         Some(_) => Ok(None),
