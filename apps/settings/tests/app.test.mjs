@@ -47,6 +47,25 @@ test("patches merge into nested objects and replace lists", async () => {
   assert.equal(config.bar.clock.showDate, false);
 });
 
+test("clearing the wallpaper invalidates the cached preview", async () => {
+  let previews = 0;
+  const invoke = async (name) => {
+    if (name === "wallpaper_preview") {
+      previews += 1;
+      return `preview-${previews}`;
+    }
+    if (name === "clear_wallpaper") return null;
+    throw new Error(`unexpected invoke: ${name}`);
+  };
+  const { clearWallpaper, loadWallpaperPreview } = await load("config.ts", {
+    "@tauri-apps/api/core": { invoke },
+  });
+  assert.equal(await loadWallpaperPreview(), "preview-1");
+  assert.equal(await loadWallpaperPreview(), "preview-1");
+  await clearWallpaper();
+  assert.equal(await loadWallpaperPreview(), "preview-2");
+});
+
 test("the list editor renders entries with switches and reorder buttons", async () => {
   const { ListEditor } = await load("controls.tsx");
   const html = renderToStaticMarkup(React.createElement(ListEditor, {
