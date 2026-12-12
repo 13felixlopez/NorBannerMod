@@ -86,7 +86,7 @@ liquid.
 | IPC (`caelestia shell …`) | `norbanner shell …` over `WM_COPYDATA` | ✅ |
 | Config `~/.config/caelestia/shell.json`, live reload | `%APPDATA%\Norbanner\shell.json`, live reload | ✅ |
 | `modules/nexus` (settings) | `apps/settings` (Tauri) | ✅ first version |
-| Bar popouts (network, audio, battery, tray menus, window preview) | — | Phase 2 |
+| Bar popouts (network, Bluetooth, battery, tray menus, window preview) | `modules/wifi.rs`, `modules/bluetooth.rs`, `modules/battery.rs` | ✅ network/Bluetooth/battery |
 | `modules/notifications`, `modules/sidebar` | Needs `UserNotificationListener` (requires package identity) | Phase 3 |
 | `modules/utilities` (toggles, recording, idle inhibit) | — | Phase 3 |
 | `modules/lock` | Windows owns the lock screen; Norbanner uses `LockWorkStation` | Not planned |

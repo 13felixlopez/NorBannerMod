@@ -27,8 +27,9 @@ Caelestia's design, not its code.
 - **Bar.** Logo (opens the launcher), virtual desktops as workspaces with an
   animated indicator and the apps on each one, the active window, hidden tray
   icons, a vertical clock, network/Bluetooth/battery/Caps Lock status and a
-  power button. Scroll on the bar to switch desktops, change the volume (top
-  half) or brightness (bottom half).
+  power button. Battery opens a popout with charge, charging and Energy Saver
+  state. Scroll on the bar to switch desktops, change the volume (top half)
+  or brightness (bottom half).
 - **Dashboard** (hover the top edge): you and your uptime, a large clock, the
   month, CPU/memory/disk meters and what is playing, with controls and a
   progress arc around the cover. The **Weather** tab opens a
