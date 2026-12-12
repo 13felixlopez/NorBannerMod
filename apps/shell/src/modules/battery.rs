@@ -42,8 +42,6 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     let pal = *ui.pal;
     let area = rect.inset(t.padding.large);
 
-    ui.p.rect(rect, t.full, pal.surface);
-
     ui.p.text(
         word("battery_title"),
         Rect::new(area.x, area.y, area.w, t.font.normal * 1.5),
