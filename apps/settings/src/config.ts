@@ -142,7 +142,11 @@ export const applyWallpaperFile = async (path: string) => {
 /** Whether Wallpaper Engine owns the visible wallpaper. */
 export const wallpaperEngineRunning = () => invoke<boolean>("wallpaper_engine_running");
 /** Puts Windows' own desktop back (a solid colour). */
-export const clearWallpaper = () => invoke<void>("clear_wallpaper");
+export const clearWallpaper = async () => {
+  await invoke<void>("clear_wallpaper");
+  wallpaperRequest = undefined;
+  wallpaperSelectionRequest = undefined;
+};
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
 export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
 export const getAutostart = () => invoke<boolean>("get_autostart");

@@ -276,7 +276,12 @@ pub fn is_known_command(command: &str) -> bool {
     let words: Vec<&str> = command.split_whitespace().collect();
     matches!(
         words.as_slice(),
-        ["drawers", "toggle" | "open" | "close", ..]
+        ["drawers", "close"]
+            | [
+                "drawers",
+                "toggle" | "open" | "close",
+                "launcher" | "session" | "dashboard" | "wifi" | "bluetooth"
+            ]
             | [
                 "launcher" | "session" | "dashboard",
                 "toggle" | "open" | "close"
@@ -4477,6 +4482,18 @@ mod tests {
         assert!(is_known_command("update available 0.1.36"));
         assert!(!is_known_command("update available"));
         assert!(!is_known_command(""));
+    }
+
+    #[test]
+    fn validates_drawer_commands() {
+        assert!(is_known_command("drawers toggle launcher"));
+        assert!(is_known_command("drawers open wifi"));
+        assert!(is_known_command("drawers close bluetooth"));
+        assert!(is_known_command("launcher toggle"));
+        assert!(!is_known_command("drawers toggle"));
+        assert!(!is_known_command("drawers toggle unknown"));
+        assert!(!is_known_command("drawers toggle launcher extra"));
+        assert!(!is_known_command("drawers toggle unknown extra"));
     }
 
     #[test]

@@ -85,6 +85,7 @@ export function App() {
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const pending = useRef<Patch<Config>>({});
   const timer = useRef<number | undefined>(undefined);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
 
   const t = useMemo(
     () => textsFor(resolveLanguage(config?.general.language ?? "system", navigator.language)),
@@ -158,14 +159,30 @@ export function App() {
     timer.current = window.setTimeout(() => {
       const send = pending.current;
       pending.current = {};
-      saveConfig(send).then((saved) => { setConfigState(saved); setError(null); })
-        .catch((e) => setError(t.saveError.replace("{error}", String(e))));
+      saveQueue.current = saveQueue.current.then(async () => {
+        try {
+          const saved = await saveConfig(send);
+          setConfigState(saved);
+          setError(null);
+        } catch (e) {
+          setError(t.saveError.replace("{error}", String(e)));
+        }
+      });
     }, 140);
   }, [t]);
 
   const reset = useCallback(() => {
-    defaultConfig().then((defaults) => {
-      saveConfig(defaults as Patch<Config>).then(setConfigState).catch((e) => setError(String(e)));
+    window.clearTimeout(timer.current);
+    pending.current = {};
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        const defaults = await defaultConfig();
+        const saved = await saveConfig(defaults as Patch<Config>);
+        setConfigState(saved);
+        setError(null);
+      } catch (e) {
+        setError(String(e));
+      }
     });
   }, []);
 

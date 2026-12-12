@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.63]
+
+### English
+
+- New **Outline** clock style: hollow numbers drawn only by a white edge, with the date below outlined the same way.
+- Every clock style now draws its date in its own look: in the time's gradient (digital, stacked, gradient), glowing (neon), on a dark glass strip (flip), made of dots (LED dots), and in the accent colour (rings, orbit).
+
+### Español
+
+- Nuevo estilo de reloj **Contorno**: números huecos, dibujados solo con un borde blanco, y la fecha de abajo con el mismo contorno.
+- Cada estilo de reloj dibuja ahora la fecha a su manera: con el degradado de la hora (digital, apilado, degradado), brillando (neón), sobre una franja de cristal oscuro (flip), hecha de puntos (puntos LED) y en el color de acento (anillos, órbita).
+
 ## [0.1.62]
 
 ### English
