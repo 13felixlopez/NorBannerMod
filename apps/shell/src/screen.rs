@@ -288,14 +288,15 @@ pub struct Placements {
 
 impl Screen {
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
-        // One pixel short on the right edge only. A window covering the
-        // monitor exactly makes Windows report a full-screen app
+        // One pixel short on the right edge of the primary monitor only
+        // (the one at the virtual screen's origin). A window covering it
+        // exactly makes Windows report a full-screen app
         // (SHQueryUserNotificationState), and wallpaper programs such as
-        // Wallpaper Engine pause themselves for that; a single side is
-        // enough, and the right one is the least seen. `rect` itself stays
-        // the monitor's for everything that maps coordinates or reserves
-        // space.
-        let width = rect.right - rect.left - 1;
+        // Wallpaper Engine pause themselves for that; measured, only the
+        // primary monitor decides it. `rect` itself stays the monitor's for
+        // everything that maps coordinates or reserves space.
+        let primary = rect.left == 0 && rect.top == 0;
+        let width = rect.right - rect.left - i32::from(primary);
         let height = rect.bottom - rect.top;
         // SAFETY: Creates a top-level popup of our registered class; the
         // handle is destroyed in Drop.
