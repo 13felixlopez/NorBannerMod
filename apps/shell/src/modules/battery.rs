@@ -65,7 +65,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     let bar_y = area.y + t.font.normal * 4.25;
     let bar_h = t.font.small * 1.2;
     let bar = Rect::new(area.x, bar_y, area.w, bar_h);
-    ui.p.rect(bar, bar_h / 2.0, pal.surface_container_highest);
+    ui.p.rect(bar, bar_h / 2.0, ui.layer);
     let level = bar.w * f32::from(battery.percent.min(100)) / 100.0;
     if level > 0.0 {
         ui.p.rect_gradient(
@@ -97,18 +97,19 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
 
     let button_h = t.font.normal * 2.6;
     let button = Rect::new(area.x, area.bottom() - button_h, area.w, button_h);
-    ui.p.rect(button, button_h / 2.0, pal.primary);
+    ui.p.rect(button, button_h / 2.0, ui.layer);
+    ui.p.outline(button, button_h / 2.0, 1.0, pal.primary.with_alpha(0.35));
     ui.button(
         button,
         button_h / 2.0,
-        pal.on_primary,
+        pal.primary,
         Action::OpenPowerSettings,
     );
     ui.p.text(
         word("battery_settings"),
         button,
         TextStyle::new(t.font.normal).weight(600.0).center(),
-        pal.on_primary,
+        pal.primary,
     );
 }
 
