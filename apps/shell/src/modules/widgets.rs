@@ -772,11 +772,13 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
                 p.on_surface,
             );
             if widget.shows("date") {
-                ui.p.text(
-                    &format_date(c.year, c.month, c.day, "dddd d"),
+                // In the hour's gradient, like the time.
+                ui.p.text_gradient(
+                    &capitalize(&format_date(c.year, c.month, c.day, "dddd d")),
                     Rect::new(r.x, top + line * 2.0, r.w, line * 0.3),
-                    TextStyle::new(line * 0.2).weight(500.0).center(),
-                    p.on_surface_variant,
+                    TextStyle::new(line * 0.2).weight(700.0).center(),
+                    main,
+                    p.secondary,
                 );
             }
         }
@@ -805,12 +807,16 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
                 main,
                 p.secondary,
             );
-            ui.p.text(
-                &capitalize(&date),
-                Rect::new(r.x, top + size * 1.15, r.w, date_h * 1.4),
-                TextStyle::new(date_h).weight(500.0).center(),
-                p.on_surface_variant,
-            );
+            if date_h > 0.0 {
+                // In the time's gradient.
+                ui.p.text_gradient(
+                    &capitalize(&date),
+                    Rect::new(r.x, top + size * 1.15, r.w, date_h * 1.4),
+                    TextStyle::new(date_h).weight(650.0).center(),
+                    main,
+                    p.secondary,
+                );
+            }
         }
     }
 }

@@ -247,6 +247,9 @@ section!(
             ("activeWindow", true),
             ("spacer", true),
             ("tray", true),
+            // Off until switched on: it looks the weather up by the
+            // machine's address.
+            ("weather", false),
             ("clock", true),
             ("statusIcons", true),
             ("power", false),
@@ -413,7 +416,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
         "clock",
         &[
             "digital", "analog", "stacked", "flip", "neon", "words", "rings", "dots", "orbit",
-            "gradient", "lcd",
+            "gradient", "lcd", "outline",
         ],
     ),
     (
@@ -551,6 +554,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "orbit") => (260.0, 260.0),
         ("clock", "gradient") => (380.0, 190.0),
         ("clock", "lcd") => (340.0, 150.0),
+        ("clock", "outline") => (380.0, 190.0),
         ("clock", _) => (340.0, 160.0),
         ("music", "wave") => (420.0, 180.0),
         ("music", "vinyl") => (480.0, 200.0),
@@ -694,6 +698,23 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        // Lists saved before an item existed lack it: it joins, switched off,
+        // before the clock (or last), so Settings offers it.
+        if !self.bar.entries.iter().any(|e| e.id == "weather") {
+            let at = self
+                .bar
+                .entries
+                .iter()
+                .position(|e| e.id == "clock")
+                .unwrap_or(self.bar.entries.len());
+            self.bar.entries.insert(
+                at,
+                Entry {
+                    id: "weather".to_string(),
+                    enabled: false,
+                },
+            );
+        }
         self.launcher.max_shown = self.launcher.max_shown.clamp(1, 20);
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
         if !matches!(
@@ -912,7 +933,24 @@ mod tests {
         assert_eq!(config.border.rounding, 25.0);
         assert!(config.bar.clock.show_date);
         assert!(config.bar.clock.show_icon);
-        assert_eq!(config.bar.entries.len(), 9);
+        assert_eq!(config.bar.entries.len(), 10);
+        Ok(())
+    }
+
+    #[test]
+    fn old_bar_lists_gain_the_weather_item() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"bar":{"entries":[{"id":"logo"},{"id":"clock"},{"id":"power","enabled":false}]}}"#,
+        )?;
+        let mut config = config.sanitized();
+        let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["logo", "weather", "clock", "power"]);
+        assert!(!config.bar.entries[1].enabled);
+        // Once there, it stays where the user put it.
+        config.bar.entries.swap(1, 0);
+        let config = config.sanitized();
+        assert_eq!(config.bar.entries.len(), 4);
+        assert_eq!(config.bar.entries[0].id, "weather");
         Ok(())
     }
 

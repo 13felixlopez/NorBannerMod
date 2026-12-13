@@ -24,7 +24,7 @@ const FROM_PC = 0;
 const OFF = -1;
 
 /** Mounted only in Appearance. No polling, full-size image decoding or remote URLs. */
-export function WallpaperGallery({ texts, onApplied }: { texts: WallpaperTexts; onApplied: (preview: string) => void }) {
+export function WallpaperGallery({ texts, onApplied }: { texts: WallpaperTexts; onApplied: (preview: string | null) => void }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [pending, setPending] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
@@ -104,6 +104,7 @@ export function WallpaperGallery({ texts, onApplied }: { texts: WallpaperTexts; 
     setApplied(false);
     try {
       await clearWallpaper();
+      onApplied(null);
       if (mounted.current) { setSelected(null); setApplied(true); }
     } catch {
       if (mounted.current) setFailed(true);

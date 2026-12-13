@@ -27,11 +27,16 @@ Caelestia's design, not its code.
 - **Bar.** Logo (opens the launcher), virtual desktops as workspaces with an
   animated indicator and the apps on each one, the active window, hidden tray
   icons, a vertical clock, network/Bluetooth/battery/Caps Lock status and a
-  power button. Scroll on the bar to switch desktops, change the volume (top
-  half) or brightness (bottom half).
+  power button. Battery opens a popout with charge, charging and Energy Saver
+  state. Scroll on the bar to switch desktops, change the volume (top half)
+  or brightness (bottom half).
 - **Dashboard** (hover the top edge): you and your uptime, a large clock, the
   month, CPU/memory/disk meters and what is playing, with controls and a
-  progress arc around the cover.
+  progress arc around the cover. The **Weather** tab opens a
+  full-size animated page: conditions now, feels-like, humidity, wind, chance
+  of rain, sunrise and sunset, the next hours and a seven-day forecast. The
+  bar can also show the temperature (Settings → Bar → Items → Weather); a
+  click on it opens that page.
 - **Launcher** (tap the Windows key, or click the logo): fuzzy search over the
   Start menu's apps with their icons; type `>` for commands — calculator,
   wallpaper switcher, colour scheme variant, light/dark, lock, sign out,
@@ -166,8 +171,8 @@ cd apps\settings; pnpm test; pnpm build
 
 ## Privacy
 
-Norbanner collects no data and has no telemetry. It makes two network
-requests, both optional:
+Norbanner collects no data and has no telemetry. It makes three optional
+network request paths:
 
 - Settings asks GitHub Releases for a newer version when it opens (turn it
   off in Settings → General → *Check for updates*).
@@ -177,6 +182,10 @@ requests, both optional:
   lyrics, and, when it has none that fit the song, to Better Lyrics'
   [Unison](https://betterlyrics.org) and
   [Better Lyrics API](https://github.com/better-lyrics/api).
+- The weather panel makes an IP-based location request to `ipapi.co` and
+  asks Open-Meteo for the current conditions and forecast. It runs only
+  when you open the Weather tab, or while the bar's weather item (off by
+  default) is switched on.
 
 ## Credits
 

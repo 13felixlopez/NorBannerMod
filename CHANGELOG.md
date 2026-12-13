@@ -6,6 +6,40 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.64]
+
+### English
+
+- The **Dashboard has two tabs**, Dashboard and Weather. Weather is a full-size page with animated conditions, temperature, feels-like, today's high/low, humidity, wind, rain chance, sunrise/sunset, the next hours and a seven-day forecast.
+- A new **Weather** bar item (Settings → Bar → Items, off by default) shows the animated icon and temperature on side, top or bottom bars. A click opens the Dashboard on Weather; enabled items refresh every 30 minutes.
+- Weather uses IP-based location when no place is configured, refreshes stale data when opened, and offers Refresh/Try again actions.
+- The **battery status** now opens a matching popout with charge, charging state, Energy Saver state and a Power Settings button. It closes on outside clicks and keeps the same glass/colour treatment as the rest of the shell.
+- CPU, memory and disk meters have clearer labels, transparent tracks and gradient fills.
+- Settings now reports malformed `shell.json` errors instead of silently replacing them with defaults, serializes saves to avoid races, and refreshes wallpaper previews after clearing the wallpaper.
+- Fixed stale wallpaper worker results, fallback to the normal wallpaper when Wallpaper Engine's file cannot decode, and malformed drawer IPC commands.
+
+### Español
+
+- El **Panel tiene dos pestañas**, Panel y Tiempo. Tiempo ocupa una página completa con condiciones animadas, temperatura, sensación térmica, máximas/mínimas de hoy, humedad, viento, probabilidad de lluvia, amanecer/atardecer, próximas horas y pronóstico de siete días.
+- Nuevo elemento **Tiempo** en la barra (Ajustes → Barra → Elementos, desactivado por defecto): icono animado y temperatura en barras laterales, superiores o inferiores. Un clic abre el Panel en Tiempo; los elementos activos se actualizan cada 30 minutos.
+- Tiempo detecta la ubicación por IP cuando no se configura una ciudad, renueva datos antiguos al abrirse y ofrece acciones Actualizar/Reintentar.
+- El **estado de batería** abre ahora un panel coherente con carga, estado de carga, ahorro de energía y botón de Configuración de energía. Se cierra al hacer clic fuera y usa el mismo cristal y colores del resto de la shell.
+- Los medidores de CPU, memoria y disco tienen etiquetas más claras, pistas transparentes y rellenos degradados.
+- Configuración informa ahora de errores de `shell.json` mal formado, guarda cambios en orden para evitar carreras y actualiza la vista previa del fondo al borrarlo.
+- Corregidos resultados antiguos de workers de fondo, el fallback al fondo normal si el archivo de Wallpaper Engine no se puede decodificar y comandos IPC de paneles mal formados.
+
+## [0.1.63]
+
+### English
+
+- New **Outline** clock style: hollow numbers drawn only by a white edge, with the date below outlined the same way.
+- Every clock style now draws its date in its own look: in the time's gradient (digital, stacked, gradient), glowing (neon), on a dark glass strip (flip), made of dots (LED dots), and in the accent colour (rings, orbit).
+
+### Español
+
+- Nuevo estilo de reloj **Contorno**: números huecos, dibujados solo con un borde blanco, y la fecha de abajo con el mismo contorno.
+- Cada estilo de reloj dibuja ahora la fecha a su manera: con el degradado de la hora (digital, apilado, degradado), brillando (neón), sobre una franja de cristal oscuro (flip), hecha de puntos (puntos LED) y en el color de acento (anillos, órbita).
+
 ## [0.1.62]
 
 ### English

@@ -77,7 +77,8 @@ liquid.
 | `modules/bar`: logo, workspaces, active window, tray, clock, status icons, power | `modules/bar.rs` | ✅ (tray opens Windows' hidden-icons flyout) |
 | Hyprland workspaces | Windows virtual desktops (registry + `IVirtualDesktopManager`, switching via Ctrl+Win+←/→) | ✅ |
 | `modules/dashboard` Dash tab (user, date/time, calendar, resources, media) | `modules/dashboard.rs` | ✅ |
-| Dashboard Media and Performance tabs, weather | — | Phase 2 |
+| Dashboard Media and Performance tabs | — | Phase 2 |
+| Weather tab (dashboard) and bar item: conditions, details, hourly strip, 7-day forecast, auto location | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
 | `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants) | `modules/launcher.rs` (Start menu apps via `shell:AppsFolder`) | ✅ |
 | `modules/session` | `modules/session.rs` + `norbanner_shell::session` | ✅ |
 | `modules/osd` (volume, brightness) | `modules/osd.rs` (brightness via DDC/CI on external monitors) | ✅ |
@@ -85,7 +86,7 @@ liquid.
 | IPC (`caelestia shell …`) | `norbanner shell …` over `WM_COPYDATA` | ✅ |
 | Config `~/.config/caelestia/shell.json`, live reload | `%APPDATA%\Norbanner\shell.json`, live reload | ✅ |
 | `modules/nexus` (settings) | `apps/settings` (Tauri) | ✅ first version |
-| Bar popouts (network, audio, battery, tray menus, window preview) | — | Phase 2 |
+| Bar popouts (network, Bluetooth, battery, tray menus, window preview) | `modules/wifi.rs`, `modules/bluetooth.rs`, `modules/battery.rs` | ✅ network/Bluetooth/battery |
 | `modules/notifications`, `modules/sidebar` | Needs `UserNotificationListener` (requires package identity) | Phase 3 |
 | `modules/utilities` (toggles, recording, idle inhibit) | — | Phase 3 |
 | `modules/lock` | Windows owns the lock screen; Norbanner uses `LockWorkStation` | Not planned |

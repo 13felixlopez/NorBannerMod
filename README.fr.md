@@ -25,9 +25,12 @@ Direct2D et DirectComposition ; il partage le design de Caelestia, pas son code.
   expressif de Material 3. Les fenêtres maximisées restent dans le cadre.
 - **Barre** : logo (ouvre le lanceur), bureaux virtuels avec indicateur animé
   et leurs applications, fenêtre active, icônes masquées, horloge verticale,
-  état réseau/Bluetooth/batterie, bouton d'alimentation.
+  état réseau/Bluetooth/batterie, bouton d'alimentation. La batterie ouvre
+  un panneau avec le niveau, la charge et l'économiseur d'énergie.
 - **Tableau de bord** (bord haut) : utilisateur, grande horloge, calendrier,
-  ressources et lecture en cours.
+  ressources et lecture en cours. L'onglet **Météo** affiche les conditions
+  animées, la température, le ressenti, l'humidité, le vent, la pluie,
+  le lever/coucher du soleil, les prochaines heures et sept jours.
 - **Lanceur** (touche Windows seule) : recherche floue des applications du
   menu Démarrer ; `>` pour les commandes (calculatrice, fonds d'écran,
   variantes de couleurs, clair/sombre, session).

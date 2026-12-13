@@ -42,6 +42,7 @@ mod strings;
 mod tokens;
 mod tray_host;
 mod ui;
+mod weather;
 
 use std::env;
 

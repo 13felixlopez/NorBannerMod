@@ -2,6 +2,7 @@
 //! a drawer that grows out of one edge of the frame.
 
 pub mod bar;
+pub mod battery;
 pub mod bluetooth;
 pub mod categories;
 pub mod clocks;
@@ -16,6 +17,7 @@ pub mod overlay;
 pub mod session;
 pub mod tray;
 pub mod update;
+pub mod weather;
 pub mod widgets;
 pub mod wifi;
 pub mod window_list;

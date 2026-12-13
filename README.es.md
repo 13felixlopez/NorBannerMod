@@ -28,12 +28,15 @@ código.
 - **Barra.** Logo (abre el lanzador), escritorios virtuales como espacios de
   trabajo con indicador animado y las apps de cada uno, la ventana activa, los
   iconos ocultos de la bandeja, un reloj vertical, estado de red, Bluetooth,
-  batería y Bloq Mayús, y botón de apagado. Desplaza la rueda sobre la barra
-  para cambiar de escritorio, el volumen (mitad superior) o el brillo (mitad
-  inferior).
+  batería y Bloq Mayús, y botón de apagado. La batería abre un panel con carga,
+  estado de carga y ahorro de energía. Desplaza la rueda sobre la barra para
+  cambiar de escritorio, el volumen (mitad superior) o el brillo (mitad inferior).
 - **Panel** (pasa el puntero por el borde superior): tu usuario y tiempo
   encendido, un reloj grande, el mes, medidores de CPU, memoria y disco y lo
   que suena, con controles y un arco de progreso alrededor de la carátula.
+  La pestaña **Tiempo** muestra condiciones animadas, temperatura, sensación
+  térmica, humedad, viento, lluvia, amanecer, atardecer, próximas horas y
+  pronóstico de siete días.
 - **Lanzador** (toca la tecla Windows o haz clic en el logo): búsqueda difusa
   entre las apps del menú Inicio con sus iconos; escribe `>` para comandos —
   calculadora, selector de fondos, variante del esquema de color,

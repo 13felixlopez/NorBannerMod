@@ -47,7 +47,7 @@ use crate::{
     modules::{
         Drawer, Edge, Placement,
         bar::{self, BarState},
-        bluetooth,
+        battery, bluetooth,
         dashboard::{self, DashState},
         launcher::{self, LauncherState},
         lyrics, mixer,
@@ -224,6 +224,8 @@ pub struct Screen {
     pub wifi: Drawer,
     /// The Bluetooth panel beside the bar's Bluetooth icon.
     pub bluetooth: Drawer,
+    /// The battery panel beside the bar's battery icon.
+    pub battery: Drawer,
     /// The panel listing an app's windows, beside its tile.
     pub windows: Drawer,
     /// Which app that panel lists, and the height it opens at.
@@ -276,6 +278,7 @@ pub struct Placements {
     pub update: Placement,
     pub wifi: Placement,
     pub bluetooth: Placement,
+    pub battery: Placement,
     pub windows: Placement,
     /// Where each drawer would be fully open (for hover triggers).
     pub dashboard_open: Rect,
@@ -336,6 +339,7 @@ impl Screen {
             mixer: Drawer::default(),
             wifi: Drawer::default(),
             bluetooth: Drawer::default(),
+            battery: Drawer::default(),
             lyrics: Drawer::default(),
             tray: Drawer::default(),
             update: Drawer::default(),
@@ -427,6 +431,7 @@ impl Screen {
             self.update.set(false, anim_scale, now);
             self.wifi.set(false, anim_scale, now);
             self.bluetooth.set(false, anim_scale, now);
+            self.battery.set(false, anim_scale, now);
             self.windows.set(false, anim_scale, now);
         } else if self.hidden {
             // SAFETY: Shows our own window again without focusing it.
@@ -449,7 +454,9 @@ impl Screen {
             || self.update.animating(now)
             || self.wifi.animating(now)
             || self.bluetooth.animating(now)
+            || self.battery.animating(now)
             || self.windows.animating(now)
+            || self.dash_state.weather_open
             || self.bar_width.animating(now)
             || self.fullscreen.animating(now)
             || self.bar_state.animating(now)
@@ -746,6 +753,26 @@ impl Screen {
                     inner,
                 )
             },
+            battery: {
+                let (bw, bh) = battery::size(ctx);
+                let along = hug_along(
+                    self.bar_state.battery.map_or(center_along, along_of),
+                    across(bh, bw),
+                );
+                melt_into_frame(
+                    place(
+                        inner,
+                        bar_edge,
+                        along,
+                        bw,
+                        bh,
+                        self.battery.progress(now),
+                        radius,
+                        k,
+                    ),
+                    inner,
+                )
+            },
             update: {
                 let (uw, uh) = update::size(ctx);
                 // At the bar's far end, clear of the frame's corner.
@@ -1015,6 +1042,7 @@ impl Screen {
             drawer(&mut ui, &placements.tray, tray::draw);
             drawer(&mut ui, &placements.wifi, wifi::draw);
             drawer(&mut ui, &placements.bluetooth, bluetooth::draw);
+            drawer(&mut ui, &placements.battery, battery::draw);
             let window_app = window_app.as_ref().map(|(_, app)| app);
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app);

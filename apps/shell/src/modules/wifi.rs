@@ -249,11 +249,9 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         lw + t.icon.small * 1.6,
         foot.h - t.spacing.small * 1.5,
     );
-    let over = ui.hovered(link);
-    if over {
-        ui.p.rect(link, link.h / 2.0, pal.on_surface.with_alpha(0.08));
-    }
-    ui.click(link, Action::OpenNetworkSettings);
+    ui.p.rect(link, link.h / 2.0, ui.layer);
+    ui.p.outline(link, link.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
+    ui.button(link, link.h / 2.0, pal.primary, Action::OpenNetworkSettings);
     let (_, lcy) = link.center();
     ui.p.icon(
         icons::SETTINGS,
@@ -267,11 +265,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         label,
         Rect::new(link.x + t.icon.small * 1.3, link.y, lw + 4.0, link.h),
         style,
-        if over {
-            pal.primary
-        } else {
-            pal.on_surface_variant
-        },
+        pal.primary,
     );
 }
 
@@ -297,11 +291,7 @@ fn network_row(ui: &mut Ui, row: Rect, network: &Network, open: bool) {
     let pal = *ui.pal;
     let over = ui.hovered(row);
     if open || over {
-        ui.p.rect(
-            row,
-            t.rounding.medium,
-            pal.on_surface.with_alpha(if open { 0.08 } else { 0.05 }),
-        );
+        ui.p.rect(row, t.rounding.medium, ui.layer);
     }
     ui.click(row, Action::WifiSelect(network.ssid.clone()));
     let (_, cy) = row.center();
@@ -455,7 +445,7 @@ fn detail(ui: &mut Ui, rect: Rect, network: &Network) {
 fn password_field(ui: &mut Ui, r: Rect, view: &crate::state::WifiLight) {
     let t = *ui.t;
     let pal = *ui.pal;
-    ui.p.rect(r, r.h / 2.0, pal.surface_container_highest);
+    ui.p.rect(r, r.h / 2.0, ui.layer);
     ui.p.outline(r, r.h / 2.0, 1.5, pal.primary);
     let eye = r.h * 0.8;
     let eye_rect = Rect::new(
@@ -551,7 +541,7 @@ pub(crate) fn toggle(ui: &mut Ui, r: Rect, on: bool) {
         ui.p.rect(r, r.h / 2.0, pal.primary);
         ui.p.circle(r.right() - r.h / 2.0, r.y + r.h / 2.0, knob, pal.on_primary);
     } else {
-        ui.p.rect(r, r.h / 2.0, pal.surface_container_highest);
+        ui.p.rect(r, r.h / 2.0, ui.layer);
         ui.p.outline(r, r.h / 2.0, 1.5, pal.outline);
         ui.p.circle(r.x + r.h / 2.0, r.y + r.h / 2.0, knob * 0.75, pal.outline);
     }
@@ -563,14 +553,15 @@ pub(crate) fn pill(ui: &mut Ui, r: Rect, label: &str, primary: bool, action: Act
     let pal = *ui.pal;
     let over = ui.hovered(r);
     let (fill, ink) = if primary {
-        (pal.primary, pal.on_primary)
+        (ui.layer, pal.primary)
     } else {
-        (pal.surface_container_highest, pal.on_surface)
+        (ui.layer, pal.on_surface)
     };
     if over {
         ui.p.glow(r, r.h / 2.0, fill.with_alpha(0.35), 6.0);
     }
     ui.p.rect(r, r.h / 2.0, fill);
+    ui.p.outline(r, r.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
     if over {
         ui.p.rect(r, r.h / 2.0, ink.with_alpha(0.08));
     }

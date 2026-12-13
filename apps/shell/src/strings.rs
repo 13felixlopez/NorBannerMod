@@ -917,6 +917,131 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "battery_title",
+        ["Battery", "Batería", "Batterie", "Bateria"],
+    ),
+    (
+        "battery_charging",
+        ["Charging", "Cargando", "En charge", "Carregando"],
+    ),
+    (
+        "battery_on_battery",
+        ["On battery", "Con batería", "Sur batterie", "Na bateria"],
+    ),
+    (
+        "battery_saver",
+        [
+            "Energy saver",
+            "Ahorro de energía",
+            "Économiseur d’énergie",
+            "Economia de energia",
+        ],
+    ),
+    (
+        "battery_saver_off",
+        [
+            "Energy saver off",
+            "Ahorro de energía desactivado",
+            "Économiseur d’énergie désactivé",
+            "Economia de energia desativada",
+        ],
+    ),
+    (
+        "battery_settings",
+        [
+            "Power settings",
+            "Configuración de energía",
+            "Paramètres d’alimentation",
+            "Configurações de energia",
+        ],
+    ),
+    (
+        "weather_clear",
+        ["Clear sky", "Despejado", "Ciel dégagé", "Céu limpo"],
+    ),
+    (
+        "weather_partly_cloudy",
+        [
+            "Partly cloudy",
+            "Parcialmente nublado",
+            "Partiellement nuageux",
+            "Parcialmente nublado",
+        ],
+    ),
+    (
+        "weather_cloudy",
+        ["Cloudy", "Nublado", "Nuageux", "Nublado"],
+    ),
+    ("weather_fog", ["Foggy", "Niebla", "Brouillard", "Neblina"]),
+    ("weather_rain", ["Rain", "Lluvia", "Pluie", "Chuva"]),
+    ("weather_snow", ["Snow", "Nieve", "Neige", "Neve"]),
+    (
+        "weather_thunder",
+        ["Thunderstorm", "Tormenta", "Orage", "Tempestade"],
+    ),
+    (
+        "weather_feels_like",
+        ["Feels like", "Sensación", "Ressenti", "Sensação"],
+    ),
+    (
+        "weather_humidity",
+        ["Humidity", "Humedad", "Humidité", "Umidade"],
+    ),
+    ("weather_wind", ["Wind", "Viento", "Vent", "Vento"]),
+    (
+        "weather_rain_chance",
+        [
+            "Chance of rain",
+            "Prob. de lluvia",
+            "Risque de pluie",
+            "Chance de chuva",
+        ],
+    ),
+    (
+        "weather_sunrise",
+        ["Sunrise", "Amanecer", "Lever du soleil", "Nascer do sol"],
+    ),
+    (
+        "weather_sunset",
+        ["Sunset", "Atardecer", "Coucher du soleil", "Pôr do sol"],
+    ),
+    (
+        "weather_next_hours",
+        [
+            "Next hours",
+            "Próximas horas",
+            "Prochaines heures",
+            "Próximas horas",
+        ],
+    ),
+    (
+        "weather_forecast",
+        [
+            "7-day forecast",
+            "Pronóstico de 7 días",
+            "Prévisions à 7 jours",
+            "Previsão de 7 dias",
+        ],
+    ),
+    (
+        "weather_retry",
+        ["Try again", "Reintentar", "Réessayer", "Tentar de novo"],
+    ),
+    (
+        "tab_dashboard",
+        ["Dashboard", "Panel", "Tableau de bord", "Painel"],
+    ),
+    ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
+    (
+        "weather_loading",
+        [
+            "Finding the weather…",
+            "Buscando el tiempo…",
+            "Recherche de la météo…",
+            "Buscando o tempo…",
+        ],
+    ),
+    (
         "mixer_empty",
         [
             "No app is playing sound",
@@ -946,6 +1071,7 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("lcd", ["Retro LCD", "LCD retro", "LCD rétro", "LCD retrô"]),
+    ("outline", ["Outline", "Contorno", "Contour", "Contorno"]),
     ("drip", ["Drip", "Goteo", "Gouttes", "Gotejamento"]),
     (
         "drip_rate",
