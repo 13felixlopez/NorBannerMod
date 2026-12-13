@@ -1369,6 +1369,14 @@ impl App {
                 let ids = self.desk_ids();
                 for desk in &mut self.desks {
                     desk.set_raised(on, &ids);
+                    if !on {
+                        // The edit frame must be painted away even when
+                        // something "covers" the desktop and the usual draw
+                        // would skip it: otherwise the toolbar stays on
+                        // screen, still answering clicks.
+                        desk.covered = false;
+                        desk.dirty = true;
+                    }
                 }
                 if on {
                     self.close_keyboard_drawers();
