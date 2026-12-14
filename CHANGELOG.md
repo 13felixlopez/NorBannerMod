@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.78]
+
+### English
+
+- **The battery follows the bar**: on a bar at the top or bottom, the battery capsule now lies down, with its terminal on the right, the liquid filling from left to right and the percentage beside it. On a bar at the left or right edge it stands up as before, with the percentage under it.
+
+### Español
+
+- **La batería sigue a la barra**: con la barra arriba o abajo, la cápsula de la batería ahora va acostada, con el borne a la derecha, el líquido llenándose de izquierda a derecha y el porcentaje al lado. Con la barra a la izquierda o a la derecha va de pie como antes, con el porcentaje debajo.
+
 ## [0.1.77]
 
 ### English
