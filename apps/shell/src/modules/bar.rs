@@ -371,15 +371,14 @@ fn glass_island(ui: &mut Ui, r: Rect) {
     ui.p.outline(r, radius, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.14));
 }
 
-/// How long the music item is: nothing while nothing plays; along a
-/// horizontal bar its cover, words and button, across a vertical one its
-/// cover.
+/// How long the music item is: its cover, words and button along a top or
+/// bottom bar; nothing on a side bar or while nothing plays.
 fn music_length(ui: &Ui, vertical: bool) -> f32 {
-    if ui.state.media.is_none() {
+    // Only on a top or bottom bar: a side bar has no room for it.
+    if vertical || ui.state.media.is_none() {
         return 0.0;
     }
-    let inner = ui.t.bar_inner;
-    if vertical { inner } else { inner * 6.2 }
+    ui.t.bar_inner * 6.2
 }
 
 /// The song playing: its cover (with a little equalizer while it plays),
@@ -420,33 +419,6 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         }
     };
     if matches!(along, Along::Vertical) {
-        // Just the cover, its progress a ring around it.
-        let r = cover.inset(side * 0.1);
-        draw_cover(ui, r);
-        if let Some(progress) = progress {
-            let (cx, cy) = r.center();
-            ui.p.arc(
-                cx,
-                cy,
-                side * 0.47,
-                -std::f32::consts::FRAC_PI_2,
-                progress.clamp(0.0, 1.0) * std::f32::consts::TAU,
-                2.0,
-                main,
-            );
-        }
-        if !track.playing {
-            ui.p.rect(r, radius, Color::rgba(0.0, 0.0, 0.0, 0.4));
-            ui.p.icon(
-                icons::PLAY_ARROW,
-                r.center().0,
-                r.center().1,
-                r.w * 0.6,
-                1.0,
-                Color::rgba(1.0, 1.0, 1.0, 1.0),
-            );
-        }
-        ui.click(rect, Action::OpenPlayer);
         return;
     }
     // A soft glass pill under it all; it lights up under the pointer.

@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.72]
+
+### English
+
+- The bar's music item now shows only on a top or bottom bar; a side bar no longer shows the cover with its progress ring.
+
+### Español
+
+- El elemento de música de la barra ahora solo aparece en una barra superior o inferior; una barra lateral ya no muestra la portada con su anillo de progreso.
+
 ## [0.1.71]
 
 ### English
