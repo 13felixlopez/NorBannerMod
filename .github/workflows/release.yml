@@ -263,9 +263,11 @@ jobs:
           Copy-Item "$nsis/$setup" upload/
           Copy-Item "$nsis/$setup" upload/Norbanner-Setup.exe
 
-          # Only a production-signed installer has a valid Tauri updater
-          # signature. Unsigned releases publish the installer only.
-          if ($env:SIGNING_MODE -eq 'Production') {
+          # The updater's signature (.sig) comes from the Tauri key, not from
+          # Windows code signing, so unsigned releases have it too: publish
+          # latest.json whenever it was made, or installed copies never see
+          # the new version.
+          if (Test-Path "$nsis/$setup.sig") {
             $signature = Get-Content "$nsis/$setup.sig" -Raw
             $repo = "https://github.com/$env:GITHUB_REPOSITORY"
             $manifest = [ordered]@{

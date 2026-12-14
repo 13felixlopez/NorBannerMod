@@ -6,6 +6,28 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.65]
+
+### English
+
+- Fixed: **automatic updates stopped reaching installed copies.** Releases without Windows code signing no longer published the updater's `latest.json` and signature, so Norbanner never saw 0.1.64. They are published again whenever the updater signature exists, and this version reaches everyone.
+- Also arriving with this update, from the work merged since 0.1.63:
+  - The bar can sit on any screen edge (left, right, top or bottom), with the dashboard and launcher sides movable.
+  - Windows' own context menu for apps in the launcher, Task Manager from the bar, and running as administrator.
+  - Wallpaper Engine: Norbanner follows its wallpaper for the theme colours, picking them from its colourful pixels, never overwrites it, and no longer makes it pause as if a full-screen app were running.
+  - Sleep works on Modern Standby PCs too.
+  - Fixed the desktop edit toolbar staying on screen after pressing Done, and the window preview panel opening away from its tile on top and bottom bars.
+
+### Español
+
+- Arreglado: **las actualizaciones automáticas dejaron de llegar a los equipos.** Las versiones sin firma de código de Windows ya no publicaban el `latest.json` ni la firma del actualizador, así que Norbanner nunca vio la 0.1.64. Vuelven a publicarse siempre que existe la firma del actualizador, y esta versión llega a todos.
+- Llega también con esta actualización, de lo fusionado desde la 0.1.63:
+  - La barra puede ir en cualquier borde de la pantalla (izquierda, derecha, arriba o abajo), y se pueden mover los lados del panel y del lanzador.
+  - El menú contextual propio de Windows para las apps del lanzador, el Administrador de tareas desde la barra y ejecutar como administrador.
+  - Wallpaper Engine: Norbanner sigue su fondo para los colores del tema, tomándolos de sus píxeles con más color, nunca lo sobrescribe y ya no hace que se pause como si hubiera una app a pantalla completa.
+  - La suspensión funciona también en equipos con Modern Standby.
+  - Arreglado que la barra de edición del escritorio se quedara en pantalla tras pulsar Listo, y que el panel de vistas previas de ventanas se abriera lejos de su icono con la barra arriba o abajo.
+
 ## [0.1.64]
 
 ### English
@@ -92,13 +114,6 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
-- Sleep now uses a Modern Standby-aware Windows path, with a dedicated full-screen transition when the shutdown animation is enabled.
-- Release workflow: unsigned tagged releases can publish the installer without requiring a Tauri updater signing key. Updater metadata is published only for production-signed releases.
-
-### Español
-
-- La suspensión ahora utiliza una ruta de Windows compatible con Modern Standby, con una transición a pantalla completa cuando está activada la animación de apagado.
-- Flujo de publicación: las versiones sin firma pueden publicar el instalador sin exigir una clave de firma del actualizador Tauri. Los metadatos del actualizador solo se publican en versiones firmadas para producción.
 - Fixed: pausing Spotify (or another player) sometimes made its window
   panel lose the player and show the plain window list, because Windows can
   hand its "current" media session to another app (a paused browser tab) as
