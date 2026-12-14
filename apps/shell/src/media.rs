@@ -209,9 +209,17 @@ impl Watch {
                     // SAFETY: This is a new thread. The apartment is kept alive
                     // until all of the worker's WinRT objects have been dropped.
                     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
-                        run(
-                            &window, message, &state, &events, &inbox, &requests, &progress, &seek,
-                        );
+                        Worker {
+                            window: &window,
+                            message,
+                            state: &state,
+                            events: &events,
+                            inbox: &inbox,
+                            requests: &requests,
+                            progress: &progress,
+                            seek: &seek,
+                        }
+                        .run();
                         unsafe { RoUninitialize() };
                     }
                 })
