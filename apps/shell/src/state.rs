@@ -164,6 +164,8 @@ pub struct SystemState {
     pub mic_level: Option<f32>,
     /// The liquid the drip music widgets leave on the desktop.
     pub drip: crate::modules::drip::Liquid,
+    /// Every kept note, also those no widget shows.
+    pub notes: crate::notes::Notes,
     /// The intro or the Game Over, while one fills the screens.
     pub overlay: Option<crate::modules::overlay::Overlay>,
     /// The Wi-Fi panel.
@@ -198,6 +200,8 @@ pub struct SystemState {
     /// A newer Norbanner on GitHub (its version), until the user opens
     /// Settings to install it or closes the bubble.
     pub update: Option<String>,
+    /// How that update is going.
+    pub update_status: crate::modules::update::UpdateStatus,
 }
 
 #[derive(Default)]

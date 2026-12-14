@@ -56,7 +56,6 @@ pub struct Strings {
     pub tray_close: &'static str,
     /// The bubble about a newer version.
     pub update_title: &'static str,
-    pub update_install: &'static str,
     /// The right-click menu of an app in the bar or the launcher.
     pub pin_to_bar: &'static str,
     pub unpin_from_bar: &'static str,
@@ -140,7 +139,6 @@ const EN: Strings = Strings {
     nothing_playing: "Nothing playing",
     tray_close: "Close",
     update_title: "New version",
-    update_install: "Install",
     pin_to_bar: "Pin to bar",
     task_manager: "Task Manager",
     run_as_admin: "Run as administrator",
@@ -220,7 +218,6 @@ const ES: Strings = Strings {
     nothing_playing: "No se reproduce nada",
     tray_close: "Cerrar",
     update_title: "Nueva versión",
-    update_install: "Instalar",
     pin_to_bar: "Fijar en la barra",
     task_manager: "Administrador de tareas",
     run_as_admin: "Ejecutar como administrador",
@@ -300,7 +297,6 @@ const FR: Strings = Strings {
     nothing_playing: "Aucune lecture",
     tray_close: "Fermer",
     update_title: "Nouvelle version",
-    update_install: "Installer",
     pin_to_bar: "Épingler à la barre",
     task_manager: "Gestionnaire des tâches",
     run_as_admin: "Exécuter en tant qu'administrateur",
@@ -380,7 +376,6 @@ const PT: Strings = Strings {
     nothing_playing: "Nada tocando",
     tray_close: "Fechar",
     update_title: "Nova versão",
-    update_install: "Instalar",
     pin_to_bar: "Fixar na barra",
     task_manager: "Gerenciador de tarefas",
     run_as_admin: "Executar como administrador",
@@ -1072,6 +1067,73 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("lcd", ["Retro LCD", "LCD retro", "LCD rétro", "LCD retrô"]),
     ("outline", ["Outline", "Contorno", "Contour", "Contorno"]),
+    (
+        "update_now",
+        [
+            "Update now",
+            "Actualizar ahora",
+            "Mettre à jour",
+            "Atualizar agora",
+        ],
+    ),
+    (
+        "update_later",
+        ["Later", "Más tarde", "Plus tard", "Mais tarde"],
+    ),
+    (
+        "update_downloading",
+        [
+            "Downloading…",
+            "Descargando…",
+            "Téléchargement…",
+            "Baixando…",
+        ],
+    ),
+    (
+        "update_installing",
+        ["Installing…", "Instalando…", "Installation…", "Instalando…"],
+    ),
+    (
+        "update_failed",
+        [
+            "Could not update",
+            "No se pudo actualizar",
+            "Échec de la mise à jour",
+            "Não foi possível atualizar",
+        ],
+    ),
+    (
+        "update_retry",
+        ["Try again", "Reintentar", "Réessayer", "Tentar de novo"],
+    ),
+    (
+        "update_done",
+        [
+            "Updated to",
+            "Actualizado a",
+            "Mis à jour vers",
+            "Atualizado para",
+        ],
+    ),
+    ("update_ok", ["OK", "Aceptar", "OK", "OK"]),
+    (
+        "notes_folder",
+        [
+            "Open notes folder",
+            "Abrir carpeta de notas",
+            "Ouvrir le dossier des notes",
+            "Abrir pasta de notas",
+        ],
+    ),
+    (
+        "notes_none",
+        [
+            "No other notes yet",
+            "Aún no hay otras notas",
+            "Pas encore d'autres notes",
+            "Ainda não há outras notas",
+        ],
+    ),
     ("drip", ["Drip", "Goteo", "Gouttes", "Gotejamento"]),
     (
         "drip_rate",

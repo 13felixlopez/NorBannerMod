@@ -300,7 +300,8 @@ pub fn is_known_command(command: &str) -> bool {
                 "wifi" | "bluetooth" | "battery",
                 "toggle" | "open" | "close"
             ]
-            | ["update", "available", _]
+            | ["update", "available" | "progress", _]
+            | ["update", "installing" | "failed"]
     )
 }
 
@@ -484,6 +485,10 @@ const UPDATE_IDLE: Duration = Duration::from_secs(5 * 60);
 struct UpdateCheck {
     last: Option<SystemTime>,
     dismissed: Option<String>,
+    /// A newer version known to be out and not installed yet.
+    pending: Option<String>,
+    /// Until when the user put its bubble off ("Later").
+    snoozed: Option<SystemTime>,
 }
 
 impl UpdateCheck {
@@ -499,19 +504,37 @@ impl UpdateCheck {
             .next()
             .and_then(|secs| secs.parse::<u64>().ok())
             .map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
-        let dismissed = lines
+        let version = |line: Option<&str>| {
+            line.filter(|version| !version.is_empty())
+                .map(str::to_string)
+        };
+        let dismissed = version(lines.next());
+        let pending = version(lines.next());
+        let snoozed = lines
             .next()
-            .filter(|version| !version.is_empty())
-            .map(str::to_string);
-        Self { last, dismissed }
+            .and_then(|secs| secs.parse::<u64>().ok())
+            .filter(|&secs| secs > 0)
+            .map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        Self {
+            last,
+            dismissed,
+            pending,
+            snoozed,
+        }
     }
 
     fn text(&self) -> String {
-        let secs = self
-            .last
-            .and_then(|last| last.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map_or(0, |since| since.as_secs());
-        format!("{secs}\n{}\n", self.dismissed.as_deref().unwrap_or(""))
+        let secs = |at: Option<SystemTime>| {
+            at.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map_or(0, |since| since.as_secs())
+        };
+        format!(
+            "{}\n{}\n{}\n{}\n",
+            secs(self.last),
+            self.dismissed.as_deref().unwrap_or(""),
+            self.pending.as_deref().unwrap_or(""),
+            secs(self.snoozed),
+        )
     }
 
     fn save(&self, path: &Path) {
@@ -527,6 +550,22 @@ impl UpdateCheck {
             Err(_) => true,
         })
     }
+}
+
+/// How long "Later" puts the update bubble off.
+const UPDATE_SNOOZE: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long the "updated" bubble stays.
+const UPDATE_DONE_SHOWN: Duration = Duration::from_secs(12);
+
+/// Whether version `a` is newer than `b` (`major.minor.patch`).
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> {
+        v.trim_start_matches('v')
+            .split('.')
+            .map(|n| n.parse().unwrap_or(0))
+            .collect()
+    };
+    parts(a) > parts(b)
 }
 
 fn update_check_path(config_path: &Path) -> PathBuf {
@@ -771,6 +810,8 @@ pub struct App {
     /// When Settings last looked for a newer version in the background,
     /// and the version whose bubble the user closed.
     update_check: UpdateCheck,
+    /// When the "updated" bubble came out.
+    update_done: Option<Instant>,
     /// When a lost work-area reservation was last put back (at most every
     /// few seconds, so Windows and the shell never fight over it).
     reservation_repaired: Option<Instant>,
@@ -924,6 +965,7 @@ impl App {
             work_rx,
             brightness_tx: None,
             update_check: UpdateCheck::load(&update_check_path(&config_path)),
+            update_done: None,
             reservation_repaired: None,
             tray_host: None,
             keyboard: None,
@@ -973,6 +1015,10 @@ impl App {
         app.reserve_space();
         // The liquid the drip widget left last time is still there.
         app.state.drip.levels = crate::modules::drip::load();
+        // Notes live apart from their widgets; widgets' text joins them.
+        app.state.notes = crate::notes::Notes::load();
+        app.adopt_notes();
+        app.resume_update();
         // The intro covers the screens while everything else settles.
         if app.config.appearance.startup_animation {
             app.state.overlay = Some(crate::modules::overlay::Overlay::Intro(Instant::now()));
@@ -2598,17 +2644,61 @@ impl App {
             .any(|e| e.enabled && e.id == "weather")
     }
 
-    /// Settings found a newer version (and the user installs by hand): its
-    /// bubble comes out, unless the user closed this version's already.
+    /// Settings found a newer version (and the user installs by hand): it
+    /// is remembered as pending, and its bubble comes out unless the user
+    /// put it off a moment ago.
     fn update_available(&mut self, version: &str) {
         let version = version.trim_start_matches('v');
-        if !self.config.general.check_updates
-            || self.update_check.dismissed.as_deref() == Some(version)
-            || self.state.update.as_deref() == Some(version)
+        if !self.config.general.check_updates || !newer(version, env!("CARGO_PKG_VERSION")) {
+            return;
+        }
+        if self.update_check.pending.as_deref() != Some(version) {
+            self.update_check.pending = Some(version.to_string());
+            self.update_check.snoozed = None;
+            self.update_check
+                .save(&update_check_path(&self.config_path));
+        }
+        self.remind_update();
+    }
+
+    /// At start: a pending version that is now the running one was just
+    /// installed, and the bubble says so; one still waiting comes back.
+    fn resume_update(&mut self) {
+        let current = env!("CARGO_PKG_VERSION");
+        if let Some(pending) = self.update_check.pending.clone()
+            && !newer(&pending, current)
+        {
+            self.update_check.pending = None;
+            self.update_check.snoozed = None;
+            self.update_check
+                .save(&update_check_path(&self.config_path));
+            if pending == current {
+                self.state.update = Some(pending);
+                self.state.update_status = crate::modules::update::UpdateStatus::Done;
+                self.update_done = Some(Instant::now());
+            }
+        }
+        self.remind_update();
+    }
+
+    /// Brings the bubble of the pending update back once "Later" is over.
+    fn remind_update(&mut self) {
+        if self.state.update.is_some() || !self.config.general.check_updates {
+            return;
+        }
+        let Some(pending) = self.update_check.pending.clone() else {
+            return;
+        };
+        if self
+            .update_check
+            .snoozed
+            .is_some_and(|until| SystemTime::now() < until)
+            || !newer(&pending, env!("CARGO_PKG_VERSION"))
         {
             return;
         }
-        self.state.update = Some(version.to_string());
+        self.state.update = Some(pending);
+        self.state.update_status = crate::modules::update::UpdateStatus::Offered;
         self.mark_all_dirty();
     }
 
@@ -3164,17 +3254,34 @@ impl App {
                 }
             }
             Action::InstallUpdate => {
-                // Settings finds the same version and offers to install it.
-                self.state.update = None;
+                // Settings downloads and installs it in the background and
+                // tells the bubble how far it got ("update progress …").
+                let started = settings_exe().is_some_and(|settings| {
+                    std::process::Command::new(settings)
+                        .arg("--install-update")
+                        .spawn()
+                        .is_ok()
+                });
+                if started {
+                    self.state.update_status =
+                        crate::modules::update::UpdateStatus::Downloading(0.0);
+                } else {
+                    // Settings shows the update and installs it there.
+                    self.state.update = None;
+                    self.perform(Action::OpenSettings);
+                }
                 self.mark_all_dirty();
-                self.perform(Action::OpenSettings);
             }
             Action::DismissUpdate => {
-                if let Some(version) = self.state.update.take() {
-                    self.update_check.dismissed = Some(version);
+                // "Later": the bubble goes, the update stays pending.
+                let done = self.state.update_status == crate::modules::update::UpdateStatus::Done;
+                if self.state.update.take().is_some() && !done {
+                    self.update_check.snoozed = Some(SystemTime::now() + UPDATE_SNOOZE);
                     self.update_check
                         .save(&update_check_path(&self.config_path));
                 }
+                self.state.update_status = crate::modules::update::UpdateStatus::Offered;
+                self.update_done = None;
                 self.mark_all_dirty();
             }
             Action::FocusWindow(hwnd) => shell_launcher::activate(&[hwnd]),
@@ -3368,6 +3475,23 @@ impl App {
                 }
             }
             ["update", "available", version] => self.update_available(version),
+            ["update", "progress", done] => {
+                if let Ok(done) = done.parse::<f32>()
+                    && self.state.update.is_some()
+                {
+                    self.state.update_status =
+                        crate::modules::update::UpdateStatus::Downloading(done.clamp(0.0, 1.0));
+                    self.mark_all_dirty();
+                }
+            }
+            ["update", "installing"] if self.state.update.is_some() => {
+                self.state.update_status = crate::modules::update::UpdateStatus::Installing;
+                self.mark_all_dirty();
+            }
+            ["update", "failed"] if self.state.update.is_some() => {
+                self.state.update_status = crate::modules::update::UpdateStatus::Failed;
+                self.mark_all_dirty();
+            }
             ["wallpaper", "set", rest @ ..] => {
                 self.perform(Action::SetWallpaper(PathBuf::from(rest.join(" "))))
             }
@@ -3404,7 +3528,9 @@ impl App {
             Event::MouseUp { hwnd, x, y, right } if let Some(i) = self.desk_index(hwnd) => {
                 return self.desk_mouse_up(i, x, y, right);
             }
-            Event::Wheel { hwnd, .. } if self.desk_index(hwnd).is_some() => return,
+            Event::Wheel { hwnd, x, y, delta } if let Some(i) = self.desk_index(hwnd) => {
+                return self.desk_wheel(i, x, y, delta);
+            }
             Event::Deactivated { hwnd } if self.desk_index(hwnd).is_some() => {
                 return self.finish_note();
             }
@@ -4170,7 +4296,14 @@ impl App {
             host.keep_first();
         }
         if clock.second == 0 {
+            self.remind_update();
             self.maybe_check_for_update();
+        }
+        if self
+            .update_done
+            .is_some_and(|since| since.elapsed() >= UPDATE_DONE_SHOWN)
+        {
+            self.perform(Action::DismissUpdate);
         }
         if clock.second.is_multiple_of(5) {
             self.repair_reservation();
@@ -4749,7 +4882,15 @@ mod tests {
         let check = UpdateCheck {
             last: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)),
             dismissed: Some("0.1.36".into()),
+            pending: Some("0.1.70".into()),
+            snoozed: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_003_600)),
         };
+        // A file written by an older version (two lines) still reads.
+        assert_eq!(UpdateCheck::parse("1800000000\n0.1.36\n").pending, None);
+        assert!(newer("0.1.65", "0.1.64"));
+        assert!(newer("0.2.0", "0.1.99"));
+        assert!(!newer("0.1.64", "0.1.64"));
+        assert!(!newer("0.1.9", "0.1.10"));
         assert_eq!(UpdateCheck::parse(&check.text()), check);
         // Nothing saved yet, or a damaged file: look now, nothing closed.
         assert_eq!(UpdateCheck::parse(""), UpdateCheck::default());
@@ -4761,7 +4902,7 @@ mod tests {
         let last = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let check = UpdateCheck {
             last: Some(last),
-            dismissed: None,
+            ..UpdateCheck::default()
         };
         assert!(UpdateCheck::default().due(last));
         assert!(!check.due(last + Duration::from_secs(60 * 60)));

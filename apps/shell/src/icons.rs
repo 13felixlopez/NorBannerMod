@@ -51,6 +51,7 @@ pub const CHEVRON_LEFT: char = '\u{e5cb}'; // chevron_left
 pub const CHEVRON_RIGHT: char = '\u{e5cc}'; // chevron_right
 pub const SETTINGS: char = '\u{e8b8}'; // settings
 pub const CLOSE: char = '\u{e5cd}'; // close
+pub const ADD: char = '\u{e145}'; // add
 pub const RESTART_ALT: char = '\u{f053}'; // restart_alt
 pub const ACCOUNT_CIRCLE: char = '\u{f20b}'; // account_circle
 pub const WALLPAPER: char = '\u{e1bc}'; // wallpaper

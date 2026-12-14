@@ -153,6 +153,16 @@ pub enum Desk {
     Remove(usize),
     /// Starts writing in this notes widget.
     WriteNote(usize),
+    /// Shows this kept note in this notes widget, to go on writing it.
+    OpenNote(usize, u64),
+    /// Starts a new note in this notes widget (the one it showed stays kept).
+    NewNote(usize),
+    /// Deletes a kept note for good.
+    DeleteNote(u64),
+    /// Scrolls a notes widget's strip of kept notes: +1 on, −1 back.
+    ScrollNotes(usize, i32),
+    /// Opens the folder the notes are kept in.
+    NotesFolder,
     /// Picks the widget the editor's inspector shows (`None`: none).
     Select(Option<usize>),
     SetStyle(usize, String),

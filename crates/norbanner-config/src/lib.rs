@@ -380,6 +380,9 @@ section!(
         height: f32 = 160.0,
         /// The text of a `notes` widget.
         text: String = String::new(),
+        /// Which kept note a `notes` widget shows (the shell keeps every
+        /// note apart from the widgets, in `notes\notes.json`); 0 = none yet.
+        note: u64 = 0,
         /// The pieces it shows (see `WIDGET_PARTS`); empty shows its defaults.
         parts: Vec<String> = Vec::new(),
         /// The font of its main text (a clock's time): empty is the

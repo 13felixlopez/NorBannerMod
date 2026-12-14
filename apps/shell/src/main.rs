@@ -33,6 +33,7 @@ mod lyrics;
 mod media;
 mod menu;
 mod modules;
+mod notes;
 mod popup;
 mod previews;
 mod render;

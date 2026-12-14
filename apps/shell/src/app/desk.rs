@@ -789,6 +789,11 @@ impl App {
             }
             drag.moved = true;
             self.desks[i].drag = Some(drag);
+            // Pressed on one of the widget's buttons but dragged: it moves
+            // the widget, and the button does nothing on release.
+            if self.desks[i].pressed.take().is_some() {
+                self.desks[i].dirty = true;
+            }
         }
         let bounds = self.desks[i].bounds();
         let Some(widget) = self.config.desktop.widgets.get_mut(drag.widget) else {
@@ -821,6 +826,24 @@ impl App {
         if let Some(action) = self.desk_action_at(i, lx, ly) {
             self.desks[i].pressed = Some(action);
             self.desks[i].dirty = true;
+            // On a widget, the press may still become a drag that moves it
+            // (a click opens the player; dragging the player moves it).
+            if !self.desk_editing
+                && let Some((widget, r)) = self.desks[i]
+                    .placed
+                    .iter()
+                    .rev()
+                    .find(|(_, r)| r.contains(lx, ly))
+                    .copied()
+            {
+                self.desks[i].drag = Some(Drag {
+                    widget,
+                    grab: Grab::Move,
+                    from: (lx, ly),
+                    start: r,
+                    moved: false,
+                });
+            }
             return;
         }
         if !self.desk_editing {
@@ -889,10 +912,15 @@ impl App {
             if drag.moved {
                 self.settle_widget(i, drag);
                 self.save_desktop();
-            } else if self.desk_note.is_some() {
-                self.finish_note();
+                return;
             }
-            return;
+            if pressed.is_none() {
+                if self.desk_note.is_some() {
+                    self.finish_note();
+                }
+                return;
+            }
+            // Not moved, on a button: a plain click, handled below.
         }
         if self.desk_band.take().is_some() {
             self.mark_desks_dirty();
@@ -1098,6 +1126,13 @@ impl App {
             .into(),
             crate::icons::BRUSH,
         ));
+        if widget.kind == "notes" {
+            entries.push(Entry::Icon(
+                4,
+                word("notes_folder").into(),
+                crate::icons::FOLDER,
+            ));
+        }
         entries.push(Entry::Icon(2, s.desk_remove.into(), crate::icons::CLOSE));
         let Some(chosen) = self.show_menu(i, at, &entries) else {
             return;
@@ -1106,6 +1141,7 @@ impl App {
             1 => self.perform(Action::Desk(Desk::Edit(!self.desk_editing))),
             2 => self.perform(Action::Desk(Desk::Remove(index))),
             3 => self.perform(Action::CleanDrip(widget.screen)),
+            4 => self.perform(Action::Desk(Desk::NotesFolder)),
             n => {
                 let Some(w) = self.config.desktop.widgets.get_mut(index) else {
                     return;
@@ -1434,6 +1470,9 @@ impl App {
             }
             Desk::Remove(index) => {
                 if index < self.config.desktop.widgets.len() {
+                    // Its note stays kept: any notes widget can open it.
+                    self.keep_note(index);
+                    self.state.notes.scroll.clear();
                     self.config.desktop.widgets.remove(index);
                     self.desk_focus = None;
                     self.desk_note = None;
@@ -1494,6 +1533,69 @@ impl App {
                     self.save_desktop();
                 }
             }
+            Desk::OpenNote(index, id) => {
+                self.finish_note();
+                self.keep_note(index);
+                let Some(text) = self.state.notes.get(id).map(|n| n.text.clone()) else {
+                    return;
+                };
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.note = id;
+                    w.text = text;
+                }
+                self.state.notes.scroll.remove(&index);
+                self.save_desktop();
+                self.perform(Action::Desk(Desk::WriteNote(index)));
+            }
+            Desk::NewNote(index) => {
+                self.finish_note();
+                self.keep_note(index);
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.note = 0;
+                    w.text.clear();
+                }
+                self.save_desktop();
+                self.perform(Action::Desk(Desk::WriteNote(index)));
+            }
+            Desk::DeleteNote(id) => {
+                self.state.notes.remove(id);
+                let mut shown = false;
+                for w in &mut self.config.desktop.widgets {
+                    if w.kind == "notes" && w.note == id {
+                        w.note = 0;
+                        w.text.clear();
+                        shown = true;
+                    }
+                }
+                if shown {
+                    self.save_desktop();
+                }
+            }
+            Desk::ScrollNotes(index, step) => {
+                let Some(w) = self.config.desktop.widgets.get(index) else {
+                    return;
+                };
+                let others = self
+                    .state
+                    .notes
+                    .list
+                    .iter()
+                    .filter(|n| n.id != w.note)
+                    .count();
+                let reach = (others as f32 * (widgets::NOTE_CHIP + widgets::NOTE_GAP)
+                    - (w.width - 80.0))
+                    .max(0.0);
+                let at = self.state.notes.scroll.entry(index).or_insert(0.0);
+                *at = (*at + step as f32 * (widgets::NOTE_CHIP + widgets::NOTE_GAP))
+                    .clamp(0.0, reach);
+            }
+            Desk::NotesFolder => {
+                let folder = crate::notes::Notes::folder();
+                let _ = std::fs::create_dir_all(&folder);
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(folder)
+                    .spawn();
+            }
             Desk::WriteNote(index) => {
                 if self.desk_note == Some(index) {
                     return;
@@ -1520,9 +1622,10 @@ impl App {
 
     /// Ends writing a note and keeps what was written.
     pub(super) fn finish_note(&mut self) {
-        if self.desk_note.take().is_none() {
+        let Some(index) = self.desk_note.take() else {
             return;
-        }
+        };
+        self.keep_note(index);
         for desk in &mut self.desks {
             desk.set_activatable(false);
         }
@@ -1565,6 +1668,7 @@ impl App {
             }
             _ => return true,
         }
+        self.keep_note(index);
         self.mark_desks_dirty();
         true
     }
@@ -1582,8 +1686,55 @@ impl App {
         {
             widget.text.push(c);
         }
+        self.keep_note(index);
         self.mark_desks_dirty();
         true
+    }
+
+    /// Keeps notes widget `index`'s text in the notes store (saved at once,
+    /// so nothing written is lost), giving a new note its identity.
+    pub(super) fn keep_note(&mut self, index: usize) {
+        if let Some(w) = self.config.desktop.widgets.get_mut(index)
+            && w.kind == "notes"
+        {
+            w.note = self.state.notes.keep(w.note, &w.text);
+        }
+    }
+
+    /// Puts every notes widget's text in the notes store (at start: older
+    /// widgets had their note only in themselves).
+    pub(super) fn adopt_notes(&mut self) {
+        let mut changed = false;
+        for w in &mut self.config.desktop.widgets {
+            if w.kind == "notes" {
+                let id = self.state.notes.keep(w.note, &w.text);
+                changed |= id != w.note;
+                w.note = id;
+            }
+        }
+        if changed {
+            self.save_desktop();
+        }
+    }
+
+    /// The wheel over the desktop: scrolls a notes widget's strip.
+    pub(super) fn desk_wheel(&mut self, i: usize, x: i32, y: i32, delta: i32) {
+        let desk = &self.desks[i];
+        // Wheel coordinates are screen coordinates.
+        let (lx, ly) = desk.to_logical(x - desk.rect.left, y - desk.rect.top);
+        let target = desk
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(lx, ly) && matches!(h.kind, HitKind::Scroll(_)))
+            .and_then(|h| match &h.kind {
+                HitKind::Scroll(Action::Desk(Desk::ScrollNotes(index, _))) => Some(*index),
+                _ => None,
+            });
+        if let Some(index) = target {
+            let step = if delta > 0 { -1 } else { 1 };
+            self.perform(Action::Desk(Desk::ScrollNotes(index, step)));
+        }
     }
 
     /// Writes the widgets to `shell.json`.

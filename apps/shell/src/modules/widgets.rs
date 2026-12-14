@@ -2863,11 +2863,26 @@ fn month(ui: &mut Ui, widget: &Widget, r: Rect) {
 /// Notes in their style: paper (a band and the text), list (a ruled card
 /// with a title and dotted items), sticky (a sticky note held by tape) or
 /// terminal (a prompt in monospace). A click starts writing.
+/// Width of a kept note's card in a notes widget's strip, and the gap
+/// between cards.
+pub const NOTE_CHIP: f32 = 104.0;
+pub const NOTE_GAP: f32 = 6.0;
+/// Height of that strip, with its divider.
+const NOTE_STRIP: f32 = 40.0;
+
 fn notes(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect, index: usize, view: DeskView) {
     let writing = view.note == Some(index);
     if !view.editing {
         ui.click(card, Action::Desk(Desk::WriteNote(index)));
     }
+    // Below the note: the other kept notes, to open one, and a new one.
+    let strip = (!view.editing && r.h > 110.0)
+        .then(|| Rect::new(r.x, r.bottom() - NOTE_STRIP + 8.0, r.w, NOTE_STRIP - 8.0));
+    let r = if strip.is_some() {
+        Rect::new(r.x, r.y, r.w, r.h - NOTE_STRIP)
+    } else {
+        r
+    };
     let empty = widget.text.is_empty() && !writing;
     let mut shown = widget.text.clone();
     if writing && view.caret {
@@ -2878,6 +2893,146 @@ fn notes(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect, index: usize, view: 
         "sticky" => notes_sticky(ui, widget, card, r, &shown, empty),
         "terminal" => notes_terminal(ui, widget, r, &shown, empty),
         _ => notes_paper(ui, widget, r, &shown, empty),
+    }
+    if let Some(strip) = strip {
+        note_strip(ui, widget, strip, index);
+    }
+}
+
+/// The strip of kept notes under a note: a button for a new note, then
+/// the others as cards that scroll sideways (the wheel). A card opens its
+/// note here; its × deletes it for good.
+fn note_strip(ui: &mut Ui, widget: &Widget, strip: Rect, index: usize) {
+    let light = matches!(widget.style.as_str(), "list" | "sticky");
+    let ink = if light {
+        Color::rgba(0.22, 0.17, 0.12, 1.0)
+    } else {
+        ui.pal.on_surface
+    };
+    let (main, _, _) = accent(ui, widget);
+    let h = strip.h;
+    let radius = h * 0.3;
+    ui.p.rect(
+        Rect::new(strip.x, strip.y - 5.0, strip.w, 1.0),
+        0.5,
+        ink.with_alpha(0.12),
+    );
+    ui.scroll(strip, Action::Desk(Desk::ScrollNotes(index, 0)));
+    let plus = Rect::new(strip.x, strip.y, h, h);
+    ui.p.rect(plus, radius, main.with_alpha(0.2));
+    ui.button(plus, radius, ink, Action::Desk(Desk::NewNote(index)));
+    let (px, py) = plus.center();
+    ui.p.icon(
+        icons::ADD,
+        px,
+        py,
+        h * 0.6,
+        0.0,
+        if light { ink } else { main },
+    );
+    let lane = Rect::new(
+        plus.right() + NOTE_GAP,
+        strip.y,
+        strip.right() - plus.right() - NOTE_GAP,
+        h,
+    );
+    let others: Vec<&crate::notes::Note> = ui
+        .state
+        .notes
+        .list
+        .iter()
+        .filter(|n| n.id != widget.note)
+        .collect();
+    if others.is_empty() {
+        ui.p.text(
+            crate::strings::word("notes_none"),
+            lane,
+            TextStyle::new(h * 0.36),
+            ink.with_alpha(0.45),
+        );
+        return;
+    }
+    let total = others.len() as f32 * (NOTE_CHIP + NOTE_GAP) - NOTE_GAP;
+    let reach = (total - lane.w).max(0.0);
+    let offset = ui
+        .state
+        .notes
+        .scroll
+        .get(&index)
+        .copied()
+        .unwrap_or(0.0)
+        .min(reach);
+    ui.p.clip(lane);
+    for (k, note) in others.iter().enumerate() {
+        let chip = Rect::new(
+            lane.x + k as f32 * (NOTE_CHIP + NOTE_GAP) - offset,
+            lane.y,
+            NOTE_CHIP,
+            h,
+        );
+        let left = chip.x.max(lane.x);
+        let right = chip.right().min(lane.right());
+        if right <= left {
+            continue;
+        }
+        let shown = Rect::new(left, chip.y, right - left, h);
+        let hovered = ui.hovered(shown);
+        ui.p.rect(
+            chip,
+            radius,
+            ink.with_alpha(if hovered { 0.14 } else { 0.08 }),
+        );
+        ui.click(shown, Action::Desk(Desk::OpenNote(index, note.id)));
+        let room = if hovered { h * 0.75 } else { h * 0.3 };
+        ui.p.text(
+            &crate::notes::title(&note.text),
+            Rect::new(chip.x + h * 0.3, chip.y, chip.w - h * 0.3 - room, h),
+            TextStyle::new(h * 0.36).weight(500.0),
+            ink.with_alpha(0.85),
+        );
+        if hovered {
+            let side = h * 0.5;
+            let close = Rect::new(
+                chip.right() - side - h * 0.2,
+                chip.y + (h - side) / 2.0,
+                side,
+                side,
+            );
+            if close.x >= lane.x && close.right() <= lane.right() {
+                ui.icon_button(
+                    close,
+                    icons::CLOSE,
+                    side * 0.75,
+                    0.0,
+                    None,
+                    ink,
+                    Action::Desk(Desk::DeleteNote(note.id)),
+                );
+            }
+        }
+    }
+    ui.p.unclip();
+    // Hints that there is more to either side.
+    let fade = ink.with_alpha(0.5);
+    if offset > 0.5 {
+        ui.p.icon(
+            icons::CHEVRON_LEFT,
+            lane.x + 6.0,
+            lane.y + h / 2.0,
+            h * 0.5,
+            0.0,
+            fade,
+        );
+    }
+    if offset < reach - 0.5 {
+        ui.p.icon(
+            icons::CHEVRON_RIGHT,
+            lane.right() - 6.0,
+            lane.y + h / 2.0,
+            h * 0.5,
+            0.0,
+            fade,
+        );
     }
 }
 
