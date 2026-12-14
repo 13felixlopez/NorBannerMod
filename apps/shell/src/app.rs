@@ -162,6 +162,8 @@ enum Work {
     Pinned(norbanner_shell::pins::Pin),
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
+    /// A decoded wallpaper preview for the launcher gallery.
+    WallpaperPreview(PathBuf, Option<norbanner_shell::icons::IconImage>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
     /// What the Desktop folder holds, and (the first time) where Windows'
@@ -469,6 +471,16 @@ fn settings_exe() -> Option<PathBuf> {
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("norbanner-settings.exe")))
         .filter(|path| path.is_file())
+}
+
+/// In a debug shell, only open the dev Settings app when that exact app is
+/// already running. Otherwise the old configuration-file fallback is safer.
+fn settings_exe_for_action(
+    settings: Option<PathBuf>,
+    debug: bool,
+    is_running: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    settings.filter(|path| !debug || is_running(path))
 }
 
 /// How long between background looks for a newer version.
@@ -804,6 +816,8 @@ pub struct App {
     after_overlay: Option<shell_session::Action>,
     /// When the Wi-Fi panel last asked for a scan.
     wifi_scanned: Option<Instant>,
+    /// The weather error most recently written to the shell log.
+    weather_error_logged: Option<String>,
     /// When the Bluetooth panel last looked.
     bluetooth_looked: Option<Instant>,
     pub quit: bool,
@@ -939,6 +953,7 @@ impl App {
             mic_test: None,
             after_overlay: None,
             wifi_scanned: None,
+            weather_error_logged: None,
             bluetooth_looked: None,
             quit: false,
             config_stamp: std::fs::metadata(&config_path)
@@ -1220,7 +1235,6 @@ impl App {
         }
         self.mark_desks_dirty();
     }
-
     /// Creates, moves or removes screens to match the monitors.
     fn sync_screens(&mut self) -> Result<()> {
         let monitors = monitors();
@@ -2701,6 +2715,7 @@ impl App {
                 Some(action) => self.perform(action),
                 None => {
                     self.launcher.refresh(&self.state.apps, &self.config);
+                    self.request_wallpaper_previews();
                     self.mark_all_dirty();
                 }
             },
@@ -3158,7 +3173,12 @@ impl App {
                     // Found: its button in the launcher stops glowing.
                     self.save_config(|c| c.launcher.settings_seen = true);
                 }
-                match settings_exe() {
+                let settings = settings_exe_for_action(
+                    settings_exe(),
+                    cfg!(debug_assertions),
+                    shell_link::is_executable_running,
+                );
+                match settings {
                     Some(path) => open_uri(&path.display().to_string()),
                     None => open_uri(&self.config_path.display().to_string()),
                 }
@@ -3554,6 +3574,7 @@ impl App {
                 if self.screens.iter().any(|s| s.launcher.wanted) {
                     self.launcher.type_text(&c.to_string());
                     self.launcher.refresh(&self.state.apps, &self.config);
+                    self.request_wallpaper_previews();
                     self.request_visible_icons();
                     self.mark_all_dirty();
                 }
@@ -3731,6 +3752,26 @@ impl App {
         }
     }
 
+    fn request_wallpaper_previews(&mut self) {
+        let paths = self.launcher.wallpaper_preview_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("wallpaper-previews".into())
+            .spawn(move || {
+                // SAFETY: COM for this worker thread only.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                for path in paths {
+                    let image = norbanner_shell::wallpaper::thumbnail(&path, 320);
+                    let _ = tx.send(Work::WallpaperPreview(path, image));
+                    wake(control);
+                }
+            });
+    }
+
     fn key(&mut self, vk: u16, ctrl: bool, shift: bool) {
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
@@ -3761,6 +3802,8 @@ impl App {
                 VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
                 VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
                 VK_RIGHT if self.launcher.home => self.launcher.move_grid(1, 0),
+                VK_LEFT if self.launcher.is_wallpaper_gallery() => self.launcher.move_gallery(-1),
+                VK_RIGHT if self.launcher.is_wallpaper_gallery() => self.launcher.move_gallery(1),
                 VK_UP => self.launcher.move_selection(-1, shown),
                 VK_DOWN => self.launcher.move_selection(1, shown),
                 VK_TAB => self
@@ -3769,6 +3812,7 @@ impl App {
                 VK_BACK => {
                     self.launcher.backspace(ctrl);
                     self.launcher.refresh(&self.state.apps, &self.config);
+                    self.request_wallpaper_previews();
                 }
                 _ if ctrl && vk.0 == u16::from(b'J') => self.launcher.move_selection(1, shown),
                 _ if ctrl && vk.0 == u16::from(b'K') => self.launcher.move_selection(-1, shown),
@@ -3891,6 +3935,14 @@ impl App {
                     let next = self.state.wallpaper.as_ref().map_or(0, |(n, _)| n + 1);
                     self.state.wallpaper = Some((next, Arc::new(image)));
                     self.mark_desks_dirty();
+                }
+                Work::WallpaperPreview(path, image) => {
+                    if let Some(image) = image {
+                        self.launcher.wallpaper_preview_arrived(path, image);
+                    } else {
+                        self.launcher.wallpaper_preview_failed(path);
+                    }
+                    self.mark_all_dirty();
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
                 Work::Claude(usage) => {
@@ -4072,11 +4124,17 @@ impl App {
                     self.state.weather.fetched = Some(Instant::now());
                     match result {
                         Ok(report) => {
+                            self.weather_error_logged = None;
                             self.state.weather.report = Some(report);
                             self.state.weather.error = None;
                         }
                         Err(error) => {
-                            norbanner_shell::log::line(&format!("weather lookup failed: {error}"));
+                            if self.weather_error_logged.as_deref() != Some(error.as_str()) {
+                                norbanner_shell::log::line(&format!(
+                                    "weather lookup failed: {error}"
+                                ));
+                                self.weather_error_logged = Some(error.clone());
+                            }
                             self.state.weather.error = Some(error);
                         }
                     }
@@ -4642,6 +4700,23 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_settings_only_opens_when_the_dev_app_is_running() {
+        let settings = PathBuf::from(r"E:\Norbanner\target\debug\norbanner-settings.exe");
+        assert_eq!(
+            settings_exe_for_action(Some(settings.clone()), true, |_| true),
+            Some(settings.clone())
+        );
+        assert_eq!(
+            settings_exe_for_action(Some(settings.clone()), true, |_| false),
+            None
+        );
+        assert_eq!(
+            settings_exe_for_action(Some(settings.clone()), false, |_| false),
+            Some(settings)
+        );
+    }
 
     #[test]
     fn only_path_backed_apps_can_run_as_admin() {

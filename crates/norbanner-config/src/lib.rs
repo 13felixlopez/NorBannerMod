@@ -128,6 +128,15 @@ pub enum Side {
     Bottom,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GalleryStyle {
+    #[default]
+    Cinematic,
+    Minimal,
+    Neon,
+}
+
 section!(
     /// Colours.
     ThemeConfig {
@@ -314,6 +323,10 @@ section!(
         /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.
         hotkey: String = "super".into(),
         enable_calculator: bool = true,
+        /// Wallpaper gallery selection style.
+        gallery_style: GalleryStyle = GalleryStyle::Cinematic,
+        /// Enables the gallery's selection animation and motion effects.
+        gallery_animation: bool = true,
         /// Whether Settings has been opened: until then its button in the
         /// launcher glows, so it is found.
         settings_seen: bool = false,
