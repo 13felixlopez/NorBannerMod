@@ -1466,7 +1466,6 @@ impl App {
         self.refresh_lock_keys();
         self.refresh_desktops();
         self.refresh_active();
-        self.state.usage = self.sampler.sample();
     }
 
     fn refresh_lock_keys(&mut self) {
@@ -2345,7 +2344,6 @@ impl App {
             screen.dashboard_pinned = false;
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
-            self.state.usage = self.sampler.sample();
             self.launcher.refresh(&self.state.apps, &self.config);
             for item in
                 self.launcher.items.iter().take(
@@ -2706,7 +2704,6 @@ impl App {
         screen.dashboard_pinned = open;
         screen.dirty = true;
         if open {
-            self.state.usage = self.sampler.sample();
             // Never both: asking for the dashboard puts the launcher away.
             if launcher_open {
                 self.close_keyboard_drawers();
@@ -2755,7 +2752,6 @@ impl App {
         screen.dashboard.set(true, scale, now);
         screen.dashboard_pinned = true;
         screen.dirty = true;
-        self.state.usage = self.sampler.sample();
         if self.weather_stale() {
             self.weather_work();
         }
@@ -2926,7 +2922,11 @@ impl App {
                     return;
                 };
                 let now = Instant::now();
+                let visible = self.screens[i].dashboard.wanted;
                 self.screens[i].dash_state.select(page, now);
+                if visible && page == crate::modules::dashboard::Page::Performance {
+                    self.state.usage = self.sampler.sample();
+                }
                 self.screens[i].dirty = true;
             }
             Action::OpenWeather => self.open_weather(),
@@ -4687,12 +4687,17 @@ impl App {
         // Invalidate only that page on its visible tick; the renderer does
         // not need an animation frame for every playing track.
         let now = Instant::now();
-        let media_advancing = self
-            .state
-            .media
-            .as_ref()
-            .and_then(|track| track.timeline)
-            .is_some_and(|timeline| timeline.advancing(now));
+        let media_visible = self.screens.iter().any(|screen| {
+            screen.dashboard.wanted
+                && screen.dash_state.page == crate::modules::dashboard::Page::Media
+        });
+        let media_advancing = media_visible
+            && self
+                .state
+                .media
+                .as_ref()
+                .and_then(|track| track.timeline)
+                .is_some_and(|timeline| timeline.advancing(now));
         if media_advancing {
             for screen in &mut self.screens {
                 if screen.dashboard.wanted
@@ -4760,15 +4765,20 @@ impl App {
             self.state.battery = battery;
             self.mark_all_dirty();
         }
-        let dashboard_open = self
-            .screens
-            .iter()
-            .any(|s| s.dashboard.wanted || s.launcher.wanted);
-        if dashboard_open {
-            self.state.usage = self.sampler.sample();
-            for screen in &mut self.screens {
-                if screen.dashboard.wanted || screen.launcher.wanted {
-                    screen.dirty = true;
+        let performance_visible = self.screens.iter().any(|screen| {
+            screen.dashboard.wanted
+                && screen.dash_state.page == crate::modules::dashboard::Page::Performance
+        });
+        if performance_visible {
+            let usage = self.sampler.sample();
+            if usage != self.state.usage {
+                self.state.usage = usage;
+                for screen in &mut self.screens {
+                    if screen.dashboard.wanted
+                        && screen.dash_state.page == crate::modules::dashboard::Page::Performance
+                    {
+                        screen.dirty = true;
+                    }
                 }
             }
         }
@@ -4913,9 +4923,6 @@ impl App {
                 } else if inside != screen.dashboard.wanted {
                     screen.dashboard.set(inside, scale, now);
                     screen.dirty = true;
-                    if inside {
-                        self.state.usage = self.sampler.sample();
-                    }
                 }
             }
             // OSD: the right edge beside it, the drawer itself, or a recent
@@ -5080,14 +5087,13 @@ impl App {
     /// needed right away (something is animating).
     pub fn render(&mut self) -> bool {
         let now = Instant::now();
-        let dashboard_open = self
-            .screens
-            .iter()
-            .any(|s| s.dashboard.wanted || s.launcher.wanted);
+        let media_dashboard_visible = self.screens.iter().any(|s| {
+            s.dashboard.wanted && s.dash_state.page == crate::modules::dashboard::Page::Media
+        });
         // The lyrics follow the song's position too.
         let lyrics_on = self.config.dashboard.lyrics && self.state.media.is_some();
         // The desktop's music and lyrics widgets follow the position too.
-        let progress = dashboard_open
+        let progress = media_dashboard_visible
             || lyrics_on
             || (self.state.media.is_some() && (self.desk_shows_media() || self.lyrics_wanted()));
         if progress != self.media_progress {

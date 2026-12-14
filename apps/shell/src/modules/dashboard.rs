@@ -75,7 +75,7 @@ impl Page {
                 id: "performance",
                 title: "tab_performance",
                 icon: icons::MEMORY,
-                draw: |ui, area, _| resources_card(ui, area),
+                draw: |ui, area, dash| resources_card(ui, area, dash),
             },
             Self::Weather => Section {
                 id: "weather",
@@ -121,6 +121,11 @@ mod theme {
     pub const CALENDAR_WEEKDAY_ROW_EM: f32 = 0.8;
     pub const CALENDAR_ROWS: f32 = 6.0;
     pub const TODAY_MARKER_DIAMETER: f32 = 0.92;
+    pub const PERFORMANCE_TWEEN_SECONDS: f32 = 0.24;
+    pub const PERFORMANCE_BAR_WIDTH_EM: f32 = 1.25;
+    pub const PERFORMANCE_MIN_FILL_EM: f32 = 0.7;
+    pub const PERFORMANCE_MEMORY_WARNING: f32 = 0.85;
+    pub const PERFORMANCE_STORAGE_WARNING: f32 = 0.9;
     pub const WINDOW_WIDTH: [f32; 5] = [1.0, 0.92, 0.90, 0.90, 0.94];
     pub const WINDOW_HEIGHT: [f32; 5] = [1.0, 0.96, 0.95, 0.98, 0.96];
 }
@@ -136,6 +141,39 @@ pub struct DashState {
     calendar_offset_seen: std::cell::Cell<i32>,
     calendar_changed: std::cell::Cell<Option<Instant>>,
     calendar_direction: std::cell::Cell<f32>,
+    performance_tween: std::cell::Cell<PerformanceTween>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PerformanceTween {
+    from: [Option<f32>; 3],
+    target: [Option<f32>; 3],
+    started: Option<Instant>,
+}
+
+impl PerformanceTween {
+    fn values(self, now: Instant) -> [Option<f32>; 3] {
+        let Some(started) = self.started else {
+            return self.target;
+        };
+        let progress = (now.saturating_duration_since(started).as_secs_f32()
+            / theme::PERFORMANCE_TWEEN_SECONDS)
+            .clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        std::array::from_fn(|i| match (self.from[i], self.target[i]) {
+            (Some(from), Some(target)) => Some(from + (target - from) * eased),
+            (None, Some(target)) => Some(target * eased),
+            (Some(from), None) => Some(from * (1.0 - eased)),
+            (None, None) => None,
+        })
+    }
+
+    fn animating(self, now: Instant) -> bool {
+        self.started.is_some_and(|started| {
+            now.saturating_duration_since(started)
+                < Duration::from_secs_f32(theme::PERFORMANCE_TWEEN_SECONDS)
+        })
+    }
 }
 
 impl DashState {
@@ -154,7 +192,23 @@ impl DashState {
                 < std::time::Duration::from_secs_f32(theme::TAB_SLIDE_SECONDS)
         });
         let (progress, _) = self.calendar_transition(now);
-        page || progress < 1.0
+        let performance =
+            self.page == Page::Performance && self.performance_tween.get().animating(now);
+        page || progress < 1.0 || performance
+    }
+
+    fn performance_values(&self, target: [Option<f32>; 3], now: Instant) -> [Option<f32>; 3] {
+        let mut tween = self.performance_tween.get();
+        if tween.target != target {
+            let current = tween.values(now);
+            tween = PerformanceTween {
+                from: current,
+                target,
+                started: Some(now),
+            };
+            self.performance_tween.set(tween);
+        }
+        tween.values(now)
     }
 
     fn transition(&self, now: Instant) -> (f32, f32) {
@@ -778,86 +832,138 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     ui.p.unclip();
 }
 
-fn resources_card(ui: &mut Ui, rect: Rect) {
+fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
     let pal = *ui.pal;
-    ui.card(rect, t.rounding.large);
+    ui.card(rect, t.rounding.extra_large);
     let usage = ui.state.usage;
     let s = text();
+    let targets = [
+        usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
+        (usage.memory_total > 0).then_some(usage.memory().clamp(0.0, 1.0)),
+        (usage.disk_total > 0).then_some(usage.disk().clamp(0.0, 1.0)),
+    ];
+    let values = dash.performance_values(targets, ui.now);
+    let memory_warning = targets[1].is_some_and(|value| value >= theme::PERFORMANCE_MEMORY_WARNING);
+    let storage_warning =
+        targets[2].is_some_and(|value| value >= theme::PERFORMANCE_STORAGE_WARNING);
     let meters = [
-        (icons::MEMORY, usage.cpu, s.cpu.to_string(), pal.primary),
+        (
+            icons::MEMORY,
+            values[0],
+            targets[0],
+            s.cpu,
+            String::new(),
+            pal.primary,
+        ),
         (
             icons::MEMORY_ALT,
-            usage.memory(),
-            format!("{} {}", s.memory, format_bytes(usage.memory_used)),
-            pal.secondary,
+            values[1],
+            targets[1],
+            s.memory,
+            usage_pair(usage.memory_used, usage.memory_total),
+            if memory_warning {
+                pal.error
+            } else {
+                pal.secondary
+            },
         ),
         (
             icons::HARD_DRIVE,
-            usage.disk(),
-            format!("{} {}", s.storage, format_bytes(usage.disk_used)),
-            pal.tertiary,
+            values[2],
+            targets[2],
+            s.storage,
+            usage_pair(usage.disk_used, usage.disk_total),
+            if storage_warning {
+                pal.error
+            } else {
+                pal.tertiary
+            },
         ),
     ];
     let area = rect.inset(t.padding.large);
-    let column = area.w / 3.0;
-    let bar_w = t.dash_progress * 1.6;
-    let icon_h = t.icon.medium + t.spacing.small + t.font.smaller * 1.4;
-    let percent_h = t.font.small * 1.6;
-    for (i, (glyph, value, label, colour)) in meters.into_iter().enumerate() {
-        let x = area.x + column * i as f32 + (column - bar_w) / 2.0;
-        let track = Rect::new(x, area.y + percent_h, bar_w, area.h - icon_h - percent_h);
-        ui.p.rect(track, t.full, ui.layer);
-        let filled = track.h * value.clamp(0.0, 1.0);
-        if filled > 0.5 {
-            ui.p.rect_gradient(
-                Rect::new(
-                    track.x,
-                    track.bottom() - filled,
-                    track.w,
-                    filled.max(track.w),
-                ),
-                t.full,
-                colour,
-                pal.on_surface.with_alpha(0.12),
-            );
-        }
-        let cx = x + bar_w / 2.0;
-        let percent = format!("{}%", (value * 100.0).round() as u32);
-        let style = TextStyle::new(t.font.small).center();
-        // Shrink the number instead of letting it run into the next meter.
-        let (text_w, _) = ui.p.measure(&percent, style);
-        let room = column - t.padding.small;
-        let style = if text_w > room {
-            TextStyle::new(t.font.small * (room / text_w).max(0.6)).center()
-        } else {
-            style
-        };
+    let gap = t.spacing.medium;
+    let column_w = (area.w - gap * 2.0).max(0.0) / 3.0;
+    let card_pad = t.padding.medium;
+    let percent_h = t.font.large * 1.45;
+    let icon_h = t.icon.medium;
+    let label_h = t.font.normal * 1.4;
+    let detail_h = t.font.smaller * 2.5;
+    let footer_h = icon_h + t.spacing.small + label_h + t.spacing.extra_small + detail_h;
+    for (i, (glyph, value, target, label, detail, accent)) in meters.into_iter().enumerate() {
+        let card = Rect::new(
+            area.x + (column_w + gap) * i as f32,
+            area.y,
+            column_w,
+            area.h,
+        );
+        ui.p.rect(card, t.rounding.large, pal.surface_container_high);
+        let percent = target.map_or_else(|| "—".to_string(), |v| format!("{:.0}%", v * 100.0));
         ui.p.text(
             &percent,
-            Rect::new(area.x + column * i as f32, area.y, column, percent_h),
-            style,
-            pal.on_surface_variant,
-        );
-        let cell = Rect::new(
-            area.x + column * i as f32,
-            area.bottom() - icon_h,
-            column,
-            icon_h,
-        );
-        let icon_y = cell.y + t.icon.medium / 2.0 + t.spacing.small / 2.0;
-        ui.p.icon(glyph, cx, icon_y, t.icon.medium, 0.0, colour);
-        ui.p.text(
-            &label,
             Rect::new(
-                cell.x,
-                icon_y + t.icon.medium / 2.0 + t.spacing.small,
-                cell.w,
-                t.font.smaller * 1.4,
+                card.x + card_pad,
+                card.y + card_pad,
+                card.w - card_pad * 2.0,
+                percent_h,
             ),
-            TextStyle::new(t.font.smaller).weight(500.0).center(),
-            pal.on_surface_variant,
+            TextStyle::new(t.font.large).weight(600.0).center(),
+            accent,
         );
+
+        let bar_w = (t.padding.large * theme::PERFORMANCE_BAR_WIDTH_EM).min(column_w * 0.18);
+        let footer_y = card.bottom() - card_pad - footer_h;
+        let track_top = card.y + card_pad + percent_h + t.spacing.small;
+        let track_bottom = footer_y - t.spacing.medium;
+        let track_h = (track_bottom - track_top).max(bar_w);
+        let track = Rect::new(card.center().0 - bar_w / 2.0, track_top, bar_w, track_h);
+        ui.p.rect(track, bar_w / 2.0, pal.on_surface.with_alpha(0.1));
+        if let Some(value) = value {
+            let min_fill = (bar_w * theme::PERFORMANCE_MIN_FILL_EM).min(track.h);
+            let filled_h = (track.h * value.clamp(0.0, 1.0)).max(min_fill);
+            ui.p.rect_vgradient(
+                Rect::new(track.x, track.bottom() - filled_h, track.w, filled_h),
+                bar_w / 2.0,
+                accent.with_alpha(0.55),
+                accent,
+            );
+        }
+
+        let icon_y = footer_y + icon_h / 2.0;
+        let cx = card.center().0;
+        ui.p.icon(glyph, cx, icon_y, icon_h, 0.0, accent);
+        ui.p.text(
+            label,
+            Rect::new(
+                card.x + card_pad,
+                icon_y + icon_h / 2.0 + t.spacing.small,
+                card.w - card_pad * 2.0,
+                label_h,
+            ),
+            TextStyle::new(t.font.normal).weight(500.0).center(),
+            pal.on_surface,
+        );
+        if !detail.is_empty() {
+            ui.p.text(
+                &detail,
+                Rect::new(
+                    card.x + card_pad,
+                    footer_y + footer_h - detail_h,
+                    card.w - card_pad * 2.0,
+                    detail_h,
+                ),
+                TextStyle::new(t.font.smaller).center().wrap(),
+                pal.on_surface_variant,
+            );
+        }
+    }
+}
+
+fn usage_pair(used: u64, total: u64) -> String {
+    if total == 0 {
+        "—".to_string()
+    } else {
+        format!("{} / {}", format_bytes(used), format_bytes(total))
     }
 }
 

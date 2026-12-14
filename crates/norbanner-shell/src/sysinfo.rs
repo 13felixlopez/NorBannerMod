@@ -18,6 +18,8 @@ use windows::{
 pub struct Usage {
     /// 0–1.
     pub cpu: f32,
+    /// Whether the most recent CPU sample included a valid time interval.
+    pub cpu_available: bool,
     pub memory_used: u64,
     pub memory_total: u64,
     pub disk_used: u64,
@@ -57,8 +59,10 @@ fn ticks(time: FILETIME) -> u64 {
 
 impl Sampler {
     pub fn sample(&mut self) -> Usage {
+        let cpu = self.cpu();
         let mut usage = Usage {
-            cpu: self.cpu(),
+            cpu: cpu.unwrap_or_default(),
+            cpu_available: cpu.is_some(),
             ..Usage::default()
         };
         let mut memory = MEMORYSTATUSEX {
@@ -89,7 +93,7 @@ impl Sampler {
         usage
     }
 
-    fn cpu(&mut self) -> f32 {
+    fn cpu(&mut self) -> Option<f32> {
         let (mut idle, mut kernel, mut user) = (
             FILETIME::default(),
             FILETIME::default(),
@@ -97,12 +101,12 @@ impl Sampler {
         );
         // SAFETY: Out-pointers are valid FILETIMEs.
         if unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.is_err() {
-            return 0.0;
+            return None;
         }
         // Kernel time includes idle time.
         let busy_total = ticks(kernel) + ticks(user);
         let idle = ticks(idle);
-        let result = self.previous.map_or(0.0, |(last_total, last_idle)| {
+        let result = self.previous.map(|(last_total, last_idle)| {
             let total = busy_total.saturating_sub(last_total);
             let idle = idle.saturating_sub(last_idle);
             if total == 0 {
