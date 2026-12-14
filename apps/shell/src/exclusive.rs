@@ -1,26 +1,100 @@
 //! Exclusive zones, as Hyprland gives layer surfaces: each monitor's work
-//! area is shrunk by the bar (on its side) and the frame (the other edges),
-//! computed from the monitor's rectangle and set directly with
-//! `SPI_SETWORKAREA`. Maximized windows, desktop icons and Windows' own
-//! panels then stay inside the frame.
+//! area is shrunk by the bar (on its side) and the frame (the other edges).
+//! Maximized windows, desktop icons and Windows' own panels then stay
+//! inside the frame.
 //!
-//! This used to be four invisible AppBars per monitor, but Explorer kept
-//! dropping or moving AppBar reservations on its own (waking, display and
-//! DPI changes, other docks). Setting the work area directly leaves nothing
-//! to negotiate: the shell follows `WM_DISPLAYCHANGE` and Windows' work-area
-//! changes and sets it again when it is lost. The original work area is
-//! saved before the first change (see `norbanner_shell::workarea`), so it
-//! is put back on exit, or by the watchdog after a crash.
+//! Two things hold it together:
+//! - four invisible windows per monitor registered as AppBars, one on each
+//!   edge, as deep as the bar or the frame. Explorer recomputes the work
+//!   area by itself now and then (the hour changing, settings, waking), and
+//!   with the AppBars registered it lands on the reserved area instead of
+//!   the whole screen, so maximized windows never go under the bar;
+//! - the work area also set directly with `SPI_SETWORKAREA`, computed from
+//!   the monitor's rectangle, for when Explorer drops or moves the AppBars.
+//!
+//! The original work area is saved before the first change (see
+//! `norbanner_shell::workarea`), so it is put back on exit, or by the
+//! watchdog after a crash; Explorer drops the AppBars by itself when their
+//! windows go away.
 
-use norbanner_shell::workarea::{self, Reserve};
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect},
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use norbanner_shell::{
+    appbar::{AppBar, Edge},
+    workarea::{self, Reserve},
 };
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WM_APP, WNDCLASSW,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        },
+    },
+    core::{PCWSTR, w},
+};
+
+const CLASS: PCWSTR = w!("NorbannerShellEdge");
+/// The message Explorer sends the AppBars (position changes, full screen);
+/// nothing to do with it, the work area is checked on its own.
+const WM_APPBAR: u32 = WM_APP + 30;
+
+static REGISTERED: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "system" fn edge_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_APPBAR {
+        return LRESULT(0);
+    }
+    // SAFETY: Default handling for everything else.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn register_class() {
+    if REGISTERED.swap(1, Ordering::Relaxed) == 1 {
+        return;
+    }
+    // SAFETY: Registers a class with a static name and procedure.
+    unsafe {
+        if let Ok(instance) = GetModuleHandleW(None) {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(edge_proc),
+                hInstance: instance.into(),
+                lpszClassName: CLASS,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// One edge's hidden AppBar window.
+struct Bar {
+    edge: Edge,
+    hwnd: HWND,
+    appbar: Option<AppBar>,
+}
+
+impl Drop for Bar {
+    fn drop(&mut self) {
+        // Unregister before the window goes.
+        self.appbar = None;
+        // SAFETY: Destroys our own hidden window.
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
 
 /// One monitor's reservation.
 #[derive(Default)]
 pub struct Exclusive {
+    bars: Vec<Bar>,
     current: Option<(RECT, Reserve)>,
 }
 
@@ -30,6 +104,7 @@ impl Exclusive {
     /// again even when unchanged (after Windows reset it).
     pub fn set(&mut self, monitor: RECT, reserve: Option<Reserve>, force: bool) {
         let Some(reserve) = reserve else {
+            self.bars.clear();
             if let Some((monitor, _)) = self.current.take() {
                 workarea::release(monitor);
             }
@@ -45,8 +120,57 @@ impl Exclusive {
         {
             workarea::release(old);
         }
+        self.reserve_edges(monitor, reserve, force);
         workarea::reserve(monitor, reserve);
         self.current = Some((monitor, reserve));
+    }
+
+    /// Registers (or moves) the four edge AppBars, so Explorer's own
+    /// recomputing of the work area keeps the reservation.
+    fn reserve_edges(&mut self, monitor: RECT, reserve: Reserve, force: bool) {
+        if self.bars.is_empty() {
+            register_class();
+            for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
+                // SAFETY: A hidden, never-shown popup owned by this thread.
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                        CLASS,
+                        w!("Norbanner edge"),
+                        WS_POPUP,
+                        0,
+                        0,
+                        0,
+                        0,
+                        None,
+                        None,
+                        GetModuleHandleW(None).ok().map(Into::into),
+                        None,
+                    )
+                };
+                let Ok(hwnd) = hwnd else { continue };
+                let appbar = AppBar::register(hwnd, WM_APPBAR);
+                self.bars.push(Bar { edge, hwnd, appbar });
+            }
+        }
+        for bar in &mut self.bars {
+            let depth = match bar.edge {
+                Edge::Left => reserve.left,
+                Edge::Top => reserve.top,
+                Edge::Right => reserve.right,
+                Edge::Bottom => reserve.bottom,
+            };
+            if force || bar.appbar.is_none() {
+                // Explorer may have forgotten the AppBar altogether (it
+                // restarted, or reset its list): asking for a position
+                // again is then ignored, so it is registered anew.
+                bar.appbar = None;
+                bar.appbar = AppBar::register(bar.hwnd, WM_APPBAR);
+            }
+            if let Some(appbar) = &mut bar.appbar {
+                appbar.reserve(bar.edge, monitor, depth.max(1));
+            }
+        }
     }
 
     /// Whether Windows still keeps the reservation: the monitor's work area

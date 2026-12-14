@@ -3121,7 +3121,13 @@ impl App {
             }
             Action::ShowTrayBubble => {
                 // The bubble already opens on hover; a click (or a touch)
-                // opens it too, on the screen under the pointer.
+                // opens it too, on the screen under the pointer, closing a
+                // panel it would cover.
+                if self.screens.iter().any(|s| {
+                    s.wifi.wanted || s.bluetooth.wanted || s.battery.wanted || s.launcher.wanted
+                }) {
+                    self.close_keyboard_drawers();
+                }
                 if let Some(i) = self.pointer_screen() {
                     let scale = self.config.appearance.anim();
                     let screen = &mut self.screens[i];
@@ -4653,9 +4659,9 @@ impl App {
         {
             self.perform(Action::DismissUpdate);
         }
-        if clock.second.is_multiple_of(5) {
-            self.repair_reservation();
-        }
+        // Cheap (one monitor query each): a dropped reservation is put
+        // back within a second, before maximized windows stay under the bar.
+        self.repair_reservation();
         // Full-screen state also changes without a foreground change
         // (a video going full screen).
         let now = Instant::now();
@@ -4814,7 +4820,14 @@ impl App {
                     button.is_some_and(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)));
                 let over_bubble =
                     screen.tray.wanted && bubble_reached(pointer, bubble, button, bar_edge);
-                let want = over_button || over_bubble;
+                // Not over a panel that is open (Wi-Fi, Bluetooth, battery,
+                // the launcher): it would cover it, and the pointer moving
+                // over the panel would keep it out.
+                let panel_open = screen.wifi.wanted
+                    || screen.bluetooth.wanted
+                    || screen.battery.wanted
+                    || screen.launcher.wanted;
+                let want = (over_button || over_bubble) && !panel_open;
                 if want != screen.tray.wanted {
                     screen.tray.set(want, scale, now);
                     screen.dirty = true;
