@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.80]
+
+### English
+
+- Fixed: desktop widgets could sit under the bar or the frame (for example the lyrics widget against the left edge, cut off by a left bar). Widgets now always stay in the part of the screen the bar and frame leave free, with the bar on any edge: left, right, top or bottom. They are kept there when drawn, dragged, resized, added or moved to a free place. Their saved positions are not changed, so moving the bar to another edge and back puts them where they were.
+- Desktop icons and category boxes also stay clear of the bar and frame, even at a moment when Windows drops the reserved space.
+
+### Español
+
+- Arreglado: los widgets del escritorio podían quedar debajo de la barra o del marco (por ejemplo, el widget de letras pegado al borde izquierdo, cortado por la barra izquierda). Ahora los widgets siempre se quedan en la parte de la pantalla que dejan libre la barra y el marco, con la barra en cualquier borde: izquierda, derecha, arriba o abajo. Se mantienen ahí al dibujarlos, arrastrarlos, cambiarles el tamaño, añadirlos o moverlos a un hueco libre. Sus posiciones guardadas no cambian, así que si mueves la barra a otro borde y la devuelves, vuelven a donde estaban.
+- Los iconos del escritorio y las cajas de categorías tampoco se meten bajo la barra ni el marco, aunque Windows suelte un momento el espacio reservado.
+
 ## [0.1.79]
 
 ### English
