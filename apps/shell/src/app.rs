@@ -1867,6 +1867,54 @@ impl App {
         self.mark_all_dirty();
     }
 
+    /// A pinned app dragged along the bar: past a few pixels it is a drag,
+    /// and it swaps places with the pinned app under the pointer.
+    fn drag_pin(&mut self, i: usize, lx: f32, ly: f32) {
+        let vertical = matches!(self.config.bar.side, Side::Left | Side::Right);
+        let screen = &mut self.screens[i];
+        let Some(mut drag) = screen.pin_drag else {
+            return;
+        };
+        if !drag.moving {
+            let (dx, dy) = (lx - drag.from.0, ly - drag.from.1);
+            if dx * dx + dy * dy < 36.0 {
+                return;
+            }
+            // A drag now: the press opens nothing on release.
+            drag.moving = true;
+            screen.pressed = None;
+        }
+        // The pinned tile under the pointer, along the bar (the pointer
+        // may wander off the bar sideways).
+        let target = screen
+            .bar_state
+            .app_tiles
+            .iter()
+            .find(|(tile, _)| {
+                if vertical {
+                    ly >= tile.y && ly <= tile.bottom()
+                } else {
+                    lx >= tile.x && lx <= tile.right()
+                }
+            })
+            .and_then(|(_, app)| self.pins.iter().position(|p| p.owns(&app.app_id)));
+        let moved = match target {
+            Some(to) if to != drag.index && drag.index < self.pins.len() => {
+                let pin = self.pins.remove(drag.index);
+                self.pins.insert(to, pin);
+                drag.index = to;
+                true
+            }
+            _ => false,
+        };
+        self.screens[i].pin_drag = Some(drag);
+        if moved {
+            self.launcher.taskbar = self.pins.iter().map(|p| p.id.clone()).collect();
+            self.refresh_desktops();
+            self.mark_all_dirty();
+        }
+    }
+
     /// Saves `pins` as the bar's own list.
     fn store_pins(&mut self, pins: &[norbanner_shell::pins::Pin]) {
         let ids: Vec<String> = pins.iter().map(|p| p.id.clone()).collect();
@@ -3735,6 +3783,7 @@ impl App {
                     if let Some(drag) = self.screens[i].drag {
                         self.slide(drag, lx, ly);
                     }
+                    self.drag_pin(i, lx, ly);
                     self.pointer_moved(i, Some((lx, ly)));
                 }
             }
@@ -3756,6 +3805,18 @@ impl App {
                         )
                     })
                     .cloned();
+                // A pinned app in the bar may be dragged to a new place.
+                screen.pin_drag = screen
+                    .bar_state
+                    .app_tiles
+                    .iter()
+                    .find(|(tile, _)| tile.contains(lx, ly))
+                    .and_then(|(_, app)| self.pins.iter().position(|p| p.owns(&app.app_id)))
+                    .map(|index| crate::screen::PinDrag {
+                        index,
+                        from: (lx, ly),
+                        moving: false,
+                    });
                 match hit.map(|h| (h.rect, h.kind)) {
                     Some((_, HitKind::Click(action))) => screen.pressed = Some(action),
                     Some((rect, HitKind::VSlider(slider))) => {
@@ -3789,6 +3850,12 @@ impl App {
                 screen.drag = None;
                 let pressed = screen.pressed.take();
                 screen.dirty = true;
+                // A pinned app dropped in its new place: the order is kept.
+                if screen.pin_drag.take().is_some_and(|d| d.moving) {
+                    let pins = self.pins.clone();
+                    self.store_pins(&pins);
+                    return;
+                }
                 if right {
                     self.app_menu(i, lx, ly, x, y);
                     return;

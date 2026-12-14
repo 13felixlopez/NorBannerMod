@@ -200,6 +200,17 @@ pub struct Drag {
     pub horizontal: bool,
 }
 
+/// A pinned app being dragged along the bar to a new place.
+#[derive(Clone, Copy, Debug)]
+pub struct PinDrag {
+    /// Its place among the bar's pins, as it moves.
+    pub index: usize,
+    /// Where the press started.
+    pub from: (f32, f32),
+    /// Past the threshold: a drag, not a click.
+    pub moving: bool,
+}
+
 pub struct Screen {
     pub hwnd: HWND,
     pub monitor: isize,
@@ -260,6 +271,7 @@ pub struct Screen {
     pub pointer: Option<(f32, f32)>,
     pub pressed: Option<crate::actions::Action>,
     pub drag: Option<Drag>,
+    pub pin_drag: Option<PinDrag>,
     pub dirty: bool,
     transparent: bool,
     activatable: bool,
@@ -372,6 +384,7 @@ impl Screen {
             pointer: None,
             pressed: None,
             drag: None,
+            pin_drag: None,
             dirty: true,
             transparent: true,
             activatable: false,
