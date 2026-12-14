@@ -609,10 +609,11 @@ impl Screen {
 
         // The dashboard has its own size (Settings → Panels).
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
-        let (dw, dh) = dashboard::size(&Ctx {
+        let dash_ctx = Ctx {
             t: &dash_tokens,
             ..*ctx
-        });
+        };
+        let (dw, dh) = dashboard::animated_size(&dash_ctx, &self.dash_state, now);
         let (lw, lh) = launcher::size(ctx, launcher_state);
         let (sw, sh) = session::size(ctx);
         let (ow, oh) = osd::size(ctx, self.monitor);

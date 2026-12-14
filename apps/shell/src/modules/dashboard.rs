@@ -53,15 +53,63 @@ impl Page {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn section(self) -> Section {
         match self {
-            Self::Dashboard => "tab_dashboard",
-            Self::Media => "tab_media",
-            Self::Performance => "tab_performance",
-            Self::Weather => "tab_weather",
-            Self::Workspaces => "tab_workspaces",
+            Self::Dashboard => Section {
+                id: "dashboard",
+                title: "tab_dashboard",
+                #[allow(dead_code)]
+                icon: icons::SCHEDULE,
+                draw: dashboard_page,
+            },
+            Self::Media => Section {
+                id: "media",
+                title: "tab_media",
+                icon: icons::MUSIC_NOTE,
+                draw: |ui, area, _| media_page(ui, area),
+            },
+            Self::Performance => Section {
+                id: "performance",
+                title: "tab_performance",
+                icon: icons::MEMORY,
+                draw: |ui, area, _| resources_card(ui, area),
+            },
+            Self::Weather => Section {
+                id: "weather",
+                title: "tab_weather",
+                icon: icons::WATER_DROP,
+                draw: |ui, area, _| weather_tab(ui, area),
+            },
+            Self::Workspaces => Section {
+                id: "workspaces",
+                title: "tab_workspaces",
+                icon: icons::APPS,
+                draw: |ui, area, _| workspaces_page(ui, area),
+            },
         }
     }
+}
+
+/// A dashboard section's stable identity, localized title, optional icon,
+/// and body renderer. Kept separate from Settings persistence so existing
+/// configurations and tab navigation remain unchanged in this part.
+struct Section {
+    id: &'static str,
+    title: &'static str,
+    #[allow(dead_code)]
+    icon: char,
+    draw: fn(&mut Ui, Rect, &DashState),
+}
+
+/// Shared dashboard geometry and motion. Values are logical pixels before
+/// the dashboard density scale is applied.
+mod theme {
+    pub const TAB_INSET: f32 = 3.0;
+    pub const TAB_WIDTH_EM: f32 = 7.5;
+    pub const TAB_HEIGHT_EM: f32 = 2.6;
+    pub const TAB_SLIDE_SECONDS: f32 = 0.28;
+    pub const WINDOW_WIDTH: [f32; 5] = [1.0, 0.92, 0.90, 0.90, 0.94];
+    pub const WINDOW_HEIGHT: [f32; 5] = [1.0, 0.96, 0.95, 0.98, 0.96];
 }
 
 #[derive(Default)]
@@ -86,7 +134,8 @@ impl DashState {
 
     pub fn animating(&self, now: Instant) -> bool {
         self.page_changed.is_some_and(|changed| {
-            now.saturating_duration_since(changed) < std::time::Duration::from_millis(280)
+            now.saturating_duration_since(changed)
+                < std::time::Duration::from_secs_f32(theme::TAB_SLIDE_SECONDS)
         })
     }
 
@@ -95,7 +144,9 @@ impl DashState {
             return (1.0, 0.0);
         };
         let elapsed = now.saturating_duration_since(changed).as_secs_f32();
-        let progress = (elapsed / 0.22).clamp(0.0, 1.0);
+        let progress = (elapsed / theme::TAB_SLIDE_SECONDS).clamp(0.0, 1.0);
+        // Material's emphasized deceleration, approximated with a smooth
+        // cubic curve for this renderer's frame-by-frame animation model.
         let eased = 1.0 - (1.0 - progress).powi(3);
         let from = self.previous_page.unwrap_or(self.page).index() as i32;
         let direction = (self.page.index() as i32 - from).signum() as f32;
@@ -144,6 +195,28 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
     (w, h)
 }
 
+/// The drawer's current size, interpolated between the old and new section
+/// so the outer window follows the content transition without a jump.
+pub fn animated_size(ui: &Ctx, dash: &DashState, now: Instant) -> (f32, f32) {
+    let current = size(ui);
+    let Some(previous) = dash.previous_page else {
+        return current;
+    };
+    let (progress, _) = dash.transition(now);
+    let base = size_for_page(ui, previous);
+    let target = size_for_page(ui, dash.page);
+    (
+        base.0 + (target.0 - base.0) * progress,
+        base.1 + (target.1 - base.1) * progress,
+    )
+}
+
+fn size_for_page(ui: &Ctx, page: Page) -> (f32, f32) {
+    let (w, h) = size(ui);
+    let i = page.index();
+    (w * theme::WINDOW_WIDTH[i], h * theme::WINDOW_HEIGHT[i])
+}
+
 pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
     let gap = t.spacing.medium;
@@ -155,36 +228,28 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let before = ui.p.opacity;
     ui.p.opacity *= progress;
     let body = Rect::new(
-        body.x + direction * (1.0 - progress) * 18.0,
+        body.x + direction * (1.0 - progress) * t.spacing.large_increased,
         body.y,
         body.w,
         body.h,
     );
-    match dash.page {
-        Page::Dashboard => dashboard_page(ui, body, dash),
-        Page::Media => media_page(ui, body),
-        Page::Performance => resources_card(ui, body),
-        Page::Weather => weather_tab(ui, body),
-        Page::Workspaces => workspaces_page(ui, body),
-    }
+    (dash.page.section().draw)(ui, body, dash);
     ui.p.opacity = before;
 }
 
 /// Height of the tab switch.
 fn tabs_height(t: &crate::tokens::Tokens) -> f32 {
-    t.font.normal * 2.6
+    t.font.normal * theme::TAB_HEIGHT_EM
 }
 
 /// Width of one tab of the switch.
 fn tab_width(t: &crate::tokens::Tokens) -> f32 {
-    t.font.normal * 7.5
+    t.font.normal * theme::TAB_WIDTH_EM
 }
 
 fn tabs_width(t: &crate::tokens::Tokens) -> f32 {
-    tab_width(t) * Page::ALL.len() as f32 + TAB_INSET * 2.0
+    tab_width(t) * Page::ALL.len() as f32 + theme::TAB_INSET * 2.0
 }
-
-const TAB_INSET: f32 = 3.0;
 
 /// The category switch: the open page is filled and the rest are a click away.
 fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
@@ -192,25 +257,42 @@ fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
     let pal = *ui.pal;
     let track = Rect::new(at.0, at.1, tabs_width(&t), tabs_height(&t));
     ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
+    let pill_index = if let Some(previous) = dash.previous_page {
+        let (progress, _) = dash.transition(ui.now);
+        let from = previous.index() as f32;
+        from + (dash.page.index() as f32 - from) * progress
+    } else {
+        dash.page.index() as f32
+    };
+    let pill = Rect::new(
+        track.x + theme::TAB_INSET + tab_width(&t) * pill_index,
+        track.y + theme::TAB_INSET,
+        tab_width(&t),
+        track.h - theme::TAB_INSET * 2.0,
+    );
+    ui.p.rect(pill, pill.h / 2.0, pal.secondary_container);
     for (i, page) in Page::ALL.into_iter().enumerate() {
         let pill = Rect::new(
-            track.x + TAB_INSET + tab_width(&t) * i as f32,
-            track.y + TAB_INSET,
+            track.x + theme::TAB_INSET + tab_width(&t) * i as f32,
+            track.y + theme::TAB_INSET,
             tab_width(&t),
-            track.h - TAB_INSET * 2.0,
+            track.h - theme::TAB_INSET * 2.0,
         );
-        let radius = pill.h / 2.0;
-        let open = dash.page == page;
-        if open {
-            ui.p.rect(pill, radius, pal.secondary_container);
-        } else {
-            ui.button(pill, radius, pal.on_surface, Action::DashboardPage(page));
+        let section = page.section();
+        let open = section.id == dash.page.section().id;
+        if !open {
+            ui.button(
+                pill,
+                pill.h / 2.0,
+                pal.on_surface,
+                Action::DashboardPage(page),
+            );
         }
         if open {
             ui.click(pill, Action::DashboardPage(page));
         }
         ui.p.text(
-            word(page.label()),
+            word(section.title),
             pill,
             TextStyle::new(t.font.normal).weight(600.0).center(),
             if open {
@@ -887,6 +969,18 @@ fn media_card(ui: &mut Ui, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sections_have_unique_stable_ids_and_renderers() {
+        let ids = Page::ALL.map(|page| page.section().id);
+        for (i, id) in ids.iter().enumerate() {
+            assert!(!id.is_empty());
+            assert!(!ids[..i].contains(id));
+            let section = Page::ALL[i].section();
+            assert!(!section.title.is_empty());
+            assert_ne!(section.icon, '\0');
+        }
+    }
 
     #[test]
     fn category_selection_animates_the_page_change() {
