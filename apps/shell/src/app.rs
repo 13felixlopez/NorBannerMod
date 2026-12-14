@@ -803,6 +803,9 @@ pub struct App {
     /// Wallpaper Engine's folder, while it runs: its wallpaper decides the
     /// colours, and it changes without Windows' wallpaper changing.
     engine_watch: Option<FileWatch>,
+    /// The wallpaper Wallpaper Engine showed when the colours were last
+    /// made.
+    engine_wallpaper: Option<PathBuf>,
     /// When Wallpaper Engine's running was last looked at.
     engine_checked: Instant,
     /// The sound's analysis, while a song plays and something shows it.
@@ -965,6 +968,7 @@ impl App {
                 WM_WALLPAPER,
             ),
             engine_watch: None,
+            engine_wallpaper: None,
             engine_checked: Instant::now(),
             spectrum: None,
             wallpaper_forced: false,
@@ -1164,9 +1168,18 @@ impl App {
     /// when the wallpaper file is the same as last time.
     fn wallpaper_changed(&mut self, force: bool) {
         let stamp = wallpaper_stamp();
-        if !force && stamp == self.wallpaper_stamp {
+        // Wallpaper Engine's choice too: it rewrites its settings file for
+        // many reasons, and only a new wallpaper there counts.
+        let engine = if self.state.engine {
+            norbanner_shell::wallpaper::engine()
+        } else {
+            None
+        };
+        let engine_same = engine == self.engine_wallpaper;
+        if stamp == self.wallpaper_stamp && engine_same && (!force || self.state.engine) {
             return;
         }
+        self.engine_wallpaper = engine;
         self.wallpaper_stamp = stamp;
         self.wallpaper_generation = self.wallpaper_generation.wrapping_add(1);
         // The current colours stay until the new ones are ready.
@@ -1181,7 +1194,7 @@ impl App {
         let control = self.control.0 as isize;
         // The desktop shows the wallpaper itself, at the largest screen's
         // size.
-        let full_side = self.config.desktop.enabled.then(|| {
+        let full_side = (self.config.desktop.enabled && !self.state.engine).then(|| {
             self.screens
                 .iter()
                 .map(|s| (s.rect.right - s.rect.left).max(s.rect.bottom - s.rect.top))
@@ -2683,6 +2696,8 @@ impl App {
     /// Norbanner's wallpaper comes back.
     fn engine_changed(&mut self, folder: Option<PathBuf>) {
         self.state.engine = folder.is_some();
+        self.engine_wallpaper = None;
+        self.wallpaper_stamp = None;
         self.engine_watch = folder.and_then(|folder| {
             FileWatch::new(&folder, self.control.0 as isize, WM_ENGINE_WALLPAPER)
         });
@@ -4152,6 +4167,11 @@ impl App {
                         continue;
                     }
                     let next = self.state.wallpaper.as_ref().map_or(0, |(n, _)| n + 1);
+                    if let Some((old, _)) = &self.state.wallpaper {
+                        paint::forget_image(crate::state::image_key(&format!(
+                            "desk-wallpaper:{old}"
+                        )));
+                    }
                     self.state.wallpaper = Some((next, Arc::new(image)));
                     self.mark_desks_dirty();
                 }
@@ -4194,6 +4214,9 @@ impl App {
                         continue;
                     }
                     let next = self.state.backdrop.as_ref().map_or(0, |(n, _)| n + 1);
+                    if let Some((old, _)) = &self.state.backdrop {
+                        paint::forget_image(crate::state::image_key(&format!("desk-glass:{old}")));
+                    }
                     self.state.backdrop = Some((next, Arc::new(image)));
                     self.mark_all_dirty();
                 }

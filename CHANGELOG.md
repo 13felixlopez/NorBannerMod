@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.70]
+
+### English
+
+- Fixed: **memory kept growing** (up to hundreds of MB) while using the desktop. Every new wallpaper and every song's cover stayed in video memory forever; the old ones are now let go, and the shell keeps at most 160 MB of pictures on the GPU, letting the oldest go first. The wallpaper slider's pictures go when it closes.
+- Fixed: **freezes with Wallpaper Engine and the desktop's widgets.** Wallpaper Engine rewrites its settings file often, and each time Norbanner decoded the wallpaper again at full screen size (and kept it). Now only a real change of Wallpaper Engine's wallpaper counts, and the full-size picture isn't decoded at all while Wallpaper Engine shows its own (the desktop doesn't paint it).
+- Wallpaper Engine's (and Lively's) window no longer counts as an app covering the desktop, so the widgets don't vanish because of it. If another program keeps moving the desktop's windows back and forth, Norbanner now gives way for a few seconds instead of fighting it in a loop (which could freeze the screen), and writes it in its log.
+
+### Español
+
+- Arreglado: **la memoria no paraba de crecer** (hasta cientos de MB) al usar el escritorio. Cada fondo nuevo y la portada de cada canción se quedaban para siempre en la memoria de vídeo; ahora los antiguos se liberan, y el shell guarda como máximo 160 MB de imágenes en la GPU, liberando primero las más antiguas. Las imágenes del carrusel de fondos se liberan al cerrarlo.
+- Arreglado: **congelamientos con Wallpaper Engine y los widgets del escritorio.** Wallpaper Engine reescribe a menudo su archivo de ajustes, y cada vez Norbanner volvía a decodificar el fondo a tamaño de pantalla completa (y lo guardaba). Ahora solo cuenta un cambio real del fondo de Wallpaper Engine, y la imagen a tamaño completo ni siquiera se decodifica mientras Wallpaper Engine muestra el suyo (el escritorio no la pinta).
+- La ventana de Wallpaper Engine (y la de Lively) ya no cuenta como una app que tapa el escritorio, así que los widgets no desaparecen por su culpa. Si otro programa mueve una y otra vez las ventanas del escritorio, Norbanner ahora le cede el sitio unos segundos en vez de pelearse con él en bucle (lo que podía congelar la pantalla) y lo anota en su registro.
+
 ## [0.1.69]
 
 ### English

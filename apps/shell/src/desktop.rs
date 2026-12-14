@@ -7,6 +7,11 @@
 //! nothing while windows cover the whole screen, so widgets cost nothing
 //! while you work.
 
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
+
 use anyhow::Result;
 use norbanner_core::geom::Rect;
 use windows::{
@@ -80,7 +85,19 @@ pub struct DesktopLayer {
     activatable: bool,
     /// Raised over the applications while the desktop is being edited.
     raised: bool,
+    /// When the run of recent moves back to the bottom began, and how many
+    /// there were: another program fighting for the same place (a
+    /// wallpaper program) would otherwise loop forever.
+    low_moves: Cell<(Option<Instant>, u32)>,
+    /// Until when moving back is paused after such a fight.
+    low_paused: Cell<Option<Instant>>,
 }
+
+/// More moves back to the bottom than this within `FIGHT_WINDOW` is a fight
+/// with another program; moving back pauses for `FIGHT_PAUSE`.
+const FIGHT_MOVES: u32 = 12;
+const FIGHT_WINDOW: Duration = Duration::from_secs(3);
+const FIGHT_PAUSE: Duration = Duration::from_secs(10);
 
 impl DesktopLayer {
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
@@ -133,6 +150,8 @@ impl DesktopLayer {
             transparent: true,
             activatable: false,
             raised: false,
+            low_moves: Cell::new((None, 0)),
+            low_paused: Cell::new(None),
         };
         layer.keep_low(&[]);
         Ok(layer)
@@ -200,6 +219,27 @@ impl DesktopLayer {
                     break;
                 }
                 above = GetWindow(window, GW_HWNDPREV).ok();
+            }
+            // Moving back again and again: another program wants the same
+            // place. Give way for a while instead of looping.
+            let now = Instant::now();
+            if self.low_paused.get().is_some_and(|until| now < until) {
+                return;
+            }
+            let (since, count) = match self.low_moves.get() {
+                (Some(since), count) if now.duration_since(since) < FIGHT_WINDOW => {
+                    (since, count + 1)
+                }
+                _ => (now, 1),
+            };
+            self.low_moves.set((Some(since), count));
+            if count > FIGHT_MOVES {
+                self.low_paused.set(Some(now + FIGHT_PAUSE));
+                self.low_moves.set((None, 0));
+                norbanner_shell::log::line(
+                    "desktop: another program keeps moving the desktop windows (a wallpaper program?); pausing for 10 s",
+                );
+                return;
             }
             // Behind the window in front of the host; at the top of the
             // normal band when the host leads it ("show desktop").
@@ -424,11 +464,56 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             && r.right >= w.right - 8
             && r.bottom >= w.bottom - 8
         {
+            // The desktop itself, or a wallpaper program's window (Wallpaper
+            // Engine, Lively): those are the wallpaper, not an app on top.
+            if matches!(class_of(hwnd).as_str(), "Progman" | "WorkerW") || is_wallpaper_program(pid)
+            {
+                return BOOL(1);
+            }
             search.covered = true;
             return BOOL(0);
         }
     }
     BOOL(1)
+}
+
+/// Whether process `pid` is a wallpaper program (Wallpaper Engine, Lively).
+fn is_wallpaper_program(pid: u32) -> bool {
+    use windows::{
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{
+                OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
+            },
+        },
+        core::PWSTR,
+    };
+    // SAFETY: The handle is closed before returning; the buffer is sized
+    // by the API.
+    let path = unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut buffer = [0u16; 1024];
+        let mut len = buffer.len() as u32;
+        let read = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        if read.is_err() {
+            return false;
+        }
+        String::from_utf16_lossy(&buffer[..len as usize]).to_ascii_lowercase()
+    };
+    let name = path.rsplit('\\').next().unwrap_or_default();
+    matches!(
+        name,
+        "wallpaper32.exe" | "wallpaper64.exe" | "webwallpaper32.exe" | "lively.exe"
+    ) || name.starts_with("livelywpf")
 }
 
 fn class_of(hwnd: HWND) -> String {

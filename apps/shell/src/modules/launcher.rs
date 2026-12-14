@@ -502,6 +502,16 @@ impl LauncherState {
             }
             self.slide.set((self.selected as f32, None));
         }
+        if !slider && self.slider {
+            // Done with the slider: its pictures go.
+            for path in self.thumbs.keys() {
+                crate::render::paint::forget_image(state::image_key(&format!(
+                    "wallthumb:{}",
+                    path.display()
+                )));
+            }
+            self.thumbs.clear();
+        }
         self.slider = slider;
     }
 

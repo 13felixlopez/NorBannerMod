@@ -1,7 +1,10 @@
 //! Direct2D drawing in logical pixels, with the caches that make it cheap
 //! to redraw a whole screen every animation frame.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+};
 
 use norbanner_core::geom::Rect;
 use norbanner_shell::icons::IconImage;
@@ -172,7 +175,12 @@ pub struct Cache {
     pub sans: String,
     pub mono: String,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
-    images: HashMap<u64, ID2D1Bitmap1>,
+    /// Pictures uploaded to the GPU, with their size in bytes.
+    images: HashMap<u64, (ID2D1Bitmap1, usize)>,
+    /// The order they were uploaded in, oldest first, to let the oldest go
+    /// once they take more than `IMAGE_BUDGET`.
+    image_order: VecDeque<u64>,
+    image_bytes: usize,
     brush: Option<ID2D1SolidColorBrush>,
     round: Option<ID2D1StrokeStyle>,
 }
@@ -184,6 +192,8 @@ impl Default for Cache {
             mono: "Cascadia Code".into(),
             formats: HashMap::new(),
             images: HashMap::new(),
+            image_order: VecDeque::new(),
+            image_bytes: 0,
             brush: None,
             round: None,
         }
@@ -204,9 +214,17 @@ thread_local! {
 /// under the same key).
 pub fn forget_image(key: u64) {
     with_cache(|cache| {
-        cache.images.remove(&key);
+        if let Some((_, bytes)) = cache.images.remove(&key) {
+            cache.image_bytes = cache.image_bytes.saturating_sub(bytes);
+        }
     });
 }
+
+/// How much picture memory the cache keeps on the GPU: past it, the
+/// pictures uploaded longest ago go (they are uploaded again if drawn).
+/// Without a limit every song's cover and every wallpaper ever shown would
+/// stay.
+const IMAGE_BUDGET: usize = 160 * 1024 * 1024;
 
 /// Runs `f` with the UI thread's paint cache.
 pub fn with_cache<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
@@ -658,7 +676,7 @@ impl<'a> Painter<'a> {
 
     fn bitmap(&self, key: u64, image: &IconImage) -> Option<ID2D1Bitmap1> {
         with_cache(|cache| {
-            if let Some(bitmap) = cache.images.get(&key) {
+            if let Some((bitmap, _)) = cache.images.get(&key) {
                 return Some(bitmap.clone());
             }
             if image.width == 0 || image.height == 0 {
@@ -686,7 +704,29 @@ impl<'a> Painter<'a> {
                 )
             }
             .ok()?;
-            cache.images.insert(key, bitmap.clone());
+            let bytes = image.width as usize * image.height as usize * 4;
+            cache.images.insert(key, (bitmap.clone(), bytes));
+            cache.image_order.push_back(key);
+            cache.image_bytes += bytes;
+            // The oldest go first; the one just made always stays.
+            while cache.image_bytes > IMAGE_BUDGET && cache.image_order.len() > 1 {
+                let Some(old) = cache.image_order.pop_front() else {
+                    break;
+                };
+                if old == key {
+                    cache.image_order.push_back(old);
+                    continue;
+                }
+                if let Some((_, size)) = cache.images.remove(&old) {
+                    cache.image_bytes = cache.image_bytes.saturating_sub(size);
+                }
+            }
+            // Keys forgotten earlier leave stale entries: drop them now and
+            // then so the queue doesn't grow.
+            if cache.image_order.len() > cache.images.len() * 2 + 64 {
+                let images = &cache.images;
+                cache.image_order.retain(|k| images.contains_key(k));
+            }
             Some(bitmap)
         })
     }
