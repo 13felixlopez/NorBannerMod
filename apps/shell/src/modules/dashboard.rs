@@ -392,9 +392,7 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
 }
 
 fn media_page(ui: &mut Ui, area: Rect) {
-    let media_w = ui.t.dash_media_width * 1.45;
-    let media = Rect::new(area.x + (area.w - media_w) / 2.0, area.y, media_w, area.h);
-    media_card(ui, media);
+    media_card(ui, area);
 }
 
 fn workspaces_page(ui: &mut Ui, area: Rect) {
@@ -912,61 +910,47 @@ fn media_card(ui: &mut Ui, rect: Rect) {
         media_front(ui, rect);
         return;
     }
-    ui.card(rect, t.rounding.extra_large * 2.0);
     let track = ui.state.media.clone();
-    let cover = t.dash_cover.min(rect.w - t.padding.large * 2.0);
-    let (cx, _) = rect.center();
-    let cy = rect.y + t.padding.large * 1.5 + cover / 2.0;
-    // Progress arc around the cover: half a turn, starting bottom-left.
-    let ring = cover / 2.0 + t.dash_progress * 1.5;
-    let sweep = std::f32::consts::PI;
-    let start = std::f32::consts::PI * 1.25;
-    ui.p.arc(
-        cx,
-        cy,
-        ring,
-        start,
-        sweep,
-        t.dash_progress,
-        pal.secondary_container,
-    );
-    if let Some(track) = &track
-        && let Some(timeline) = track.timeline
-    {
-        let duration = timeline.duration.as_secs_f32();
-        if duration > 0.0 {
-            let progress =
-                (timeline.position_at(Instant::now()).as_secs_f32() / duration).clamp(0.0, 1.0);
-            ui.p.arc(
+    let radius = t.rounding.extra_large;
+    ui.card(rect, radius);
+    let inset = t.padding.large;
+    let area = rect.inset(inset);
+    let cover = (area.h * 0.68).min(area.w * 0.34).min(t.dash_cover * 1.35);
+    let (cx, cy) = (area.x + cover / 2.0, area.y + area.h / 2.0);
+    let cover_rect = Rect::new(cx - cover / 2.0, cy - cover / 2.0, cover, cover);
+    let accent = ui.state.cover_color.unwrap_or(pal.primary);
+    match track.as_ref().and_then(|t| t.artwork.clone()) {
+        Some(art) => {
+            ui.p.image(
+                state::image_key(&format!(
+                    "dashboard-cover:{}:{}",
+                    track.as_ref().map_or("", |track| &track.title),
+                    art.width
+                )),
+                &art,
+                cover_rect,
+                t.rounding.large,
+            );
+            ui.click(cover_rect, Action::OpenPlayer);
+        }
+        None => {
+            ui.p.rect(cover_rect, t.rounding.large, accent.with_alpha(0.22));
+            ui.p.icon(
+                icons::MUSIC_NOTE,
                 cx,
                 cy,
-                ring,
-                start,
-                sweep * progress,
-                t.dash_progress,
-                pal.primary,
+                cover * 0.34,
+                1.0,
+                pal.on_surface_variant.with_alpha(0.68),
             );
         }
     }
 
-    // A click on the cover brings the player forward (the lyrics switch,
-    // after it, keeps its corner).
-    if track.is_some() {
-        ui.click(
-            Rect::new(cx - cover / 2.0, cy - cover / 2.0, cover, cover),
-            Action::OpenPlayer,
-        );
-    }
-    // Lyrics island switch, in the corner: filled while it is on.
+    let x = cover_rect.right() + t.spacing.extra_large;
     let lyrics_on = ui.config.dashboard.lyrics;
     let switch = t.icon.medium + t.padding.small * 2.0;
     ui.icon_button(
-        Rect::new(
-            rect.right() - switch - t.padding.medium,
-            rect.y + t.padding.medium,
-            switch,
-            switch,
-        ),
+        Rect::new(area.right() - switch, area.y, switch, switch),
         icons::MUSIC_NOTE,
         t.icon.medium,
         if lyrics_on { 1.0 } else { 0.0 },
@@ -978,32 +962,9 @@ fn media_card(ui: &mut Ui, rect: Rect) {
         },
         Action::ToggleLyrics,
     );
-    let cover_rect = Rect::new(cx - cover / 2.0, cy - cover / 2.0, cover, cover);
-    match track.as_ref().and_then(|track| track.artwork.clone()) {
-        Some(art) => {
-            let key = state::image_key(&format!(
-                "cover:{}:{}",
-                track.as_ref().map_or("", |t| &t.title),
-                art.width
-            ));
-            ui.p.image(key, &art, cover_rect, cover / 2.0);
-        }
-        None => {
-            ui.p.circle(cx, cy, cover / 2.0, pal.surface_container_high);
-            ui.p.icon(
-                icons::MUSIC_NOTE,
-                cx,
-                cy,
-                cover * 0.4,
-                1.0,
-                pal.on_surface_variant,
-            );
-        }
-    }
-
-    let mut y = cy + cover / 2.0 + t.spacing.extra_large;
-    let text_w = rect.w - t.padding.large * 2.0;
-    let x = rect.x + t.padding.large;
+    let text_w = (area.right() - switch - t.spacing.medium - x).max(1.0);
+    let controls_h = t.icon.large + t.padding.small * 2.0;
+    let (title_y, title_h) = (area.y + area.h * 0.22, t.font.large * 1.5);
     let s = text();
     let (title, artist) = match &track {
         Some(track) => (
@@ -1016,26 +977,95 @@ fn media_card(ui: &mut Ui, rect: Rect) {
         ),
         None => (s.nothing_playing.to_string(), String::new()),
     };
+    let title_style = TextStyle::new(if track.is_some() {
+        t.font.large
+    } else {
+        t.font.normal
+    })
+    .weight(600.0);
+    let (title_width, _) = ui.p.measure(&title, title_style);
+    let title_style = if title_width > text_w {
+        TextStyle::new(t.font.normal).weight(600.0)
+    } else {
+        title_style
+    };
     ui.p.text(
         &title,
-        Rect::new(x, y, text_w, t.font.normal * 1.6),
-        TextStyle::new(t.font.normal).weight(500.0).center(),
-        pal.primary,
+        Rect::new(x, title_y, text_w, title_h),
+        title_style,
+        if track.is_some() {
+            pal.on_surface
+        } else {
+            pal.on_surface_variant
+        },
     );
-    y += t.font.normal * 1.6;
+    let artist_y = title_y + title_h;
     ui.p.text(
         &artist,
-        Rect::new(x, y, text_w, t.font.normal * 1.4),
-        TextStyle::new(t.font.smaller).center(),
-        pal.secondary,
+        Rect::new(x, artist_y, text_w, t.font.normal * 1.3),
+        TextStyle::new(t.font.normal),
+        pal.on_surface_variant,
     );
-    y += t.font.normal * 1.4 + t.spacing.medium;
+
+    // Elapsed and total time flank the progress track. Timeline is anchored
+    // to the media event and only sampled when the shell redraws.
+    let timeline = track.as_ref().and_then(|t| t.timeline);
+    let (position, duration) = timeline.map_or((0.0, 0.0), |timeline| {
+        (
+            timeline.position_at(ui.now).as_secs_f32(),
+            timeline.duration.as_secs_f32(),
+        )
+    });
+    let time = |seconds: f32| {
+        format!(
+            "{:02}:{:02}",
+            (seconds.max(0.0) as u64) / 60,
+            (seconds.max(0.0) as u64) % 60
+        )
+    };
+    if track.is_some() {
+        let time_y = area.y + area.h * 0.57;
+        let time_style = TextStyle::new(t.font.smaller);
+        let elapsed = time(position);
+        let total = time(duration);
+        let time_w = t.font.smaller * 3.6;
+        ui.p.text(
+            &elapsed,
+            Rect::new(x, time_y, time_w, t.font.normal),
+            time_style,
+            pal.on_surface_variant,
+        );
+        ui.p.text(
+            &total,
+            Rect::new(area.right() - time_w, time_y, time_w, t.font.normal),
+            time_style.center(),
+            pal.on_surface_variant,
+        );
+        let bar = Rect::new(
+            x,
+            time_y + t.font.normal + t.spacing.small,
+            text_w.max(1.0),
+            t.dash_progress * 0.45,
+        );
+        ui.p.rect(bar, bar.h / 2.0, pal.on_surface.with_alpha(0.16));
+        if duration > 0.0 {
+            let progress = (position / duration).clamp(0.0, 1.0);
+            if progress > 0.0 {
+                ui.p.rect(
+                    Rect::new(bar.x, bar.y, (bar.w * progress).max(bar.h), bar.h),
+                    bar.h / 2.0,
+                    accent,
+                );
+            }
+        }
+    }
 
     // Previous, play/pause, next.
-    let button = t.icon.large + t.padding.small * 2.0;
+    let button = controls_h;
     let playing = track.as_ref().is_some_and(|t| t.playing);
     let row_w = button * 3.0 + t.spacing.small * 2.0;
-    let mut bx = cx - row_w / 2.0;
+    let mut bx = x + (text_w - row_w) / 2.0;
+    let y = area.bottom() - controls_h;
     let controls = [
         (
             icons::SKIP_PREVIOUS,
@@ -1060,10 +1090,10 @@ fn media_card(ui: &mut Ui, rect: Rect) {
     for (glyph, control, enabled) in controls {
         let b = Rect::new(bx, y, button, button);
         let is_play = control == Control::PlayPause;
-        let (bg, fg) = if is_play {
-            (Some(pal.primary), pal.on_primary)
+        let (bg, fg) = if is_play && enabled {
+            (Some(accent), pal.on_primary)
         } else {
-            (None, pal.on_surface)
+            (None, pal.on_surface_variant)
         };
         if enabled {
             ui.icon_button(b, glyph, t.icon.large, 1.0, bg, fg, Action::Media(control));

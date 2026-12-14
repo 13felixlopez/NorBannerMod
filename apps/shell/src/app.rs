@@ -4683,6 +4683,25 @@ impl App {
     }
 
     fn second(&mut self) {
+        // Media progress changes at one-second precision in the dashboard.
+        // Invalidate only that page on its visible tick; the renderer does
+        // not need an animation frame for every playing track.
+        let now = Instant::now();
+        let media_advancing = self
+            .state
+            .media
+            .as_ref()
+            .and_then(|track| track.timeline)
+            .is_some_and(|timeline| timeline.advancing(now));
+        if media_advancing {
+            for screen in &mut self.screens {
+                if screen.dashboard.wanted
+                    && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                {
+                    screen.dirty = true;
+                }
+            }
+        }
         self.keep_spectrum();
         // The volume mixer's list, kept fresh (it paces itself).
         self.mixer_tick();
@@ -5101,12 +5120,6 @@ impl App {
         self.draw_desks(now);
         self.keep_desk_animating(now);
         let mut animating = false;
-        let playing = self
-            .state
-            .media
-            .as_ref()
-            .and_then(|track| track.timeline)
-            .is_some_and(|timeline| timeline.advancing(now));
         for screen in &mut self.screens {
             let moving = screen.animating(now);
             if !(screen.dirty || moving) {
@@ -5131,8 +5144,6 @@ impl App {
             }
             animating |= screen.animating(now);
         }
-        // The progress arc moves smoothly while a dashboard shows it.
-        animating |= dashboard_open && playing;
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
         animating |= line_moving && island;
@@ -5162,11 +5173,6 @@ impl App {
                 } else {
                     let _ = KillTimer(Some(self.control), TIMER_WAVE);
                 }
-            }
-        }
-        if dashboard_open && playing {
-            for screen in &mut self.screens {
-                screen.dirty |= screen.dashboard.wanted || screen.launcher.wanted;
             }
         }
         // The intro or the Game Over: every screen, every frame, until it
