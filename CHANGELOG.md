@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.82]
+
+### English
+
+- **Reorder pinned apps in the bar**: drag a pinned app along the bar to move it. As it passes another pinned app they swap places, and the new order is saved when you let go. A short press still opens or brings up the app as before. This works with the bar on any edge.
+
+### Español
+
+- **Reordenar las apps ancladas en la barra**: arrastra una app anclada a lo largo de la barra para moverla. Al pasar por encima de otra app anclada se intercambian de sitio, y el nuevo orden se guarda al soltar. Una pulsación corta sigue abriendo o trayendo al frente la app como antes. Funciona con la barra en cualquier borde.
+
 ## [0.1.81]
 
 ### English
