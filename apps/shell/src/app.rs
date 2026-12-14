@@ -177,6 +177,8 @@ enum Work {
     Pinned(norbanner_shell::pins::Pin),
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
+    /// A decoded wallpaper preview for the launcher gallery.
+    WallpaperPreview(PathBuf, Option<norbanner_shell::icons::IconImage>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
     /// A wallpaper's picture for the launcher's slider.
@@ -894,6 +896,8 @@ pub struct App {
     after_overlay: Option<shell_session::Action>,
     /// When the Wi-Fi panel last asked for a scan.
     wifi_scanned: Option<Instant>,
+    /// The weather error most recently written to the shell log.
+    weather_error_logged: Option<String>,
     /// When the Bluetooth panel last looked.
     bluetooth_looked: Option<Instant>,
     pub quit: bool,
@@ -1038,6 +1042,7 @@ impl App {
             mic_test: None,
             after_overlay: None,
             wifi_scanned: None,
+            weather_error_logged: None,
             bluetooth_looked: None,
             quit: false,
             config_stamp: std::fs::metadata(&config_path)
@@ -1338,7 +1343,6 @@ impl App {
         }
         self.mark_desks_dirty();
     }
-
     /// Creates, moves or removes screens to match the monitors.
     fn sync_screens(&mut self) -> Result<()> {
         let monitors = monitors();
@@ -2322,7 +2326,9 @@ impl App {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
                 screen.battery.set(false, scale, now);
-                screen.dash_state.weather_open = false;
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, now);
                 screen.set_activatable(false);
             }
         }
@@ -2330,7 +2336,9 @@ impl App {
         if launcher {
             screen.session.set(false, scale, now);
             screen.battery.set(false, scale, now);
-            screen.dash_state.weather_open = false;
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, now);
             // The dashboard hangs from the top; on short screens the two
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
@@ -2387,7 +2395,9 @@ impl App {
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
-            screen.dash_state.weather_open = false;
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, now);
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -2702,22 +2712,9 @@ impl App {
                 self.close_keyboard_drawers();
             }
         } else {
-            screen.dash_state.weather_open = false;
-        }
-    }
-
-    fn toggle_weather(&mut self) {
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        let screen = &mut self.screens[i];
-        if !screen.dashboard.wanted {
-            return;
-        }
-        screen.dash_state.weather_open = !screen.dash_state.weather_open;
-        screen.dirty = true;
-        if screen.dash_state.weather_open && self.weather_stale() {
-            self.weather_work();
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, now);
         }
     }
 
@@ -2734,10 +2731,14 @@ impl App {
         let scale = self.config.appearance.anim();
         {
             let screen = &mut self.screens[i];
-            if screen.dashboard.wanted && screen.dash_state.weather_open {
+            if screen.dashboard.wanted
+                && screen.dash_state.page == crate::modules::dashboard::Page::Weather
+            {
                 screen.dashboard.set(false, scale, now);
                 screen.dashboard_pinned = false;
-                screen.dash_state.weather_open = false;
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, now);
                 screen.dirty = true;
                 return;
             }
@@ -2748,7 +2749,9 @@ impl App {
             self.close_keyboard_drawers();
         }
         let screen = &mut self.screens[i];
-        screen.dash_state.weather_open = true;
+        screen
+            .dash_state
+            .select(crate::modules::dashboard::Page::Weather, now);
         screen.dashboard.set(true, scale, now);
         screen.dashboard_pinned = true;
         screen.dirty = true;
@@ -2918,7 +2921,14 @@ impl App {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
-            Action::ToggleWeather => self.toggle_weather(),
+            Action::DashboardPage(page) => {
+                let Some(i) = self.pointer_screen() else {
+                    return;
+                };
+                let now = Instant::now();
+                self.screens[i].dash_state.select(page, now);
+                self.screens[i].dirty = true;
+            }
             Action::OpenWeather => self.open_weather(),
             Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
@@ -2959,6 +2969,7 @@ impl App {
                 }
                 None => {
                     self.launcher.refresh(&self.state.apps, &self.config);
+                    self.request_wallpaper_previews();
                     self.mark_all_dirty();
                 }
             },
@@ -3432,7 +3443,14 @@ impl App {
                     self.save_config(|c| c.launcher.settings_seen = true);
                 }
                 match settings_exe() {
-                    Some(path) => open_uri(&path.display().to_string()),
+                    Some(path) => {
+                        if let Err(error) = std::process::Command::new(path).spawn() {
+                            norbanner_shell::log::line(&format!(
+                                "could not open Settings: {error}"
+                            ));
+                            open_uri(&self.config_path.display().to_string());
+                        }
+                    }
                     None => open_uri(&self.config_path.display().to_string()),
                 }
             }
@@ -3941,6 +3959,7 @@ impl App {
                 if self.screens.iter().any(|s| s.launcher.wanted) {
                     self.launcher.type_text(&c.to_string());
                     self.launcher.refresh(&self.state.apps, &self.config);
+                    self.request_wallpaper_previews();
                     self.request_visible_icons();
                     self.mark_all_dirty();
                 }
@@ -4185,6 +4204,26 @@ impl App {
         }
     }
 
+    fn request_wallpaper_previews(&mut self) {
+        let paths = self.launcher.wallpaper_preview_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("wallpaper-previews".into())
+            .spawn(move || {
+                // SAFETY: COM for this worker thread only.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                for path in paths {
+                    let image = norbanner_shell::wallpaper::thumbnail(&path, 320);
+                    let _ = tx.send(Work::WallpaperPreview(path, image));
+                    wake(control);
+                }
+            });
+    }
+
     fn key(&mut self, vk: u16, ctrl: bool, shift: bool) {
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
@@ -4217,6 +4256,8 @@ impl App {
                 VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
                 VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
                 VK_RIGHT if self.launcher.home => self.launcher.move_grid(1, 0),
+                VK_LEFT if self.launcher.is_wallpaper_gallery() => self.launcher.move_gallery(-1),
+                VK_RIGHT if self.launcher.is_wallpaper_gallery() => self.launcher.move_gallery(1),
                 VK_UP => self.launcher.move_selection(-1, shown),
                 VK_DOWN => self.launcher.move_selection(1, shown),
                 VK_TAB => self
@@ -4225,6 +4266,7 @@ impl App {
                 VK_BACK => {
                     self.launcher.backspace(ctrl);
                     self.launcher.refresh(&self.state.apps, &self.config);
+                    self.request_wallpaper_previews();
                 }
                 _ if ctrl && vk.0 == u16::from(b'J') => self.launcher.move_selection(1, shown),
                 _ if ctrl && vk.0 == u16::from(b'K') => self.launcher.move_selection(-1, shown),
@@ -4353,6 +4395,14 @@ impl App {
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
                     self.mark_desks_dirty();
+                }
+                Work::WallpaperPreview(path, image) => {
+                    if let Some(image) = image {
+                        self.launcher.wallpaper_preview_arrived(path, image);
+                    } else {
+                        self.launcher.wallpaper_preview_failed(path);
+                    }
+                    self.mark_all_dirty();
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
                 Work::WallThumb(path, image) => {
@@ -4554,11 +4604,17 @@ impl App {
                     self.state.weather.fetched = Some(Instant::now());
                     match result {
                         Ok(report) => {
+                            self.weather_error_logged = None;
                             self.state.weather.report = Some(report);
                             self.state.weather.error = None;
                         }
                         Err(error) => {
-                            norbanner_shell::log::line(&format!("weather lookup failed: {error}"));
+                            if self.weather_error_logged.as_deref() != Some(error.as_str()) {
+                                norbanner_shell::log::line(&format!(
+                                    "weather lookup failed: {error}"
+                                ));
+                                self.weather_error_logged = Some(error.clone());
+                            }
                             self.state.weather.error = Some(error);
                         }
                     }

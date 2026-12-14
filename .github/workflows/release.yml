@@ -232,7 +232,13 @@ jobs:
         if: env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned'
         timeout-minutes: 5
         shell: pwsh
-        run: Update-MpSignature -ErrorAction Stop
+        continue-on-error: true
+        run: |
+          try {
+            Update-MpSignature -ErrorAction Stop
+          } catch {
+            Write-Warning "Could not update Defender definitions; analyzing with the installed definitions: $($_.Exception.Message)"
+          }
 
       - name: Analyze the final release files with Microsoft Defender
         if: env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned'

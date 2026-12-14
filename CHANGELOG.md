@@ -6,6 +6,34 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.84]
+
+### English
+
+- **A categorized dashboard**: the top dashboard now opens on Dashboard and separates Media, Performance, Weather and Workspaces into their own pages. Category changes glide with a smooth fade-and-slide transition.
+- **Settings opens once**: the launcher now starts the Settings app directly, without falling back to the configuration file in debug builds or launching it twice.
+
+### Español
+
+- **Panel por categorías**: el panel superior ahora abre Panel y separa Multimedia, Rendimiento, Tiempo y Espacios en páginas propias. Los cambios de categoría usan una transición suave con desvanecimiento y desplazamiento.
+- **Ajustes se abre una sola vez**: el lanzador inicia la aplicación Ajustes directamente, sin abrir el archivo de configuración en compilaciones de depuración ni lanzarla dos veces.
+
+## [0.1.83]
+
+### English
+
+- **Wallpaper gallery in the launcher**: the `>wallpaper` command now shows a gallery of previews, with keyboard navigation, cached decoding and animated selection. Gallery style and animation can be configured in Settings.
+- **More reliable weather location**: automatic location lookup now falls back to ipinfo.io when ipapi.co cannot provide a location, and repeated lookup errors are logged only once.
+- **Safer Settings launch**: debug builds now open the development Settings app only when that exact executable is already running.
+- **Weather stays visible in tight bars**: the weather item remains visible while optional bar content is reduced.
+
+### Español
+
+- **Galería de fondos en el lanzador**: el comando `>wallpaper` ahora muestra una galería de vistas previas, con navegación por teclado, decodificación en caché y selección animada. El estilo y la animación de la galería se pueden configurar en Ajustes.
+- **Ubicación del tiempo más fiable**: la ubicación automática ahora usa ipinfo.io cuando ipapi.co no puede proporcionar una ubicación, y los errores repetidos se registran una sola vez.
+- **Apertura más segura de Ajustes**: las compilaciones de depuración ahora abren la aplicación de Ajustes de desarrollo solo cuando ese ejecutable exacto ya está en ejecución.
+- **El tiempo sigue visible en barras estrechas**: el elemento del tiempo permanece visible mientras se reduce el contenido opcional de la barra.
+
 ## [0.1.82]
 
 ### English

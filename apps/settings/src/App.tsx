@@ -471,6 +471,19 @@ export function App() {
           <Toggle label={t.calculator} checked={config.launcher.enableCalculator}
             onChange={(enableCalculator) => change({ launcher: { enableCalculator } })} />
         </Row>
+        <Row label={t.galleryStyle}>
+          <Segmented label={t.galleryStyle} value={config.launcher.galleryStyle}
+            options={[
+              { value: "cinematic", label: t.galleryCinematic },
+              { value: "minimal", label: t.galleryMinimal },
+              { value: "neon", label: t.galleryNeon },
+            ]}
+            onChange={(galleryStyle) => change({ launcher: { galleryStyle: galleryStyle as "cinematic" | "minimal" | "neon" } })} />
+        </Row>
+        <Row label={t.galleryAnimation}>
+          <Toggle label={t.galleryAnimation} checked={config.launcher.galleryAnimation}
+            onChange={(galleryAnimation) => change({ launcher: { galleryAnimation } })} />
+        </Row>
       </Card>
       <Card title={t.osd}>
         <Row label={t.enabled} hint={t.osdHint}>

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use norbanner_config::Config;
+use norbanner_config::{Config, GalleryStyle};
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
 use norbanner_shell::{apps::App, icons::IconImage, session};
 
@@ -40,6 +40,7 @@ pub struct Item {
     pub title: String,
     pub subtitle: String,
     pub glyph: char,
+    pub preview: Option<Arc<norbanner_shell::icons::IconImage>>,
 }
 
 #[derive(Default)]
@@ -72,6 +73,11 @@ pub struct LauncherState {
     /// How many times each app was opened from the launcher.
     usage: std::collections::HashMap<String, u32>,
     usage_loaded: bool,
+    /// Wallpaper previews, kept between searches so a keystroke does not
+    /// decode every file again.
+    wallpaper_previews: std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
+    pending_wallpaper_previews: std::collections::HashSet<PathBuf>,
+    gallery_selected_changed: Option<std::time::Instant>,
     /// The wallpaper command shows its slider instead of the list.
     pub slider: bool,
     /// Where the slider is now (it glides towards `selected`) and when it
@@ -197,6 +203,7 @@ fn command(name: &str, desc: &str, glyph: char, kind: Kind) -> Item {
         title: name.to_string(),
         subtitle: desc.to_string(),
         glyph,
+        preview: None,
     }
 }
 
@@ -284,6 +291,64 @@ impl LauncherState {
         }
     }
 
+    pub fn is_wallpaper_gallery(&self) -> bool {
+        self.items
+            .first()
+            .is_some_and(|item| matches!(&item.kind, Kind::Run(Action::SetWallpaper(_))))
+    }
+
+    /// Moves through the wallpaper cards and keeps the selected card in
+    /// the four-card window.
+    pub fn move_gallery(&mut self, delta: i32) {
+        self.move_selection(delta, 4);
+        self.gallery_selected_changed = Some(std::time::Instant::now());
+    }
+
+    pub fn gallery_selected_scale(
+        &self,
+        now: std::time::Instant,
+        style: GalleryStyle,
+        animation: bool,
+    ) -> f32 {
+        let target = match style {
+            GalleryStyle::Minimal => 1.035,
+            GalleryStyle::Cinematic => 1.10,
+            GalleryStyle::Neon => 1.12,
+        };
+        if !animation {
+            return target;
+        }
+        let Some(changed) = self.gallery_selected_changed else {
+            return target;
+        };
+        let elapsed = now.saturating_duration_since(changed).as_secs_f32();
+        let progress = (elapsed / 0.18).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        1.0 + (target - 1.0) * eased
+    }
+
+    pub fn gallery_selected_lift(
+        &self,
+        now: std::time::Instant,
+        style: GalleryStyle,
+        animation: bool,
+    ) -> f32 {
+        let target = match style {
+            GalleryStyle::Minimal => 0.0,
+            GalleryStyle::Cinematic => 5.0,
+            GalleryStyle::Neon => 3.0,
+        };
+        if !animation {
+            return target;
+        }
+        let Some(changed) = self.gallery_selected_changed else {
+            return target;
+        };
+        let elapsed = now.saturating_duration_since(changed).as_secs_f32();
+        let progress = (elapsed / 0.22).clamp(0.0, 1.0);
+        target * (1.0 - (1.0 - progress).powi(3))
+    }
+
     pub fn scroll(&mut self, delta: i32, shown: usize) {
         let max_first = self.items.len().saturating_sub(shown) as i32;
         self.first = (self.first as i32 + delta).clamp(0, max_first) as usize;
@@ -323,6 +388,7 @@ impl LauncherState {
             title: app.name.clone(),
             subtitle: String::new(),
             glyph: icons::APPS,
+            preview: None,
         };
         let mut alphabetical: Vec<&App> = apps.iter().collect();
         alphabetical.sort_by_key(|app| app.name.to_lowercase());
@@ -458,7 +524,7 @@ impl LauncherState {
         }
         self.items =
             if let Some(rest) = query.strip_prefix(prefix) {
-                commands(rest, config)
+                commands(rest, config, &self.wallpaper_previews)
             } else {
                 let mut items = Vec::new();
                 if config.launcher.enable_calculator && calc::looks_like_math(&query) {
@@ -469,6 +535,7 @@ impl LauncherState {
                     title: text().search_web.replace("{}", query.trim()),
                     subtitle: String::new(),
                     glyph: icons::TRAVEL_EXPLORE,
+                    preview: None,
                 };
                 items.extend(fuzzy::rank(&query, apps, |a| &a.search).into_iter().map(
                     |(app, _)| Item {
@@ -476,6 +543,7 @@ impl LauncherState {
                         title: app.name.clone(),
                         subtitle: String::new(),
                         glyph: icons::APPS,
+                        preview: None,
                     },
                 ));
                 items.push(web);
@@ -515,6 +583,46 @@ impl LauncherState {
         self.slider = slider;
     }
 
+    /// Paths whose previews are not cached yet. Marking them pending keeps
+    /// repeated refreshes from starting duplicate decode workers.
+    pub fn wallpaper_preview_paths(&mut self) -> Vec<PathBuf> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                let Kind::Run(Action::SetWallpaper(path)) = &item.kind else {
+                    return None;
+                };
+                (item.preview.is_none() && !self.pending_wallpaper_previews.contains(path)).then(
+                    || {
+                        self.pending_wallpaper_previews.insert(path.clone());
+                        path.clone()
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Adds a completed preview and updates any matching visible item.
+    pub fn wallpaper_preview_arrived(
+        &mut self,
+        path: PathBuf,
+        image: norbanner_shell::icons::IconImage,
+    ) {
+        self.pending_wallpaper_previews.remove(&path);
+        let image = Arc::new(image);
+        self.wallpaper_previews.insert(path.clone(), image.clone());
+        for item in &mut self.items {
+            if matches!(&item.kind, Kind::Run(Action::SetWallpaper(item_path)) if item_path == &path)
+            {
+                item.preview = Some(image.clone());
+            }
+        }
+    }
+
+    pub fn wallpaper_preview_failed(&mut self, path: PathBuf) {
+        self.pending_wallpaper_previews.remove(&path);
+    }
+
     /// What running row `index` does: an action for the app, or `None`
     /// when it only changed the query (the caller refreshes).
     pub fn run(&mut self, index: usize, config: &Config) -> Option<Action> {
@@ -540,10 +648,15 @@ fn calc_item(expression: &str) -> Item {
         title: format!("{} = {result}", expression.trim()),
         subtitle: text().copy_result.to_string(),
         glyph: icons::CALCULATE,
+        preview: None,
     }
 }
 
-fn commands(rest: &str, config: &Config) -> Vec<Item> {
+fn commands(
+    rest: &str,
+    config: &Config,
+    wallpaper_previews: &std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
+) -> Vec<Item> {
     let s = text();
     let (name, argument) = rest.split_once(' ').unwrap_or((rest, ""));
     match name {
@@ -559,7 +672,9 @@ fn commands(rest: &str, config: &Config) -> Vec<Item> {
                 vec![calc_item(argument)]
             };
         }
-        "wallpaper" if rest.contains(' ') => return wallpapers(argument, config),
+        "wallpaper" if rest.contains(' ') => {
+            return wallpapers(argument, config, wallpaper_previews);
+        }
         "variant" if rest.contains(' ') => {
             return norbanner_theme::Variant::ALL
                 .iter()
@@ -575,6 +690,7 @@ fn commands(rest: &str, config: &Config) -> Vec<Item> {
                         String::new()
                     },
                     glyph: icons::PALETTE,
+                    preview: None,
                 })
                 .collect();
         }
@@ -703,7 +819,11 @@ fn commands(rest: &str, config: &Config) -> Vec<Item> {
     ranked.into_iter().map(|(_, item)| item).collect()
 }
 
-fn wallpapers(filter: &str, config: &Config) -> Vec<Item> {
+fn wallpapers(
+    filter: &str,
+    config: &Config,
+    previews: &std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
+) -> Vec<Item> {
     let Some(folder) = norbanner_shell::wallpaper::folder(&config.paths.wallpaper_dir) else {
         return vec![command(
             text().no_wallpapers,
@@ -727,11 +847,13 @@ fn wallpapers(filter: &str, config: &Config) -> Vec<Item> {
         .filter_map(|path| {
             let name = path.file_stem()?.to_string_lossy().to_string();
             fuzzy::score(&query, &fuzzy::fold(&name))?;
+            let preview = previews.get(&path).cloned();
             Some(Item {
                 kind: Kind::Run(Action::SetWallpaper(path.clone())),
                 title: name,
                 subtitle: path.display().to_string(),
                 glyph: icons::IMAGE,
+                preview,
             })
         })
         .collect()
@@ -816,8 +938,11 @@ fn metrics(ui: &Ctx) -> Metrics {
 }
 
 /// The same size whatever is shown, so the drawer never jumps.
-pub fn size(ui: &Ctx, _launcher: &LauncherState) -> (f32, f32) {
+pub fn size(ui: &Ctx, launcher: &LauncherState) -> (f32, f32) {
     let m = metrics(ui);
+    if launcher.is_wallpaper_gallery() {
+        return (640.0 * m.d, 300.0 * m.d);
+    }
     (m.width, m.height)
 }
 
@@ -845,15 +970,26 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         rect.w - m.pad * 2.0,
         rect.h - m.pad - m.strip,
     );
-    let search = Rect::new(inner.x, inner.y, inner.w, m.search);
+    let wallpaper_gallery = launcher.is_wallpaper_gallery();
+    let search = if wallpaper_gallery {
+        Rect::new(inner.x, inner.bottom() - m.search, inner.w, m.search)
+    } else {
+        Rect::new(inner.x, inner.y, inner.w, m.search)
+    };
     search_field(ui, search, launcher);
-    let body = Rect::new(
-        inner.x,
-        search.bottom() + 8.0 * m.d,
-        inner.w,
-        inner.bottom() - search.bottom() - 8.0 * m.d - m.pad,
-    );
-    if launcher.slider {
+    let body = if wallpaper_gallery {
+        Rect::new(inner.x, inner.y, inner.w, search.y - inner.y - 8.0 * m.d)
+    } else {
+        Rect::new(
+            inner.x,
+            search.bottom() + 8.0 * m.d,
+            inner.w,
+            inner.bottom() - search.bottom() - 8.0 * m.d - m.pad,
+        )
+    };
+    if wallpaper_gallery {
+        results(ui, body, &m, launcher);
+    } else if launcher.slider {
         wallpaper_slider(ui, body, &m, launcher);
     } else if !launcher.home {
         results(ui, body, &m, launcher);
@@ -1726,6 +1862,10 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
         );
         return;
     }
+    if launcher.is_wallpaper_gallery() {
+        wallpaper_results(ui, area, m, launcher);
+        return;
+    }
     ui.scroll(area, Action::LauncherSelect(usize::MAX));
     let fit = ((area.h / m.row).floor() as usize).max(1);
     for (row, index) in (launcher.first..launcher.items.len()).take(fit).enumerate() {
@@ -1738,6 +1878,133 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
             item,
             Action::LauncherRun(index),
             index == launcher.selected,
+        );
+    }
+}
+
+/// Wallpaper matches as a horizontal gallery: previews are the main
+/// content, with the filename below each one.
+fn wallpaper_results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    ui.scroll(area, Action::LauncherSelect(usize::MAX));
+    let gap = 12.0 * m.d;
+    let card_w = 132.0 * m.d;
+    let card_h = 112.0 * m.d;
+    let fit = ((area.w + gap) / (card_w + gap)).floor() as usize;
+    let fit = fit.max(1).min(launcher.items.len());
+    let total = fit as f32 * card_w + fit.saturating_sub(1) as f32 * gap;
+    let start_x = area.x + (area.w - total) / 2.0;
+    let start_y = area.y + (area.h - card_h) / 2.0;
+    for (column, index) in (launcher.first..launcher.items.len()).take(fit).enumerate() {
+        let item = &launcher.items[index];
+        let card = Rect::new(
+            start_x + column as f32 * (card_w + gap),
+            start_y,
+            card_w,
+            card_h,
+        );
+        let selected = index == launcher.selected;
+        let hovered = ui.hovered(card);
+        let style = ui.config.launcher.gallery_style;
+        let scale = if selected {
+            launcher.gallery_selected_scale(ui.now, style, ui.config.launcher.gallery_animation)
+        } else {
+            1.0
+        };
+        let visual_card = Rect::new(
+            card.center().0 - card.w * scale / 2.0,
+            card.center().1
+                - card.h * scale / 2.0
+                - launcher.gallery_selected_lift(
+                    ui.now,
+                    style,
+                    ui.config.launcher.gallery_animation,
+                ) * m.d,
+            card.w * scale,
+            card.h * scale,
+        );
+        if selected && style != GalleryStyle::Minimal {
+            ui.p.glow(
+                visual_card,
+                t.rounding.small,
+                pal.primary.with_alpha(match style {
+                    GalleryStyle::Cinematic => 0.24,
+                    GalleryStyle::Neon => 0.38,
+                    GalleryStyle::Minimal => 0.0,
+                }),
+                match style {
+                    GalleryStyle::Cinematic => 7.0 * m.d,
+                    GalleryStyle::Neon => 10.0 * m.d,
+                    GalleryStyle::Minimal => 0.0,
+                },
+            );
+        }
+        ui.p.rect(
+            visual_card,
+            t.rounding.small,
+            if selected {
+                pal.primary_container.with_alpha(0.62)
+            } else if hovered {
+                pal.surface_container_highest.with_alpha(0.72)
+            } else {
+                pal.surface_container_high.with_alpha(0.48)
+            },
+        );
+        if selected && style == GalleryStyle::Neon {
+            ui.p.rect(
+                visual_card.inset(1.5 * m.d),
+                t.rounding.small,
+                pal.primary.with_alpha(0.16),
+            );
+        }
+        ui.click(card, Action::LauncherRun(index));
+        let preview_w = visual_card.w - 16.0 * m.d;
+        let preview = Rect::new(
+            visual_card.x + 8.0 * m.d,
+            visual_card.y + 8.0 * m.d,
+            preview_w,
+            preview_w * 9.0 / 16.0,
+        );
+        if let Some(image) = &item.preview {
+            ui.p.image(
+                state::image_key(&format!("wallpaper-preview:{0}", item.subtitle)),
+                image,
+                preview,
+                t.rounding.small,
+            );
+            if selected && style == GalleryStyle::Cinematic {
+                let shine = preview.inset_xy(0.0, preview.h * 0.18);
+                ui.p.rect_vgradient(
+                    shine,
+                    t.rounding.small,
+                    pal.primary.with_alpha(0.12),
+                    pal.primary.with_alpha(0.0),
+                );
+            }
+        } else {
+            let (cx, cy) = preview.center();
+            ui.p.icon(
+                icons::IMAGE,
+                cx,
+                cy,
+                preview.w * 0.35,
+                1.0,
+                pal.on_surface_variant,
+            );
+        }
+        ui.p.text(
+            &item.title,
+            Rect::new(
+                visual_card.x + 6.0 * m.d,
+                preview.bottom() + 5.0 * m.d,
+                visual_card.w - 12.0 * m.d,
+                24.0 * m.d,
+            ),
+            TextStyle::new(t.font.small)
+                .center()
+                .weight(if selected { 600.0 } else { 500.0 }),
+            pal.on_surface,
         );
     }
 }
@@ -1843,5 +2110,67 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
             );
         }
         x += side + gap;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wallpaper_item(path: PathBuf) -> Item {
+        Item {
+            kind: Kind::Run(Action::SetWallpaper(path)),
+            title: "wall".into(),
+            subtitle: String::new(),
+            glyph: icons::IMAGE,
+            preview: None,
+        }
+    }
+
+    #[test]
+    fn wallpaper_preview_requests_are_deduplicated() {
+        let path = PathBuf::from("wall.jpg");
+        let mut launcher = LauncherState::default();
+        launcher.items.push(wallpaper_item(path.clone()));
+
+        assert_eq!(launcher.wallpaper_preview_paths(), vec![path.clone()]);
+        assert!(launcher.wallpaper_preview_paths().is_empty());
+
+        launcher.wallpaper_preview_failed(path.clone());
+        assert_eq!(launcher.wallpaper_preview_paths(), vec![path]);
+    }
+
+    #[test]
+    fn gallery_navigation_keeps_the_selected_card_visible() {
+        let mut launcher = LauncherState {
+            items: (0..6)
+                .map(|i| wallpaper_item(PathBuf::from(format!("wall-{i}.jpg"))))
+                .collect(),
+            ..Default::default()
+        };
+
+        launcher.move_gallery(4);
+
+        assert_eq!(launcher.selected, 4);
+        assert_eq!(launcher.first, 1);
+    }
+
+    #[test]
+    fn wallpaper_preview_arrival_updates_the_visible_item() {
+        let path = PathBuf::from("wall.jpg");
+        let mut launcher = LauncherState::default();
+        launcher.items.push(wallpaper_item(path.clone()));
+        launcher.wallpaper_preview_paths();
+
+        launcher.wallpaper_preview_arrived(
+            path,
+            norbanner_shell::icons::IconImage {
+                width: 1,
+                height: 1,
+                bgra: vec![0, 0, 0, 255],
+            },
+        );
+
+        assert!(launcher.items[0].preview.is_some());
     }
 }

@@ -82,6 +82,8 @@ export interface Config {
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
     actionPrefix: string; hotkey: string; enableCalculator: boolean;
+    galleryStyle: "cinematic" | "minimal" | "neon";
+    galleryAnimation: boolean;
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };

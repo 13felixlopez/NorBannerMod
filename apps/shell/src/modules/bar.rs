@@ -102,14 +102,13 @@ fn entry(id: &str) -> Option<Entry> {
 }
 
 /// What the bar leaves out when the screen is too short for everything.
-/// The open apps go last: first the weekday, the tray button and the
-/// weather, then fewer app tiles.
+/// The open apps go last: first the weekday and the tray button, then fewer
+/// app tiles. Weather stays visible because it is a configured bar item.
 #[derive(Clone, Copy, Debug)]
 struct Fit {
     max_tiles: usize,
     no_tray: bool,
     no_weekday: bool,
-    no_weather: bool,
 }
 
 impl Fit {
@@ -119,7 +118,6 @@ impl Fit {
             max_tiles,
             no_tray: false,
             no_weekday: false,
-            no_weather: false,
         };
         let mut levels = vec![
             full,
@@ -130,12 +128,6 @@ impl Fit {
             Self {
                 no_weekday: true,
                 no_tray: true,
-                ..full
-            },
-            Self {
-                no_weekday: true,
-                no_tray: true,
-                no_weather: true,
                 ..full
             },
         ];
@@ -209,7 +201,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
-                Entry::Weather => Some(if fit.no_weather { 0.0 } else { weather_len }),
+                Entry::Weather => Some(weather_len),
                 Entry::Clock => Some(clock_height(ui, fit)),
                 Entry::StatusIcons => Some(status_height(ui, along)),
                 Entry::Power => Some(inner),
@@ -1298,5 +1290,31 @@ mod tests {
         assert!(matches!(Along::of(wide), Along::Horizontal));
         assert_eq!(Along::Vertical.span(tall), (0.0, 800.0));
         assert_eq!(Along::Horizontal.span(wide), (0.0, 800.0));
+    }
+
+    #[test]
+    fn fit_levels_keep_weather_and_reduce_optional_content() {
+        let levels = Fit::levels(3);
+        assert_eq!(levels.len(), 6);
+        assert_eq!(
+            (levels[0].max_tiles, levels[0].no_weekday, levels[0].no_tray),
+            (3, false, false)
+        );
+        assert_eq!(
+            (levels[1].max_tiles, levels[1].no_weekday, levels[1].no_tray),
+            (3, true, false)
+        );
+        assert_eq!(
+            (levels[2].max_tiles, levels[2].no_weekday, levels[2].no_tray),
+            (3, true, true)
+        );
+        assert_eq!(
+            levels
+                .iter()
+                .skip(3)
+                .map(|fit| fit.max_tiles)
+                .collect::<Vec<_>>(),
+            vec![2, 1, 0]
+        );
     }
 }

@@ -97,7 +97,17 @@ pub fn fetch(configured: &str) -> Result<Report, String> {
 }
 
 fn auto_location() -> Result<Location, String> {
-    let json = get_json("ipapi.co", "/json/")?;
+    let primary_error = match get_json("ipapi.co", "/json/").and_then(ipapi_location) {
+        Ok(location) => return Ok(location),
+        Err(error) => format!("ipapi.co: {error}"),
+    };
+    let fallback = get_json("ipinfo.io", "/json/")
+        .and_then(ipinfo_location)
+        .map_err(|error| format!("ipinfo.io: {error}"));
+    fallback.map_err(|error| format!("automatic location unavailable ({primary_error}; {error})"))
+}
+
+fn ipapi_location(json: Value) -> Result<Location, String> {
     let object = json
         .as_object()
         .ok_or("weather location is not an object")?;
@@ -115,6 +125,41 @@ fn auto_location() -> Result<Location, String> {
         name: location,
         latitude: coordinate(object, "latitude")?,
         longitude: coordinate(object, "longitude")?,
+    })
+}
+
+fn ipinfo_location(json: Value) -> Result<Location, String> {
+    json.as_object()
+        .ok_or("weather location is not an object")?;
+    let name = json
+        .get("city")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or("weather location has no city")?;
+    let country = json
+        .get("country")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty());
+    let loc = json
+        .get("loc")
+        .and_then(Value::as_str)
+        .ok_or("weather location has no coordinates")?;
+    let (latitude, longitude) = loc
+        .split_once(',')
+        .ok_or("weather location coordinates are invalid")?;
+    let latitude = latitude
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| "weather location latitude is invalid")?;
+    let longitude = longitude
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| "weather location longitude is invalid")?;
+    let location = country.map_or_else(|| name.to_string(), |country| format!("{name}, {country}"));
+    Ok(Location {
+        name: location,
+        latitude,
+        longitude,
     })
 }
 
@@ -387,6 +432,21 @@ mod tests {
     fn dates_and_location_queries_parse() {
         assert_eq!(date_parts("2026-12-13").ok(), Some((2026, 12, 13)));
         assert_eq!(percent_encode("New York"), "New%20York");
+    }
+
+    #[test]
+    fn fallback_location_parses_ipinfo_coordinates() {
+        let location = match ipinfo_location(serde_json::json!({
+            "city": "Tashkent",
+            "country": "UZ",
+            "loc": "41.3111,69.2797"
+        })) {
+            Ok(location) => location,
+            Err(error) => panic!("ipinfo location should parse: {error}"),
+        };
+        assert_eq!(location.name, "Tashkent, UZ");
+        assert_eq!(location.latitude, 41.3111);
+        assert_eq!(location.longitude, 69.2797);
     }
 
     #[test]
