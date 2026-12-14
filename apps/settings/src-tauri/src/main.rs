@@ -406,6 +406,53 @@ async fn install_update(
 
 /// The argument the shell starts this app with for a background update.
 const UPDATE_ARG: &str = "--update";
+/// "Update now" in the shell's bubble.
+const INSTALL_ARG: &str = "--install-update";
+
+/// "Update now" from the shell's bubble: downloads and installs the newer
+/// version at once, telling the bubble how far it got. The installer stops
+/// and restarts the shell, whose bubble then says it was updated.
+async fn install_now(app: AppHandle) {
+    let tell = |what: &str| {
+        let _ = shell_link::send(&format!("update {what}"));
+    };
+    let found = match app
+        .updater_builder()
+        .timeout(Duration::from_secs(60))
+        .restart_after_install(false)
+        .build()
+    {
+        Ok(updater) => updater.check().await.ok().flatten(),
+        Err(_) => None,
+    };
+    match found {
+        Some(update) => {
+            let mut got: u64 = 0;
+            let mut shown = -1_i64;
+            let result = update
+                .download_and_install(
+                    |chunk, total| {
+                        got += chunk as u64;
+                        if let Some(total) = total.filter(|&total| total > 0) {
+                            let percent = (got * 100 / total) as i64;
+                            if percent != shown {
+                                shown = percent;
+                                tell(&format!("progress {:.2}", got as f64 / total as f64));
+                            }
+                        }
+                    },
+                    || tell("installing"),
+                )
+                .await;
+            if let Err(error) = result {
+                eprintln!("norbanner-settings: actualización: {error}");
+                tell("failed");
+            }
+        }
+        None => tell("failed"),
+    }
+    app.exit(0);
+}
 
 /// Checks for a newer version. With automatic updates on, installs it
 /// without asking; the installer stops and restarts the shell. Otherwise
@@ -469,7 +516,8 @@ fn show_window(app: &AppHandle) {
 }
 
 fn main() {
-    let background = env::args().any(|arg| arg == UPDATE_ARG);
+    let install = env::args().any(|arg| arg == INSTALL_ARG);
+    let background = install || env::args().any(|arg| arg == UPDATE_ARG);
     // The Start menu entry opens this app: it also brings back a shell the user quit.
     if !background
         && !shell_link::is_running()
@@ -482,14 +530,19 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             // The open window checks for updates itself; a background update
             // started meanwhile has nothing to do.
-            if !args.iter().any(|arg| arg == UPDATE_ARG) {
+            if !args
+                .iter()
+                .any(|arg| arg == UPDATE_ARG || arg == INSTALL_ARG)
+            {
                 show_window(app);
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
         .setup(move |app| {
-            if background {
+            if install {
+                tauri::async_runtime::spawn(install_now(app.handle().clone()));
+            } else if background {
                 tauri::async_runtime::spawn(update_in_background(app.handle().clone()));
             } else {
                 show_window(app.handle());

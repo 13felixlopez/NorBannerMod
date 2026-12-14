@@ -15,6 +15,7 @@
   "sourceAccent": "Color de Windows",
   "sourceCustom": "Personalizado",
   "customColour": "Color",
+  "resetThemeColour": "Restablecer color del tema",
   "mode": "Modo",
   "modeDark": "Oscuro",
   "modeLight": "Claro",
@@ -52,6 +53,8 @@
   "barSideTop": "Arriba",
   "barSideBottom": "Abajo",
   "side": "Lado",
+  "barCentered": "Centrada",
+  "barCenteredHint": "Reúne los elementos de la barra en el centro sobre una isla de cristal suave, como un dock.",
   "barEntries": "Elementos",
   "entryNames": {
     "logo": "Logo (abre el lanzador)",
@@ -60,6 +63,7 @@
     "activeWindow": "Ventana activa",
     "tray": "Iconos ocultos",
     "weather": "Tiempo",
+    "music": "Música",
     "clock": "Reloj",
     "statusIcons": "Iconos de estado",
     "power": "Apagado"
@@ -223,7 +227,14 @@
   "mainColours": "Color principal",
   "mainColoursHint": "Una elección rápida del color de todo el sistema.",
   "startupAnimation": "Animación de inicio",
-  "startupAnimationHint": "Meteoritos de luz que caen hacia el logo mientras Norbanner arranca.",
+  "startupAnimationHint": "Star Play: una pantalla de inicio arcade con botón PLAY y cuenta regresiva de cinco segundos.",
   "shutdownAnimation": "Animación de apagado",
-  "shutdownAnimationHint": "\"Game Over\" en toda la pantalla antes de que el equipo se apague."
+  "shutdownAnimationHint": "Pantallas arcade antes de apagar (Game Over), reiniciar, cerrar sesión o suspender.",
+  "performance": "Rendimiento",
+  "performanceHint": "Rendimiento máximo: menos fotogramas, animaciones más cortas, paneles sin cristal y sin marco neón. Visual: todos los efectos con la máxima fluidez.",
+  "performanceMax": "Rendimiento máximo",
+  "performanceBalanced": "Equilibrado",
+  "performanceVisual": "Visual",
+  "neonFrame": "Marco neón",
+  "neonFrameHint": "Una luz suave alrededor de las ventanas con el color de la portada de la canción, al ritmo de la música."
 }

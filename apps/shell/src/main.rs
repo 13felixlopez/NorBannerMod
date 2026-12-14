@@ -29,10 +29,12 @@ mod flyouts;
 mod guard;
 mod hotkeys;
 mod icons;
+mod layout;
 mod lyrics;
 mod media;
 mod menu;
 mod modules;
+mod notes;
 mod popup;
 mod previews;
 mod render;
@@ -157,6 +159,7 @@ fn run() -> Result<()> {
         if app.quit {
             break;
         }
+        app.keep_polling();
         if app.wants_frame() {
             app.render();
         } else {

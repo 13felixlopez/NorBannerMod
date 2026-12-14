@@ -262,8 +262,24 @@ pub fn source_from_pixels(pixels: &[u32]) -> Option<u32> {
     if pixels.is_empty() {
         return None;
     }
-    let rgb: Vec<Rgb> = pixels.iter().map(|&p| Rgb::from_u32(p)).collect();
+    // A picture that is mostly pale (a wallpaper with a white sky) would
+    // give a washed-out scheme: when enough pixels carry colour, pick
+    // among those, as Material You scores colours by how much they stand
+    // out and not only by how many pixels they take.
+    let colourful: Vec<u32> = pixels.iter().copied().filter(|&p| chroma(p) > 38).collect();
+    let pick: &[u32] = if colourful.len() * 10 >= pixels.len() {
+        &colourful
+    } else {
+        pixels
+    };
+    let rgb: Vec<Rgb> = pick.iter().map(|&p| Rgb::from_u32(p)).collect();
     Some(extract_color(&rgb).as_u32())
+}
+
+/// How far a 0xRRGGBB colour is from grey, in 0-255 steps.
+fn chroma(p: u32) -> u32 {
+    let (r, g, b) = ((p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
+    r.max(g).max(b) - r.min(g).min(b)
 }
 
 #[cfg(test)]
@@ -293,5 +309,16 @@ mod tests {
         let blue = source & 0xff;
         let red = source >> 16;
         assert!(blue > red, "{source:06x}");
+    }
+
+    #[test]
+    fn a_pale_picture_keeps_its_colour() {
+        // Mostly pale, with a real colour in a tenth of it (a wallpaper
+        // with a white sky and pink blossoms).
+        let mut pixels = vec![0xff_ff_ffu32; 900];
+        pixels.extend(std::iter::repeat_n(0xe0_70_a0u32, 100));
+        let source = source_from_pixels(&pixels).unwrap_or_default();
+        let (red, green) = (source >> 16, (source >> 8) & 0xff);
+        assert!(red > green, "{source:06x}");
     }
 }

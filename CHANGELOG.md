@@ -6,6 +6,246 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.82]
+
+### English
+
+- **Reorder pinned apps in the bar**: drag a pinned app along the bar to move it. As it passes another pinned app they swap places, and the new order is saved when you let go. A short press still opens or brings up the app as before. This works with the bar on any edge.
+
+### Español
+
+- **Reordenar las apps ancladas en la barra**: arrastra una app anclada a lo largo de la barra para moverla. Al pasar por encima de otra app anclada se intercambian de sitio, y el nuevo orden se guarda al soltar. Una pulsación corta sigue abriendo o trayendo al frente la app como antes. Funciona con la barra en cualquier borde.
+
+## [0.1.81]
+
+### English
+
+- Fixed: maximized windows sometimes slipped under the bar for a few seconds and then moved back. Explorer recomputes the work area by itself now and then (for example when the hour changes) and made it the whole screen again. Norbanner noticed only every five seconds. It now registers the bar and frame with Explorer again, as invisible AppBars on each edge, so those recomputations keep the reserved space and windows no longer move. The work area is still also set directly, and it is checked every second instead of every five.
+- Fixed: the hidden tray icons bubble could open over the Wi-Fi panel and stay there while the pointer moved over the network list. While the Wi-Fi, Bluetooth or battery panel or the launcher is open, the bubble no longer opens on hover. Clicking the tray button closes the panel first.
+
+### Español
+
+- Arreglado: a veces las ventanas maximizadas se metían unos segundos debajo de la barra y luego volvían a su sitio. Explorer recalcula por su cuenta el área de trabajo de vez en cuando (por ejemplo, al cambiar la hora) y la volvía a poner como la pantalla entera. Norbanner solo lo notaba cada cinco segundos. Ahora vuelve a registrar la barra y el marco en Explorer, como AppBars invisibles en cada borde, así que esos recálculos respetan el espacio reservado y las ventanas ya no se mueven. El área de trabajo se sigue fijando también directamente y se revisa cada segundo en vez de cada cinco.
+- Arreglado: la burbuja de iconos ocultos de la bandeja podía abrirse encima del panel de Wi-Fi y quedarse ahí mientras el puntero pasaba por la lista de redes. Con el panel de Wi-Fi, Bluetooth o batería, o el lanzador abiertos, la burbuja ya no se abre al pasar el ratón. Al hacer clic en el botón de la bandeja, primero se cierra el panel.
+
+## [0.1.80]
+
+### English
+
+- Fixed: desktop widgets could sit under the bar or the frame (for example the lyrics widget against the left edge, cut off by a left bar). Widgets now always stay in the part of the screen the bar and frame leave free, with the bar on any edge: left, right, top or bottom. They are kept there when drawn, dragged, resized, added or moved to a free place. Their saved positions are not changed, so moving the bar to another edge and back puts them where they were.
+- Desktop icons and category boxes also stay clear of the bar and frame, even at a moment when Windows drops the reserved space.
+
+### Español
+
+- Arreglado: los widgets del escritorio podían quedar debajo de la barra o del marco (por ejemplo, el widget de letras pegado al borde izquierdo, cortado por la barra izquierda). Ahora los widgets siempre se quedan en la parte de la pantalla que dejan libre la barra y el marco, con la barra en cualquier borde: izquierda, derecha, arriba o abajo. Se mantienen ahí al dibujarlos, arrastrarlos, cambiarles el tamaño, añadirlos o moverlos a un hueco libre. Sus posiciones guardadas no cambian, así que si mueves la barra a otro borde y la devuelves, vuelven a donde estaban.
+- Los iconos del escritorio y las cajas de categorías tampoco se meten bajo la barra ni el marco, aunque Windows suelte un momento el espacio reservado.
+
+## [0.1.79]
+
+### English
+
+- **A cleaner Star Play**: the start screen is now pure black, like an arcade cabinet. Only the stars racing at you, the **STAR PLAY** title, the PLAY button and the countdown remain. The striped sun, the coloured sky, the grid floor, the scan lines and the Norbanner logo are gone.
+
+### Español
+
+- **Un Star Play más limpio**: la pantalla de entrada ahora es negra por completo, como una máquina arcade. Solo quedan las estrellas que vienen hacia ti, el título **STAR PLAY**, el botón PLAY y la cuenta atrás. Se quitaron el sol a rayas, el cielo de colores, el suelo cuadriculado, las líneas de escaneo y el logo de Norbanner.
+
+## [0.1.78]
+
+### English
+
+- **The battery follows the bar**: on a bar at the top or bottom, the battery capsule now lies down, with its terminal on the right, the liquid filling from left to right and the percentage beside it. On a bar at the left or right edge it stands up as before, with the percentage under it.
+
+### Español
+
+- **La batería sigue a la barra**: con la barra arriba o abajo, la cápsula de la batería ahora va acostada, con el borne a la derecha, el líquido llenándose de izquierda a derecha y el porcentaje al lado. Con la barra a la izquierda o a la derecha va de pie como antes, con el porcentaje debajo.
+
+## [0.1.77]
+
+### English
+
+- Fixed: since 0.1.76, windows went under the bar and the frame, in any bar position. Announcing the new work area made Explorer (with its taskbar hidden) recompute it at once as the whole screen. Norbanner then spent its time putting it back. The reservation is now set without announcing it, so it stays.
+- Fixed: windows that were already maximized now fit inside the frame as soon as the space is reserved, without having to maximize them again. When the space is given back, they grow back to the whole screen.
+
+### Español
+
+- Arreglado: desde la 0.1.76 las ventanas se metían debajo de la barra y del marco, con la barra en cualquier posición. Al anunciar la nueva área de trabajo, Explorer (con su barra de tareas oculta) la recalculaba al instante como la pantalla entera. Norbanner se pasaba el tiempo volviendo a ponerla. Ahora la reserva se aplica sin anunciarla y se mantiene.
+- Arreglado: las ventanas que ya estaban maximizadas se ajustan dentro del marco en cuanto se reserva el espacio, sin tener que volver a maximizarlas. Al liberar el espacio vuelven a ocupar toda la pantalla.
+
+## [0.1.76]
+
+### English
+
+- **Reserving the bar's space without AppBars**: the room the bar and frame take is now worked out per monitor (from `GetMonitorInfoW`) and set directly as that monitor's work area (`SPI_SETWORKAREA`), instead of registering AppBar windows with `SHAppBarMessage`. It is redone when the screens change (`WM_DISPLAYCHANGE`). If Windows resets it, it goes back within a second. If another program keeps fighting over it, Norbanner leaves it alone for a minute instead of looping. The original work area of each monitor is restored when the space is released or the shell closes.
+- The bar's items are now laid out by a small flex container that runs vertically or horizontally. Fixed items keep their length, spacers share what is left, and centred mode gathers them in the middle. The side bars and the top and bottom bars share a single layout instead of duplicated arithmetic.
+
+### Español
+
+- **Reserva del espacio de la barra sin AppBars**: el espacio que ocupan la barra y el marco ahora se calcula por monitor (con `GetMonitorInfoW`) y se aplica directamente como el área de trabajo de ese monitor (`SPI_SETWORKAREA`), en lugar de registrar ventanas AppBar con `SHAppBarMessage`. Se vuelve a calcular cuando cambian las pantallas (`WM_DISPLAYCHANGE`). Si Windows la restablece, se vuelve a poner en menos de un segundo. Si otro programa se la pelea en bucle, Norbanner le cede un minuto en vez de entrar en un bucle. Al liberar el espacio o cerrar el shell se restaura el área de trabajo original de cada monitor.
+- Los elementos de la barra ahora los coloca un pequeño contenedor flex que funciona en vertical o en horizontal. Los elementos fijos conservan su tamaño, los espaciadores se reparten el resto y el modo centrado los junta en el medio. Las barras laterales y las barras de arriba y abajo comparten un único layout en vez de cálculos duplicados.
+
+## [0.1.75]
+
+### English
+
+- Fixed: the **Neon frame** switch in the desktop's right-click menu (and the `>neon` command) did nothing. The change was never saved, so the next read of the settings undid it at once. It now turns the neon frame on and off and is remembered.
+
+### Español
+
+- Arreglado: el interruptor **Marco neón** del menú del clic derecho del escritorio (y el comando `>neon`) no hacía nada. El cambio no se guardaba, así que la siguiente lectura de los ajustes lo deshacía al instante. Ahora enciende y apaga el marco neón y se recuerda.
+
+## [0.1.74]
+
+### English
+
+- **The neon frame follows the bubbles**: it now runs along the whole edge of the shell's surface, around every bubble that grows out of the frame (the hidden icons, the volume, Wi-Fi…) instead of cutting across them, and its glow falls off softly into the windows' area. The surface's own shader draws it, so it costs almost nothing.
+
+### Español
+
+- **El marco neón sigue las burbujas**: ahora recorre todo el borde de la superficie del shell, rodeando cada burbuja que sale del marco (iconos ocultos, volumen, Wi-Fi…) en vez de cruzarlas, y su resplandor se difumina suavemente hacia el área de ventanas. Lo dibuja el propio shader de la superficie, así que apenas cuesta rendimiento.
+
+## [0.1.73]
+
+### English
+
+- **Smoother desktop editing.** Three things made the editor stutter, and all are fixed:
+  - Its grid was thousands of dots drawn one by one on every frame. It is now drawn once into a picture, at the screen's real pixels.
+  - Each tilted widget made a new offscreen picture on the GPU on every frame. Those pictures are now kept and reused.
+  - Every frame of anything (the bar's too) laid out the desktop's icons and drop places for every screen. Now only the screens being redrawn are laid out.
+- **Neon frame on or off at hand**: besides Settings → Appearance → Neon frame, the desktop's right-click menu has a "Neon frame" switch, and the launcher has the command `>neon`.
+
+### Español
+
+- **Editar el escritorio va más fluido.** Tres cosas hacían ir a tirones el editor, y las tres están arregladas:
+  - Su rejilla eran miles de puntos dibujados uno a uno en cada fotograma. Ahora se dibuja una sola vez en una imagen, con los píxeles reales de la pantalla.
+  - Cada widget inclinado creaba una imagen nueva en la GPU en cada fotograma. Ahora esas imágenes se guardan y se reutilizan.
+  - Cada fotograma de cualquier cosa (también de la barra) recolocaba los iconos y las zonas de soltar de todas las pantallas. Ahora solo se recolocan las pantallas que se redibujan.
+- **Marco neón a mano**: además de Ajustes → Apariencia → Marco neón, el menú del clic derecho del escritorio tiene el interruptor «Marco neón», y el lanzador tiene el comando `>neon`.
+
+## [0.1.72]
+
+### English
+
+- The bar's music item now shows only on a top or bottom bar; a side bar no longer shows the cover with its progress ring.
+
+### Español
+
+- El elemento de música de la barra ahora solo aparece en una barra superior o inferior; una barra lateral ya no muestra la portada con su anillo de progreso.
+
+## [0.1.71]
+
+### English
+
+- **An idle shell now really sleeps.** Until now a 33 ms timer woke Norbanner 30 times a second, all the time, to look where the pointer was (and another one 25 times a second for the avatar's beat). The mouse is now followed through raw input: Windows says when it moves (no hook, so the mouse never slows down), and the quick timers run only while something needs them: right after the mouse moves, while something on screen moves on its own (the launcher, a spinner, the charger animation, the neon frame or the music while a song plays) and the avatar's beat only while it shows. With nothing going on, Norbanner waits in its message loop and wakes once a second for the clock.
+
+### Español
+
+- **El shell en reposo ahora duerme de verdad.** Hasta ahora un temporizador de 33 ms despertaba a Norbanner 30 veces por segundo, siempre, para mirar dónde estaba el puntero (y otro, 25 veces por segundo, para el latido del avatar). Ahora el ratón se sigue con raw input: Windows avisa cuando se mueve (sin hook, así que el ratón nunca se ralentiza), y los temporizadores rápidos solo funcionan mientras algo los necesita: justo después de mover el ratón, mientras algo en pantalla se mueve solo (el lanzador, un indicador de carga, la animación del cargador, el marco neón o la música mientras suena una canción) y el latido del avatar solo mientras se ve. Si no pasa nada, Norbanner espera en su bucle de mensajes y despierta una vez por segundo para el reloj.
+
+## [0.1.70]
+
+### English
+
+- Fixed: **memory kept growing** (up to hundreds of MB) while using the desktop. Every new wallpaper and every song's cover stayed in video memory forever; the old ones are now let go, and the shell keeps at most 160 MB of pictures on the GPU, letting the oldest go first. The wallpaper slider's pictures go when it closes.
+- Fixed: **freezes with Wallpaper Engine and the desktop's widgets.** Wallpaper Engine rewrites its settings file often, and each time Norbanner decoded the wallpaper again at full screen size (and kept it). Now only a real change of Wallpaper Engine's wallpaper counts, and the full-size picture isn't decoded at all while Wallpaper Engine shows its own (the desktop doesn't paint it).
+- Wallpaper Engine's (and Lively's) window no longer counts as an app covering the desktop, so the widgets don't vanish because of it. If another program keeps moving the desktop's windows back and forth, Norbanner now gives way for a few seconds instead of fighting it in a loop (which could freeze the screen), and writes it in its log.
+
+### Español
+
+- Arreglado: **la memoria no paraba de crecer** (hasta cientos de MB) al usar el escritorio. Cada fondo nuevo y la portada de cada canción se quedaban para siempre en la memoria de vídeo; ahora los antiguos se liberan, y el shell guarda como máximo 160 MB de imágenes en la GPU, liberando primero las más antiguas. Las imágenes del carrusel de fondos se liberan al cerrarlo.
+- Arreglado: **congelamientos con Wallpaper Engine y los widgets del escritorio.** Wallpaper Engine reescribe a menudo su archivo de ajustes, y cada vez Norbanner volvía a decodificar el fondo a tamaño de pantalla completa (y lo guardaba). Ahora solo cuenta un cambio real del fondo de Wallpaper Engine, y la imagen a tamaño completo ni siquiera se decodifica mientras Wallpaper Engine muestra el suyo (el escritorio no la pinta).
+- La ventana de Wallpaper Engine (y la de Lively) ya no cuenta como una app que tapa el escritorio, así que los widgets no desaparecen por su culpa. Si otro programa mueve una y otra vez las ventanas del escritorio, Norbanner ahora le cede el sitio unos segundos en vez de pelearse con él en bucle (lo que podía congelar la pantalla) y lo anota en su registro.
+
+## [0.1.69]
+
+### English
+
+- **Performance profiles**: Settings → Appearance → Performance offers **Maximum performance**, **Balanced** and **Visual**. Maximum performance really lightens the shell: the desktop's moving widgets run at 20 frames a second (instead of 30–60), animations are shorter, the lyrics island moves less often, panels are drawn without the frosted-glass blur and the neon frame is off. Visual runs every effect at the smoothest rate. The neon frame and the visualizers no longer redraw behind a full-screen app.
+- **Wallpaper command, now a slider**: `>wallpaper ` in the launcher shows the folder's wallpapers as little desktops (the bar and the frame drawn over each, as they will look), the chosen one in the middle and its neighbours at the sides, gliding smoothly. ←/→, the wheel, the arrows, the dots or a click on a neighbour move through them; it starts on the wallpaper set now, marked "Current". Enter, a click on the middle one or **Apply** sets it without closing the launcher.
+- **Commands show what they are doing**: "Applying wallpaper…" with a spinner, then "Wallpaper applied" (or what went wrong, for example when Wallpaper Engine controls the wallpaper); changing the theme's look says "Done". Commands that open something (the desktop editor, settings…) close the launcher first so it isn't in the way, and the screenshot button waits for the launcher to go so it isn't in the picture.
+- **Music in the bar**: a new bar item shows the song playing (cover, a little equalizer, title and artist, play/pause and a thin progress line) on a top or bottom bar; on a side bar, the cover with its progress as a ring. It only appears while something plays, and Settings → Bar → Items moves it or turns it off.
+- **Centered bar**: Settings → Bar → Centered gathers the bar's items in the middle on a soft glass island, like a dock.
+
+### Español
+
+- **Perfiles de rendimiento**: Ajustes → Apariencia → Rendimiento ofrece **Rendimiento máximo**, **Equilibrado** y **Visual**. Rendimiento máximo aligera de verdad el shell: los widgets animados del escritorio van a 20 fotogramas por segundo (en vez de 30–60), las animaciones son más cortas, la isla de letras se mueve con menos frecuencia, los paneles se dibujan sin el desenfoque de cristal y el marco neón se apaga. Visual ejecuta todos los efectos con la máxima fluidez. El marco neón y los visualizadores ya no se redibujan detrás de una app a pantalla completa.
+- **El comando Wallpaper, ahora un carrusel**: `>wallpaper ` en el lanzador muestra los fondos de la carpeta como pequeños escritorios (con la barra y el marco dibujados encima, tal como se verán), el elegido en el centro y sus vecinos a los lados, deslizándose con suavidad. ←/→, la rueda, las flechas, los puntos o un clic en un vecino recorren la lista; empieza en el fondo actual, marcado «Actual». Enter, un clic en el del centro o **Aplicar** lo pone sin cerrar el lanzador.
+- **Los comandos muestran lo que hacen**: «Aplicando fondo…» con un indicador giratorio, luego «Fondo aplicado» (o qué falló, por ejemplo cuando Wallpaper Engine controla el fondo); cambiar el aspecto del tema dice «Listo». Los comandos que abren algo (el editor de escritorio, los ajustes…) cierran antes el lanzador para que no estorbe, y el botón de captura espera a que el lanzador se vaya para que no salga en la imagen.
+- **Música en la barra**: un nuevo elemento de la barra muestra la canción que suena (portada, un pequeño ecualizador, título y artista, reproducir/pausa y una fina línea de progreso) en una barra superior o inferior; en una barra lateral, la portada con su progreso como anillo. Solo aparece mientras suena algo, y Ajustes → Barra → Elementos permite moverlo o desactivarlo.
+- **Barra centrada**: Ajustes → Barra → Centrada reúne los elementos de la barra en el centro sobre una isla de cristal suave, como un dock.
+
+## [0.1.68]
+
+### English
+
+- **Star Play**, a new start screen in arcade style: pixel lettering, a sunset over a neon grid, a starfield and a big **PLAY** button. Press PLAY, Enter or Space to go in, or it goes in by itself after a five-second countdown that never starts over. Going in flashes and dissolves into the desktop. It shows over everything until then, and Settings → Appearance → Startup animation turns it off.
+- **Game Over screens** in the same style before shutting down (GAME OVER), restarting (NEW GAME), signing out (PLAYER OUT) and sleeping (PAUSE).
+- **Audio visualizer widget**: shows the sound playing on the PC, whatever app plays it, in six styles: bars, wave, circle, fluid, minimal and pulse (follows the beat). It takes the cover's colour unless you pick another colour, and breathes quietly in silence. The sound is only analysed while a song plays and something shows it.
+- **Neon frame**: a soft light around the windows' area in the playing song's cover colour, brighter on each beat. Settings → Appearance → Neon frame turns it off.
+- **Drip widget**: the liquid takes the colour of the song's cover, and the drips move more naturally: they stretch slowly, faster as they get heavier, let go, then spring back with a small wobble.
+
+### Español
+
+- **Star Play**, una nueva pantalla de inicio estilo arcade: letras pixeladas, un atardecer sobre una cuadrícula neón, un campo de estrellas y un gran botón **PLAY**. Pulsa PLAY, Enter o Espacio para entrar; si no, entra sola tras una cuenta regresiva de cinco segundos que nunca se reinicia. Al entrar hay un destello y se disuelve en el escritorio. Hasta entonces se muestra por encima de todo, y Ajustes → Apariencia → Animación de inicio la desactiva.
+- **Pantallas de Game Over** con el mismo estilo antes de apagar (GAME OVER), reiniciar (NEW GAME), cerrar sesión (PLAYER OUT) y suspender (PAUSE).
+- **Widget visualizador de audio**: muestra el sonido que suena en el PC, lo reproduzca la app que sea, en seis estilos: barras, onda, círculo, fluido, mínimo y pulso (sigue el ritmo). Toma el color de la portada salvo que elijas otro, y respira suavemente en silencio. El sonido solo se analiza mientras suena una canción y algo lo muestra.
+- **Marco neón**: una luz suave alrededor del área de ventanas con el color de la portada de la canción, más intensa en cada golpe. Ajustes → Apariencia → Marco neón lo desactiva.
+- **Widget de goteo**: el líquido toma el color de la portada de la canción y las gotas se mueven de forma más natural: se estiran despacio, más rápido a medida que pesan, se sueltan y vuelven con un pequeño rebote.
+
+## [0.1.67]
+
+### English
+
+- **Wallpaper Engine has priority.** While it runs, Norbanner's desktop no longer paints its own wallpaper (or a still preview of Wallpaper Engine's) over it, so the moving wallpaper shows. Norbanner notices within a few seconds when Wallpaper Engine starts, closes or starts again, without a restart, and its own wallpaper comes back when Wallpaper Engine closes. The shell's colours follow whichever wallpaper shows.
+- **Tilt both ways**: besides the horizontal tilt, widgets can tilt vertically (top or bottom closer), and both combine. The desktop editor and the widget menu offer both, shown live on the widget.
+- **Reset theme colour**: the desktop editor has a button that puts a widget back in the theme's colour, and Settings → Appearance has one that brings back the theme's default colours (source and variant) without touching anything else.
+- **Charger animation**: plugging the charger in or out makes the bar's battery glow for about three seconds (light running up the liquid and the bolt beating in, or the bolt shrinking away), and a small notice in the lower right corner says "Charging · 45 %", "Connected" or "Unplugged". It only happens on a real change.
+
+### Español
+
+- **Wallpaper Engine tiene prioridad.** Mientras se ejecuta, el escritorio de Norbanner ya no pinta su propio fondo (ni una vista previa fija del de Wallpaper Engine) encima, así que se ve el fondo animado. Norbanner nota en pocos segundos cuándo Wallpaper Engine se inicia, se cierra o vuelve a iniciarse, sin reiniciar, y su propio fondo vuelve cuando Wallpaper Engine se cierra. Los colores del shell siguen al fondo que se ve.
+- **Inclinación en los dos ejes**: además de la inclinación horizontal, los widgets pueden inclinarse en vertical (arriba o abajo más cerca), y ambas se combinan. El editor de escritorio y el menú del widget ofrecen las dos, con vista previa en el propio widget.
+- **Restablecer color del tema**: el editor de escritorio tiene un botón que devuelve un widget al color del tema, y Ajustes → Apariencia tiene otro que recupera los colores predeterminados del tema (origen y variante) sin tocar nada más.
+- **Animación del cargador**: al conectar o desconectar el cargador, la batería de la barra se ilumina unos tres segundos (luz que sube por el líquido y el rayo que late, o el rayo que se encoge) y un pequeño aviso en la esquina inferior derecha dice «Cargando · 45 %», «Conectado» o «Desconectado». Solo ocurre con un cambio real.
+
+## [0.1.66]
+
+### English
+
+- Fixed: **Enter or Space opened Windows' Start menu.** Windows' hidden taskbar could keep the keyboard focus with its Start button selected (after a click on the desktop, Win+D, or closing the window in front); those two keys no longer reach it. Every Windows shortcut keeps working.
+- **Notes are kept apart from their widgets**, in `%APPDATA%\Norbanner\notes\notes.json`, and saved as you type: removing a notes widget no longer loses its note. Under each note, a strip of the other kept notes scrolls sideways (mouse wheel): click one to open and edit it there, × deletes it for good, and + starts a new note. The widget's menu has "Open notes folder".
+- Fixed: dragging the music widget sometimes opened the player instead of moving it. A press on a widget now moves it as soon as the pointer moves; a click still opens the player and the controls still work.
+- The **update bubble** has two choices: **Update now** downloads and installs in the background while the bubble shows the download, the installation and any error (with Try again); **Later** puts it off for a few hours without forgetting the update. After updating, the bubble says so.
+
+### Español
+
+- Arreglado: **Enter o Espacio abrían el menú Inicio de Windows.** La barra de tareas oculta de Windows podía quedarse con el foco del teclado y su botón Inicio seleccionado (tras un clic en el escritorio, Win+D o cerrar la ventana de delante); esas dos teclas ya no le llegan. Todos los atajos de Windows siguen funcionando.
+- **Las notas se guardan aparte de sus widgets**, en `%APPDATA%\Norbanner\notes\notes.json`, y se guardan mientras escribes: quitar un widget de notas ya no pierde su nota. Bajo cada nota, una franja con las demás notas guardadas se desplaza de lado (rueda del ratón): un clic abre una para editarla ahí, × la borra para siempre y + empieza una nota nueva. El menú del widget tiene "Abrir carpeta de notas".
+- Arreglado: al arrastrar el widget de música a veces se abría el reproductor en vez de moverse. Ahora, al pulsar sobre un widget, se mueve en cuanto el puntero se desplaza; un clic sigue abriendo el reproductor y los controles siguen funcionando.
+- La **burbuja de actualización** tiene dos opciones: **Actualizar ahora** descarga e instala en segundo plano mientras la burbuja muestra la descarga, la instalación y cualquier error (con Reintentar); **Más tarde** la pospone unas horas sin olvidar la actualización. Tras actualizar, la burbuja lo indica.
+
+## [0.1.65]
+
+### English
+
+- Fixed: **automatic updates stopped reaching installed copies.** Releases without Windows code signing no longer published the updater's `latest.json` and signature, so Norbanner never saw 0.1.64. They are published again whenever the updater signature exists, and this version reaches everyone.
+- Also arriving with this update, from the work merged since 0.1.63:
+  - The bar can sit on any screen edge (left, right, top or bottom), with the dashboard and launcher sides movable.
+  - Windows' own context menu for apps in the launcher, Task Manager from the bar, and running as administrator.
+  - Wallpaper Engine: Norbanner follows its wallpaper for the theme colours, picking them from its colourful pixels, never overwrites it, and no longer makes it pause as if a full-screen app were running.
+  - Sleep works on Modern Standby PCs too.
+  - Fixed the desktop edit toolbar staying on screen after pressing Done, and the window preview panel opening away from its tile on top and bottom bars.
+
+### Español
+
+- Arreglado: **las actualizaciones automáticas dejaron de llegar a los equipos.** Las versiones sin firma de código de Windows ya no publicaban el `latest.json` ni la firma del actualizador, así que Norbanner nunca vio la 0.1.64. Vuelven a publicarse siempre que existe la firma del actualizador, y esta versión llega a todos.
+- Llega también con esta actualización, de lo fusionado desde la 0.1.63:
+  - La barra puede ir en cualquier borde de la pantalla (izquierda, derecha, arriba o abajo), y se pueden mover los lados del panel y del lanzador.
+  - El menú contextual propio de Windows para las apps del lanzador, el Administrador de tareas desde la barra y ejecutar como administrador.
+  - Wallpaper Engine: Norbanner sigue su fondo para los colores del tema, tomándolos de sus píxeles con más color, nunca lo sobrescribe y ya no hace que se pause como si hubiera una app a pantalla completa.
+  - La suspensión funciona también en equipos con Modern Standby.
+  - Arreglado que la barra de edición del escritorio se quedara en pantalla tras pulsar Listo, y que el panel de vistas previas de ventanas se abriera lejos de su icono con la barra arriba o abajo.
+
 ## [0.1.64]
 
 ### English
@@ -92,13 +332,6 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
-- Sleep now uses a Modern Standby-aware Windows path, with a dedicated full-screen transition when the shutdown animation is enabled.
-- Release workflow: unsigned tagged releases can publish the installer without requiring a Tauri updater signing key. Updater metadata is published only for production-signed releases.
-
-### Español
-
-- La suspensión ahora utiliza una ruta de Windows compatible con Modern Standby, con una transición a pantalla completa cuando está activada la animación de apagado.
-- Flujo de publicación: las versiones sin firma pueden publicar el instalador sin exigir una clave de firma del actualizador Tauri. Los metadatos del actualizador solo se publican en versiones firmadas para producción.
 - Fixed: pausing Spotify (or another player) sometimes made its window
   panel lose the player and show the plain window list, because Windows can
   hand its "current" media session to another app (a paused browser tab) as

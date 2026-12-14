@@ -144,6 +144,9 @@ pub struct SystemState {
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,
     pub battery: Option<Battery>,
+    /// The charger was just plugged in (`true`) or out, and when: the
+    /// battery's short animation and notice. Only real changes set it.
+    pub plug: Option<(bool, Instant)>,
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,
@@ -164,6 +167,8 @@ pub struct SystemState {
     pub mic_level: Option<f32>,
     /// The liquid the drip music widgets leave on the desktop.
     pub drip: crate::modules::drip::Liquid,
+    /// Every kept note, also those no widget shows.
+    pub notes: crate::notes::Notes,
     /// The intro or the Game Over, while one fills the screens.
     pub overlay: Option<crate::modules::overlay::Overlay>,
     /// The Wi-Fi panel.
@@ -188,6 +193,12 @@ pub struct SystemState {
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,
+    /// The playing song's cover's liveliest colour: the drip, the audio
+    /// visualizer and the neon frame take it.
+    pub cover_color: Option<norbanner_theme::Color>,
+    /// The sound playing, analysed, while something shows it (an audio
+    /// visualizer or the neon frame).
+    pub spectrum: norbanner_shell::spectrum::Frame,
     /// Claude Code's tokens, for the desktop's Claude widget.
     pub claude: Option<norbanner_shell::claude_usage::Usage>,
     pub apps: Arc<Vec<App>>,
@@ -198,6 +209,11 @@ pub struct SystemState {
     /// A newer Norbanner on GitHub (its version), until the user opens
     /// Settings to install it or closes the bubble.
     pub update: Option<String>,
+    /// Wallpaper Engine runs: its (moving) wallpaper has priority and shows
+    /// through Norbanner's desktop.
+    pub engine: bool,
+    /// How that update is going.
+    pub update_status: crate::modules::update::UpdateStatus,
 }
 
 #[derive(Default)]

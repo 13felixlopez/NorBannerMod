@@ -200,6 +200,17 @@ pub struct Drag {
     pub horizontal: bool,
 }
 
+/// A pinned app being dragged along the bar to a new place.
+#[derive(Clone, Copy, Debug)]
+pub struct PinDrag {
+    /// Its place among the bar's pins, as it moves.
+    pub index: usize,
+    /// Where the press started.
+    pub from: (f32, f32),
+    /// Past the threshold: a drag, not a click.
+    pub moving: bool,
+}
+
 pub struct Screen {
     pub hwnd: HWND,
     pub monitor: isize,
@@ -229,7 +240,7 @@ pub struct Screen {
     /// The panel listing an app's windows, beside its tile.
     pub windows: Drawer,
     /// Which app that panel lists, and the height it opens at.
-    pub window_app: Option<(f32, crate::state::DesktopApp)>,
+    pub window_app: Option<(Rect, crate::state::DesktopApp)>,
     /// The dashboard was opened by a shortcut or click, not hover: it stays
     /// until the pointer has been over it and left.
     pub dashboard_pinned: bool,
@@ -260,6 +271,7 @@ pub struct Screen {
     pub pointer: Option<(f32, f32)>,
     pub pressed: Option<crate::actions::Action>,
     pub drag: Option<Drag>,
+    pub pin_drag: Option<PinDrag>,
     pub dirty: bool,
     transparent: bool,
     activatable: bool,
@@ -291,7 +303,15 @@ pub struct Placements {
 
 impl Screen {
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
-        let width = rect.right - rect.left;
+        // One pixel short on the right edge of the primary monitor only
+        // (the one at the virtual screen's origin). A window covering it
+        // exactly makes Windows report a full-screen app
+        // (SHQueryUserNotificationState), and wallpaper programs such as
+        // Wallpaper Engine pause themselves for that; measured, only the
+        // primary monitor decides it. `rect` itself stays the monitor's for
+        // everything that maps coordinates or reserves space.
+        let primary = rect.left == 0 && rect.top == 0;
+        let width = rect.right - rect.left - i32::from(primary);
         let height = rect.bottom - rect.top;
         // SAFETY: Creates a top-level popup of our registered class; the
         // handle is destroyed in Drop.
@@ -364,6 +384,7 @@ impl Screen {
             pointer: None,
             pressed: None,
             drag: None,
+            pin_drag: None,
             dirty: true,
             transparent: true,
             activatable: false,
@@ -530,7 +551,7 @@ impl Screen {
                 Curve::Emphasized
             };
             self.bar_width
-                .set(bar_target, curve, config.appearance.anim_scale, now);
+                .set(bar_target, curve, config.appearance.anim(), now);
         }
         let bar_w = self.bar_width.value(now).max(border);
         let inner = match config.bar.side {
@@ -805,13 +826,21 @@ impl Screen {
                 let app = self.window_app.as_ref().map(|(_, app)| app);
                 let (ww, wh) = window_list::size(ctx, app);
                 let along = match bar_edge {
-                    // The top of the panel lines up with the tile.
                     Edge::Left | Edge::Right => {
-                        self.window_app.as_ref().map_or(center_along, |(y, _)| *y)
+                        self.window_app
+                            .as_ref()
+                            .map_or(center_along, |(r, _)| r.center().1)
                             - ctx.t.bar_inner * 0.4
                             + wh / 2.0
                     }
-                    Edge::Top | Edge::Bottom => center_along,
+                    // The panel's near edge lines up with the tile.
+                    Edge::Top | Edge::Bottom => {
+                        self.window_app
+                            .as_ref()
+                            .map_or(center_along, |(r, _)| r.center().0)
+                            - ctx.t.bar_inner * 0.4
+                            + ww / 2.0
+                    }
                 };
                 place(
                     inner,
@@ -937,7 +966,11 @@ impl Screen {
             shadow_size: 14.0 * s,
             shadow_alpha: 0.55 * (1.0 - fs),
             // Frosted glass: the blurred wallpaper under the theme's surface.
-            glass: state.backdrop.clone(),
+            glass: if config.appearance.glass() {
+                state.backdrop.clone()
+            } else {
+                None
+            },
             tint: 0.6,
             // A dark surface melts into dark windows and wallpapers: its edge
             // gets a thin line (light themes stand out on their own).
@@ -947,8 +980,25 @@ impl Screen {
                 palette.outline_variant.with_alpha(0.0)
             },
             outline_width: (1.5 * s).max(1.0),
+            neon: norbanner_theme::Color::rgba(0.0, 0.0, 0.0, 0.0),
+            neon_width: 0.0,
+            neon_reach: 0.0,
         };
+        // The neon frame along the whole edge, bubbles included; not where
+        // there is no frame around the windows.
+        let mut blob_scene = blob_scene;
+        if let Some((colour, reach)) = crate::modules::neon::light(config, state)
+            && self.scene.inner.w > 0.0
+        {
+            blob_scene.neon = colour;
+            blob_scene.neon_width = (1.6 * s).max(1.0);
+            blob_scene.neon_reach = reach * s;
+        }
         let placements = self.placements;
+        // The main monitor sits at the virtual screen's origin.
+        let primary = self.rect.left == 0 && self.rect.top == 0;
+        // The area inside the frame, in logical pixels.
+        let scene_inner = self.scene.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
@@ -1039,6 +1089,11 @@ impl Screen {
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app);
             });
+            // The charger's notice, in the lower right corner of the main
+            // screen.
+            if primary {
+                battery::plug_notice(&mut ui, scene_inner, now);
+            }
             // The intro or the Game Over, over everything.
             if let Some(overlay) = state.overlay {
                 let (w, h) = placements.size;

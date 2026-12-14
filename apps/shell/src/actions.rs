@@ -126,6 +126,8 @@ pub enum Action {
     TaskManager,
     /// Opens Settings, which installs the newer version, from its bubble.
     InstallUpdate,
+    /// PLAY on the Star Play start screen.
+    StarPlay,
     /// Puts the update bubble away until a newer version still.
     DismissUpdate,
     FocusWindow(isize),
@@ -141,6 +143,8 @@ pub enum Action {
     SetMode(bool),
     CopyText(String),
     Quit,
+    /// Turns the neon frame around the windows on or off.
+    ToggleNeon,
 }
 
 /// What can be done to the desktop's widgets.
@@ -153,6 +157,16 @@ pub enum Desk {
     Remove(usize),
     /// Starts writing in this notes widget.
     WriteNote(usize),
+    /// Shows this kept note in this notes widget, to go on writing it.
+    OpenNote(usize, u64),
+    /// Starts a new note in this notes widget (the one it showed stays kept).
+    NewNote(usize),
+    /// Deletes a kept note for good.
+    DeleteNote(u64),
+    /// Scrolls a notes widget's strip of kept notes: +1 on, −1 back.
+    ScrollNotes(usize, i32),
+    /// Opens the folder the notes are kept in.
+    NotesFolder,
     /// Picks the widget the editor's inspector shows (`None`: none).
     Select(Option<usize>),
     SetStyle(usize, String),
@@ -161,6 +175,8 @@ pub enum Desk {
     SetBackground(usize, String),
     /// Degrees of tilt.
     SetTilt(usize, i32),
+    /// Degrees of vertical tilt (around the horizontal axis).
+    SetTiltY(usize, i32),
     SetFont(usize, String),
     TogglePart(usize, String),
     /// Back to the style's designed size.

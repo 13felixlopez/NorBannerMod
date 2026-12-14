@@ -9,7 +9,7 @@
 use std::f32::consts::{PI, TAU};
 use std::time::Instant;
 
-use norbanner_config::{WIDGET_STYLES, Widget};
+use norbanner_config::{Config, Side, WIDGET_STYLES, Widget};
 use norbanner_core::{calendar, geom::Rect};
 use norbanner_shell::sysinfo::format_bytes;
 use norbanner_theme::{Color, Palette};
@@ -25,8 +25,15 @@ use crate::{
 };
 
 /// Kinds the toolbar can add, in its order.
-pub const KINDS: [&str; 7] = [
-    "clock", "music", "lyrics", "calendar", "notes", "system", "claude",
+pub const KINDS: [&str; 8] = [
+    "clock",
+    "music",
+    "lyrics",
+    "calendar",
+    "notes",
+    "system",
+    "claude",
+    "visualizer",
 ];
 
 /// Size of an icon's cell on the desktop, in logical pixels.
@@ -149,7 +156,7 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
         w.screen = target as u32;
         let bounds = Rect::new(0.0, 0.0, tw, th);
-        let want = rect_of(&w, bounds);
+        let want = rect_of(&w, bounds, bounds);
         let spot = free_spot(want, bounds, &placed[target]).unwrap_or(want);
         w.x = spot.x / tw;
         w.y = spot.y / th;
@@ -160,12 +167,38 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
 }
 
 /// Where a widget sits on a screen of `bounds`.
-pub fn rect_of(widget: &Widget, bounds: Rect) -> Rect {
-    let w = widget.width.min(bounds.w);
-    let h = widget.height.min(bounds.h);
-    let x = (bounds.x + widget.x * bounds.w).clamp(bounds.x, bounds.right() - w);
-    let y = (bounds.y + widget.y * bounds.h).clamp(bounds.y, bounds.bottom() - h);
+/// Where a widget goes: its place is kept as a fraction of the whole
+/// screen (`bounds`), and it is kept inside `safe`, the part of the screen
+/// the bar and the frame leave free.
+pub fn rect_of(widget: &Widget, bounds: Rect, safe: Rect) -> Rect {
+    let w = widget.width.min(safe.w);
+    let h = widget.height.min(safe.h);
+    let x = (bounds.x + widget.x * bounds.w).clamp(safe.x, (safe.right() - w).max(safe.x));
+    let y = (bounds.y + widget.y * bounds.h).clamp(safe.y, (safe.bottom() - h).max(safe.y));
     Rect::new(x, y, w, h)
+}
+
+/// The part of the screen `bounds` where widgets can go: without the bar,
+/// on whichever edge it is, and the frame on the other edges, with a
+/// little room to breathe. Worked out from the settings, so it holds
+/// whether or not Windows keeps the reserved work area.
+pub fn safe_area(config: &Config, t: &crate::tokens::Tokens, bounds: Rect) -> Rect {
+    let border = config.border.thickness;
+    let bar = if config.bar.persistent {
+        super::bar::width(t.bar_inner, border, t.padding.small)
+    } else {
+        border
+    };
+    let edge = |side: Side| if config.bar.side == side { bar } else { border };
+    let gap = t.padding.small;
+    let (left, top) = (edge(Side::Left) + gap, edge(Side::Top) + gap);
+    let (right, bottom) = (edge(Side::Right) + gap, edge(Side::Bottom) + gap);
+    Rect::new(
+        bounds.x + left,
+        bounds.y + top,
+        (bounds.w - left - right).max(1.0),
+        (bounds.h - top - bottom).max(1.0),
+    )
 }
 
 /// The theme colour a widget is drawn in, and the one on top of it.
@@ -198,7 +231,10 @@ pub fn draw(
     extras: DeskExtras,
 ) -> Vec<(usize, Rect)> {
     let mut placed = Vec::new();
-    if ui.config.desktop.wallpaper {
+    let safe = safe_area(ui.config, ui.t, bounds);
+    // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
+    // drawn over it (its moving picture shows through).
+    if ui.config.desktop.wallpaper && !ui.state.engine {
         wallpaper(ui, bounds);
     }
     let dragging = extras.dragged.is_some();
@@ -289,7 +325,7 @@ pub fn draw(
     let sources: Vec<(Rect, &Widget)> = widgets
         .iter()
         .filter(|w| w.screen == view.screen && w.kind == "music" && w.style == "drip")
-        .map(|w| (rect_of(w, bounds), w))
+        .map(|w| (rect_of(w, bounds, safe), w))
         .collect();
     crate::modules::drip::pool(ui, bounds, view.screen, &sources);
     if view.editing {
@@ -300,7 +336,7 @@ pub fn draw(
         if widget.screen != view.screen {
             continue;
         }
-        let r = rect_of(widget, bounds);
+        let r = rect_of(widget, bounds, safe);
         placed.push((i, r));
         // Each widget in the palette that reads over what is behind it.
         let palette = palette_for(ui, widget, bounds, r, extras.palettes);
@@ -317,7 +353,7 @@ pub fn draw(
             layer: ui.layer,
         };
         // Turned in depth, while editing too: what is seen is what it is.
-        let tilt = w_ui.p.begin_tilt(r, widget.tilt);
+        let tilt = w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y);
         // Paper notes are their own card.
         let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
             // The drip card is its own melting shape.
@@ -334,6 +370,7 @@ pub fn draw(
             "notes" => notes(&mut w_ui, widget, r, inner, i, view),
             "system" => system(&mut w_ui, widget, inner),
             "claude" => claude(&mut w_ui, widget, inner),
+            "visualizer" => visualizer(&mut w_ui, widget, inner),
             _ => {}
         }
         w_ui.p.end_tilt(tilt);
@@ -350,7 +387,7 @@ pub fn draw(
         if let Some(focus) = view.focus
             && let Some(widget) = widgets.get(focus).filter(|w| w.screen == view.screen)
         {
-            inspector(ui, bounds, focus, widget, rect_of(widget, bounds));
+            inspector(ui, bounds, focus, widget, rect_of(widget, bounds, safe));
         }
     }
     placed
@@ -1682,6 +1719,11 @@ fn music_drip(ui: &mut Ui, widget: &Widget, card: Rect) {
     let t = *ui.t;
     let p = *ui.pal;
     let (main, on_main, _) = accent(ui, widget);
+    let main = if widget.color == "primary" {
+        ui.state.cover_color.unwrap_or(main)
+    } else {
+        main
+    };
     let body = crate::modules::drip::body(ui, widget, card, main);
     let track = ui.state.media.clone();
     let track = track.as_ref();
@@ -2863,11 +2905,26 @@ fn month(ui: &mut Ui, widget: &Widget, r: Rect) {
 /// Notes in their style: paper (a band and the text), list (a ruled card
 /// with a title and dotted items), sticky (a sticky note held by tape) or
 /// terminal (a prompt in monospace). A click starts writing.
+/// Width of a kept note's card in a notes widget's strip, and the gap
+/// between cards.
+pub const NOTE_CHIP: f32 = 104.0;
+pub const NOTE_GAP: f32 = 6.0;
+/// Height of that strip, with its divider.
+const NOTE_STRIP: f32 = 40.0;
+
 fn notes(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect, index: usize, view: DeskView) {
     let writing = view.note == Some(index);
     if !view.editing {
         ui.click(card, Action::Desk(Desk::WriteNote(index)));
     }
+    // Below the note: the other kept notes, to open one, and a new one.
+    let strip = (!view.editing && r.h > 110.0)
+        .then(|| Rect::new(r.x, r.bottom() - NOTE_STRIP + 8.0, r.w, NOTE_STRIP - 8.0));
+    let r = if strip.is_some() {
+        Rect::new(r.x, r.y, r.w, r.h - NOTE_STRIP)
+    } else {
+        r
+    };
     let empty = widget.text.is_empty() && !writing;
     let mut shown = widget.text.clone();
     if writing && view.caret {
@@ -2878,6 +2935,146 @@ fn notes(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect, index: usize, view: 
         "sticky" => notes_sticky(ui, widget, card, r, &shown, empty),
         "terminal" => notes_terminal(ui, widget, r, &shown, empty),
         _ => notes_paper(ui, widget, r, &shown, empty),
+    }
+    if let Some(strip) = strip {
+        note_strip(ui, widget, strip, index);
+    }
+}
+
+/// The strip of kept notes under a note: a button for a new note, then
+/// the others as cards that scroll sideways (the wheel). A card opens its
+/// note here; its × deletes it for good.
+fn note_strip(ui: &mut Ui, widget: &Widget, strip: Rect, index: usize) {
+    let light = matches!(widget.style.as_str(), "list" | "sticky");
+    let ink = if light {
+        Color::rgba(0.22, 0.17, 0.12, 1.0)
+    } else {
+        ui.pal.on_surface
+    };
+    let (main, _, _) = accent(ui, widget);
+    let h = strip.h;
+    let radius = h * 0.3;
+    ui.p.rect(
+        Rect::new(strip.x, strip.y - 5.0, strip.w, 1.0),
+        0.5,
+        ink.with_alpha(0.12),
+    );
+    ui.scroll(strip, Action::Desk(Desk::ScrollNotes(index, 0)));
+    let plus = Rect::new(strip.x, strip.y, h, h);
+    ui.p.rect(plus, radius, main.with_alpha(0.2));
+    ui.button(plus, radius, ink, Action::Desk(Desk::NewNote(index)));
+    let (px, py) = plus.center();
+    ui.p.icon(
+        icons::ADD,
+        px,
+        py,
+        h * 0.6,
+        0.0,
+        if light { ink } else { main },
+    );
+    let lane = Rect::new(
+        plus.right() + NOTE_GAP,
+        strip.y,
+        strip.right() - plus.right() - NOTE_GAP,
+        h,
+    );
+    let others: Vec<&crate::notes::Note> = ui
+        .state
+        .notes
+        .list
+        .iter()
+        .filter(|n| n.id != widget.note)
+        .collect();
+    if others.is_empty() {
+        ui.p.text(
+            crate::strings::word("notes_none"),
+            lane,
+            TextStyle::new(h * 0.36),
+            ink.with_alpha(0.45),
+        );
+        return;
+    }
+    let total = others.len() as f32 * (NOTE_CHIP + NOTE_GAP) - NOTE_GAP;
+    let reach = (total - lane.w).max(0.0);
+    let offset = ui
+        .state
+        .notes
+        .scroll
+        .get(&index)
+        .copied()
+        .unwrap_or(0.0)
+        .min(reach);
+    ui.p.clip(lane);
+    for (k, note) in others.iter().enumerate() {
+        let chip = Rect::new(
+            lane.x + k as f32 * (NOTE_CHIP + NOTE_GAP) - offset,
+            lane.y,
+            NOTE_CHIP,
+            h,
+        );
+        let left = chip.x.max(lane.x);
+        let right = chip.right().min(lane.right());
+        if right <= left {
+            continue;
+        }
+        let shown = Rect::new(left, chip.y, right - left, h);
+        let hovered = ui.hovered(shown);
+        ui.p.rect(
+            chip,
+            radius,
+            ink.with_alpha(if hovered { 0.14 } else { 0.08 }),
+        );
+        ui.click(shown, Action::Desk(Desk::OpenNote(index, note.id)));
+        let room = if hovered { h * 0.75 } else { h * 0.3 };
+        ui.p.text(
+            &crate::notes::title(&note.text),
+            Rect::new(chip.x + h * 0.3, chip.y, chip.w - h * 0.3 - room, h),
+            TextStyle::new(h * 0.36).weight(500.0),
+            ink.with_alpha(0.85),
+        );
+        if hovered {
+            let side = h * 0.5;
+            let close = Rect::new(
+                chip.right() - side - h * 0.2,
+                chip.y + (h - side) / 2.0,
+                side,
+                side,
+            );
+            if close.x >= lane.x && close.right() <= lane.right() {
+                ui.icon_button(
+                    close,
+                    icons::CLOSE,
+                    side * 0.75,
+                    0.0,
+                    None,
+                    ink,
+                    Action::Desk(Desk::DeleteNote(note.id)),
+                );
+            }
+        }
+    }
+    ui.p.unclip();
+    // Hints that there is more to either side.
+    let fade = ink.with_alpha(0.5);
+    if offset > 0.5 {
+        ui.p.icon(
+            icons::CHEVRON_LEFT,
+            lane.x + 6.0,
+            lane.y + h / 2.0,
+            h * 0.5,
+            0.0,
+            fade,
+        );
+    }
+    if offset < reach - 0.5 {
+        ui.p.icon(
+            icons::CHEVRON_RIGHT,
+            lane.right() - 6.0,
+            lane.y + h / 2.0,
+            h * 0.5,
+            0.0,
+            fade,
+        );
     }
 }
 
@@ -3087,6 +3284,190 @@ fn notes_terminal(ui: &mut Ui, widget: &Widget, r: Rect, shown: &str, empty: boo
 
 // ---- system --------------------------------------------------------------
 
+/// How loud the spectrum is at `u` (0–1, low to high), between bands.
+fn band_at(bands: &[f32], u: f32) -> f32 {
+    let x = u.clamp(0.0, 1.0) * (bands.len() - 1) as f32;
+    let i = x.floor() as usize;
+    let j = (i + 1).min(bands.len() - 1);
+    bands[i] + (bands[j] - bands[i]) * (x - i as f32)
+}
+
+/// The audio visualizer: the sound playing (whatever plays it) as bars,
+/// a wave, a ring, liquid, a few pills or a pulse. In the cover's colour
+/// unless the user picked another; it breathes quietly in silence.
+fn visualizer(ui: &mut Ui, widget: &Widget, r: Rect) {
+    let sound = ui.state.spectrum;
+    let clock = anim_time(ui.now);
+    let (picked, _, _) = accent(ui, widget);
+    let main = if widget.color == "primary" {
+        ui.state.cover_color.unwrap_or(picked)
+    } else {
+        picked
+    };
+    let light = main.mix(Color::rgba(1.0, 1.0, 1.0, 1.0), 0.35);
+    let quiet = sound.level < 0.01;
+    let level = |u: f32| -> f32 {
+        let idle = if quiet {
+            0.05 + 0.035 * (clock * 1.7 + u * 9.0).sin()
+        } else {
+            0.0
+        };
+        band_at(&sound.bands, u).max(idle).clamp(0.0, 1.0)
+    };
+    let (cx, cy) = r.center();
+    let side = r.w.min(r.h);
+    match widget.style.as_str() {
+        "wave" => {
+            let n = sound.wave.len();
+            let peak = sound.wave.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let gain = 1.0 / peak.max(0.25);
+            let amp = r.h * 0.42;
+            let points: Vec<(f32, f32)> = (0..n)
+                .map(|i| {
+                    let u = i as f32 / (n - 1) as f32;
+                    let edge = (u * PI).sin();
+                    let s = if quiet {
+                        0.06 * (u * TAU * 2.0 + clock * 2.0).sin()
+                    } else {
+                        sound.wave[i] * gain
+                    };
+                    (r.x + r.w * u, cy - s * amp * edge)
+                })
+                .collect();
+            let echo: Vec<(f32, f32)> = points
+                .iter()
+                .map(|&(x, y)| (x, cy + (cy - y) * 0.5))
+                .collect();
+            ui.p.polyline(&echo, 1.4, main.with_alpha(0.35));
+            ui.p.polyline(&points, 7.0, main.with_alpha(0.18));
+            ui.p.polyline(&points, 2.2, light);
+        }
+        "circle" => {
+            let base = side * 0.26 * (1.0 + sound.beat * 0.08);
+            let reach = side * 0.22;
+            let n = 72;
+            let width = (TAU * base / n as f32 * 0.55).max(1.5);
+            ui.p.radial(
+                cx,
+                cy,
+                base,
+                &[
+                    (0.0, main.with_alpha(0.2 + 0.3 * sound.beat)),
+                    (1.0, main.with_alpha(0.0)),
+                ],
+            );
+            for i in 0..n {
+                let u = i as f32 / n as f32;
+                // Mirrored: the low end at the top, the highs meet below.
+                let at = if u < 0.5 { u * 2.0 } else { (1.0 - u) * 2.0 };
+                let v = level(at);
+                let a = -PI / 2.0 + u * TAU;
+                let (c, s) = (a.cos(), a.sin());
+                let far = base + 2.0 + v * reach;
+                ui.p.line(
+                    (cx + c * base, cy + s * base),
+                    (cx + c * far, cy + s * far),
+                    width,
+                    main.mix(light, v),
+                );
+            }
+            ui.p.outline(
+                Rect::new(cx - base, cy - base, base * 2.0, base * 2.0),
+                base,
+                1.5,
+                light.with_alpha(0.6),
+            );
+        }
+        "fluid" => {
+            let layers = [
+                (main, 0.5, 0.0),
+                (light, 0.35, 1.7),
+                (ui.pal.tertiary.mix(main, 0.5), 0.28, 3.1),
+            ];
+            for (k, (colour, alpha, phase)) in layers.into_iter().enumerate() {
+                let k = k as f32;
+                let steps = 40;
+                let mut points: Vec<(f32, f32)> = (0..=steps)
+                    .map(|i| {
+                        let u = i as f32 / steps as f32;
+                        let swell =
+                            (u * TAU * (1.2 + k * 0.4) + clock * (0.9 + k * 0.35) + phase).sin();
+                        let h = r.h
+                            * (0.16 + 0.5 * level(u) + 0.07 * swell + 0.08 * sound.beat)
+                            * (1.0 - k * 0.18);
+                        (r.x + r.w * u, r.bottom() - h.max(4.0))
+                    })
+                    .collect();
+                points.push((r.right(), r.bottom()));
+                points.push((r.x, r.bottom()));
+                ui.p.shape(
+                    &points,
+                    colour.with_alpha(alpha),
+                    colour.with_alpha(alpha * 0.15),
+                    None,
+                );
+            }
+        }
+        "minimal" => {
+            let n = 5;
+            let bw = (r.h * 0.13).clamp(5.0, 14.0);
+            let gap = bw * 0.8;
+            let total = n as f32 * bw + (n - 1) as f32 * gap;
+            for i in 0..n {
+                let v = level((i as f32 + 0.5) / n as f32 * 0.8);
+                let h = (bw + v * r.h * 0.8).min(r.h);
+                let x = cx - total / 2.0 + i as f32 * (bw + gap);
+                ui.p.rect(
+                    Rect::new(x, cy - h / 2.0, bw, h),
+                    bw / 2.0,
+                    main.mix(light, v),
+                );
+            }
+        }
+        "pulse" => {
+            let base = side * 0.17;
+            let beat = sound.beat;
+            ui.p.radial(
+                cx,
+                cy,
+                side * 0.5 * (0.7 + 0.3 * beat),
+                &[
+                    (0.0, main.with_alpha(0.35 + 0.3 * beat)),
+                    (1.0, main.with_alpha(0.0)),
+                ],
+            );
+            for k in 0..3 {
+                let phase = (clock * 0.8 + k as f32 / 3.0).fract();
+                let radius = base + phase * side * 0.32;
+                ui.p.outline(
+                    Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0),
+                    radius,
+                    1.5,
+                    light.with_alpha((1.0 - phase) * (0.2 + 0.5 * sound.level)),
+                );
+            }
+            ui.p.circle(cx, cy, base * (1.0 + 0.35 * beat), light);
+            ui.p.circle(cx, cy, base * 0.55 * (1.0 + 0.2 * beat), main);
+        }
+        _ => {
+            let n = ((r.w / 11.0) as usize).clamp(12, 40);
+            let slot = r.w / n as f32;
+            let bw = (slot * 0.62).max(2.0);
+            for i in 0..n {
+                let v = level((i as f32 + 0.5) / n as f32);
+                let h = (v * r.h).max(bw.min(6.0));
+                let x = r.x + slot * i as f32 + (slot - bw) / 2.0;
+                ui.p.rect_vgradient(
+                    Rect::new(x, r.bottom() - h, bw, h),
+                    bw / 2.0,
+                    light,
+                    main.with_alpha(0.55),
+                );
+            }
+        }
+    }
+}
+
 fn system(ui: &mut Ui, widget: &Widget, r: Rect) {
     let t = *ui.t;
     let p = *ui.pal;
@@ -3188,16 +3569,76 @@ fn system(ui: &mut Ui, widget: &Widget, r: Rect) {
 // ---- edit mode -----------------------------------------------------------
 
 fn grid(ui: &mut Ui, bounds: Rect) {
+    // Thousands of dots each frame made editing stutter: they are drawn
+    // once into a picture (at the screen's real pixels) and that is shown.
     let dot = ui.pal.on_surface.with_alpha(0.12);
-    let step = GRID * 4.0;
-    let mut y = bounds.y + step;
-    while y < bounds.bottom() {
-        let mut x = bounds.x + step;
-        while x < bounds.right() {
-            ui.p.circle(x, y, 1.2, dot);
+    let scale = ui.p.dpi_scale();
+    let (w, h) = (
+        (bounds.w * scale).ceil() as u32,
+        (bounds.h * scale).ceil() as u32,
+    );
+    let name = format!("edit-grid:{w}x{h}:{}:{scale}", dot.hex());
+    let image = GRID_PICTURE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        match cell.as_ref() {
+            Some((made, image)) if *made == name => image.clone(),
+            _ => {
+                let image = std::sync::Arc::new(grid_picture(w, h, scale, dot));
+                *cell = Some((name.clone(), image.clone()));
+                image
+            }
+        }
+    });
+    ui.p.image(state::image_key(&name), &image, bounds, 0.0);
+}
+
+thread_local! {
+    /// The editor's grid as a picture, and what it was made for.
+    static GRID_PICTURE: std::cell::RefCell<Option<(String, std::sync::Arc<norbanner_shell::icons::IconImage>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The editor's dots, `w`×`h` pixels at `scale`, in `dot`'s colour.
+fn grid_picture(w: u32, h: u32, scale: f32, dot: Color) -> norbanner_shell::icons::IconImage {
+    let mut bgra = vec![0u8; w as usize * h as usize * 4];
+    let step = GRID * 4.0 * scale;
+    let radius = 1.2 * scale;
+    let mut y = step;
+    while y < h as f32 {
+        let mut x = step;
+        while x < w as f32 {
+            let (x0, x1) = (
+                (x - radius - 1.0).max(0.0) as u32,
+                ((x + radius + 1.0) as u32).min(w),
+            );
+            let (y0, y1) = (
+                (y - radius - 1.0).max(0.0) as u32,
+                ((y + radius + 1.0) as u32).min(h),
+            );
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let d = ((px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2)).sqrt();
+                    let cover = (radius + 0.5 - d).clamp(0.0, 1.0);
+                    if cover <= 0.0 {
+                        continue;
+                    }
+                    let a = dot.a * cover;
+                    let o = (py as usize * w as usize + px as usize) * 4;
+                    // Premultiplied.
+                    bgra[o] = (dot.b * a * 255.0) as u8;
+                    bgra[o + 1] = (dot.g * a * 255.0) as u8;
+                    bgra[o + 2] = (dot.r * a * 255.0) as u8;
+                    bgra[o + 3] = (a * 255.0) as u8;
+                }
+            }
             x += step;
         }
         y += step;
+    }
+    norbanner_shell::icons::IconImage {
+        width: w,
+        height: h,
+        bgra,
     }
 }
 
@@ -3392,6 +3833,7 @@ fn kind_title(kind: &str) -> (String, char) {
         "notes" => (s.w_notes.into(), icons::CONTENT_PASTE),
         "system" => (s.w_system.into(), icons::MEMORY),
         "claude" => ("Claude".into(), icons::TERMINAL),
+        "visualizer" => (crate::strings::word("visualizer").into(), icons::GRAPHIC_EQ),
         _ => (kind.into(), icons::APPS),
     }
 }
@@ -3499,7 +3941,37 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
             ui.click(r, Action::Desk(Desk::SetColor(index, key)));
             cx += dot + 7.0;
         }
-        y += dot + 18.0;
+        y += dot + 12.0;
+        // Back to the theme's own colour, whatever was picked.
+        let reset = Rect::new(x + pad, y, inner_w, 32.0);
+        let themed = widget.color == "primary";
+        ui.p.rect(
+            reset,
+            16.0,
+            p.secondary_container
+                .with_alpha(if themed { 0.5 } else { 1.0 }),
+        );
+        ui.button(
+            reset,
+            16.0,
+            p.on_secondary_container,
+            Action::Desk(Desk::SetColor(index, "primary".into())),
+        );
+        ui.p.icon(
+            icons::PALETTE,
+            reset.x + 20.0,
+            reset.y + 16.0,
+            18.0,
+            0.0,
+            p.on_secondary_container,
+        );
+        ui.p.text(
+            word("color_reset"),
+            Rect::new(reset.x + 38.0, reset.y, reset.w - 46.0, reset.h),
+            TextStyle::new(13.0).weight(600.0),
+            p.on_secondary_container,
+        );
+        y += 32.0 + 18.0;
         // Background.
         y = section(ui, x + pad, y, word("menu_background"));
         let items = ["glass", "liquid", "solid", "none"]
@@ -3514,8 +3986,8 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
             })
             .collect();
         y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        // Tilt, shown on the widget as it is chosen.
-        y = section(ui, x + pad, y, word("menu_tilt"));
+        // Tilt, both ways and together, shown on the widget as chosen.
+        y = section(ui, x + pad, y, word("menu_tilt_x"));
         let items = [-26, -14, 0, 14, 26]
             .iter()
             .map(|d| {
@@ -3523,6 +3995,19 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
                     format!("{d}°"),
                     (widget.tilt - *d as f32).abs() < 0.5,
                     Action::Desk(Desk::SetTilt(index, *d)),
+                    String::new(),
+                )
+            })
+            .collect();
+        y = chips(ui, x + pad, y, inner_w, items) + 14.0;
+        y = section(ui, x + pad, y, word("menu_tilt_y"));
+        let items = [-22, -12, 0, 12, 22]
+            .iter()
+            .map(|d| {
+                (
+                    format!("{d}°"),
+                    (widget.tilt_y - *d as f32).abs() < 0.5,
+                    Action::Desk(Desk::SetTiltY(index, *d)),
                     String::new(),
                 )
             })
@@ -3609,7 +4094,7 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
 fn toolbar(ui: &mut Ui, bounds: Rect, screen: u32) {
     let p = *ui.pal;
     let s = text();
-    let kinds: [(&str, char); 7] = [
+    let kinds: [(&str, char); 8] = [
         (s.w_clock, icons::SCHEDULE),
         (s.w_music, icons::MUSIC_NOTE),
         (crate::strings::word("lyrics"), icons::CHAT),
@@ -3617,6 +4102,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, screen: u32) {
         (s.w_notes, icons::CONTENT_PASTE),
         (s.w_system, icons::MEMORY),
         ("Claude", icons::TERMINAL),
+        (crate::strings::word("visualizer"), icons::GRAPHIC_EQ),
     ];
     let style = TextStyle::new(13.0).weight(600.0);
     let chip_h = 40.0;
@@ -3872,7 +4358,7 @@ mod tests {
         ];
         let fitted = fit_layout(&widgets, &from, &to);
         let bounds = Rect::new(0.0, 0.0, 1280.0, 720.0);
-        let rects: Vec<Rect> = fitted.iter().map(|w| rect_of(w, bounds)).collect();
+        let rects: Vec<Rect> = fitted.iter().map(|w| rect_of(w, bounds, bounds)).collect();
         for (i, (w, r)) in fitted.iter().zip(&rects).enumerate() {
             // All on the one screen, inside it, smaller than before.
             assert_eq!(w.screen, 0);
@@ -3918,8 +4404,42 @@ mod tests {
             height: 200.0,
             ..Widget::default()
         };
-        let r = rect_of(&widget, bounds);
+        let r = rect_of(&widget, bounds, bounds);
         assert!(r.right() <= 1000.0 && r.bottom() <= 600.0);
         assert_eq!((r.w, r.h), (300.0, 200.0));
+    }
+
+    #[test]
+    fn widgets_stay_clear_of_the_bar_on_any_edge() {
+        let bounds = Rect::new(0.0, 0.0, 1366.0, 768.0);
+        // Placed hard against every corner.
+        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            let mut config = Config::default();
+            config.bar.side = side;
+            config.bar.persistent = true;
+            let t = crate::tokens::Tokens::for_scale(&config, 1.0);
+            let safe = safe_area(&config, &t, bounds);
+            let bar =
+                crate::modules::bar::width(t.bar_inner, config.border.thickness, t.padding.small);
+            for (x, y) in corners {
+                let widget = Widget {
+                    x,
+                    y,
+                    width: 200.0,
+                    height: 120.0,
+                    ..Widget::default()
+                };
+                let r = rect_of(&widget, bounds, safe);
+                match side {
+                    Side::Left => assert!(r.x >= bar),
+                    Side::Right => assert!(r.right() <= bounds.w - bar),
+                    Side::Top => assert!(r.y >= bar),
+                    Side::Bottom => assert!(r.bottom() <= bounds.h - bar),
+                }
+                assert!(r.x >= safe.x && r.right() <= safe.right());
+                assert!(r.y >= safe.y && r.bottom() <= safe.bottom());
+            }
+        }
     }
 }

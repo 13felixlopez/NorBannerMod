@@ -15,6 +15,7 @@
   "sourceAccent": "Windows एक्सेंट",
   "sourceCustom": "कस्टम",
   "customColour": "रंग",
+  "resetThemeColour": "थीम का रंग रीसेट करें",
   "mode": "मोड",
   "modeDark": "गहरा",
   "modeLight": "हल्का",
@@ -52,6 +53,8 @@
   "barSideTop": "ऊपर",
   "barSideBottom": "नीचे",
   "side": "ओर",
+  "barCentered": "बीच में",
+  "barCenteredHint": "बार के आइटम को बीच में एक नरम काँच के द्वीप पर इकट्ठा करता है, डॉक की तरह।",
   "barEntries": "आइटम",
   "entryNames": {
     "logo": "लोगो (लॉन्चर खोलता है)",
@@ -60,6 +63,7 @@
     "activeWindow": "सक्रिय विंडो",
     "tray": "छिपे आइकन",
     "weather": "मौसम",
+    "music": "संगीत",
     "clock": "घड़ी",
     "statusIcons": "स्थिति आइकन",
     "power": "पावर"
@@ -225,5 +229,12 @@
   "startupAnimation": "शुरुआती एनिमेशन",
   "startupAnimationHint": "Norbanner शुरू होते समय रोशनी के उल्कापिंड लोगो की ओर गिरते हैं।",
   "shutdownAnimation": "बंद होने का एनिमेशन",
-  "shutdownAnimationHint": "कंप्यूटर बंद होने से पहले पूरी स्क्रीन पर \"Game Over\"।"
+  "shutdownAnimationHint": "कंप्यूटर बंद होने से पहले पूरी स्क्रीन पर \"Game Over\"।",
+  "performance": "प्रदर्शन",
+  "performanceHint": "अधिकतम प्रदर्शन: कम फ़्रेम, छोटे एनिमेशन, बिना काँच के पैनल और कोई नियॉन फ़्रेम नहीं। विज़ुअल: सभी इफ़ेक्ट सबसे सहज गति से।",
+  "performanceMax": "अधिकतम प्रदर्शन",
+  "performanceBalanced": "संतुलित",
+  "performanceVisual": "विज़ुअल",
+  "neonFrame": "नियॉन फ़्रेम",
+  "neonFrameHint": "चल रहे गाने के कवर के रंग में विंडो के चारों ओर हल्की रोशनी, संगीत की ताल पर।"
 }

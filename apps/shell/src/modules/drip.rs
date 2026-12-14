@@ -134,6 +134,9 @@ const SPOTS: [(f32, f32, f32); 5] = [
     (0.8, 0.075, 0.15),
 ];
 
+/// Share of a drip's cycle spent gathering before its drop lets go.
+const RELEASE: f32 = 0.86;
+
 /// Where the card's body ends; the drips hang under it.
 fn body_bottom(r: Rect) -> f32 {
     r.y + r.h * 0.76
@@ -151,18 +154,24 @@ fn drips(widget: &Widget, r: Rect, clock: f32) -> Vec<Drip> {
             let u = (clock / p + rnd(i, 2)).fract();
             let long = (r.h * longest).min(room);
             let short = long * 0.45;
-            // Swells slowly as the drop gathers, springs back as it leaves.
-            let grow = if u < 0.9 {
-                smooth(u / 0.9)
+            // Thick liquid: it stretches slowly, faster as its weight
+            // wins, lets go, then springs back with a small wobble.
+            let grow = if u < RELEASE {
+                (u / RELEASE).powf(1.8)
             } else {
-                1.0 - smooth((u - 0.9) / 0.1)
+                let v = (u - RELEASE) / (1.0 - RELEASE);
+                (1.0 - smooth(v * 1.4)) + 0.14 * (v * 3.0 * PI).sin() * (1.0 - v)
             };
             Drip {
                 x: r.x + r.w * across,
                 half: r.w * half,
                 len: short + (long - short) * grow,
                 tip: base + long,
-                since: if u >= 0.9 { u - 0.9 } else { u + 0.1 } * p,
+                since: if u >= RELEASE {
+                    u - RELEASE
+                } else {
+                    u + (1.0 - RELEASE)
+                } * p,
             }
         })
         .collect()
@@ -280,7 +289,7 @@ fn tear(x: f32, y: f32, size: f32, speed: f32) -> Vec<(f32, f32)> {
 pub fn pool(ui: &mut Ui, bounds: Rect, screen: u32, sources: &[(Rect, &Widget)]) {
     let level = ui.state.drip.level(screen);
     let clock = ui.state.drip.clock;
-    let main = ui.pal.primary;
+    let main = ui.state.cover_color.unwrap_or(ui.pal.primary);
     let white = |a: f32| Color::rgba(1.0, 1.0, 1.0, a);
     let playing = ui.state.media.as_ref().is_some_and(|t| t.playing);
 

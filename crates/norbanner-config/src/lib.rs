@@ -180,11 +180,18 @@ section!(
         font: FontConfig = FontConfig::default(),
         /// Multiplies every animation duration; 0 turns animations off.
         anim_scale: f32 = 1.0,
-        /// Meteors of light falling into Norbanner's logo while the shell
-        /// starts.
+        /// Star Play, the arcade start screen, while the shell starts.
         startup_animation: bool = true,
-        /// "Game Over" on the whole screen before shutdown or sleep.
+        /// The "Game Over" screens before shutting down, restarting,
+        /// signing out or sleeping.
         shutdown_animation: bool = true,
+        /// A soft neon light around the windows' area, in the playing
+        /// song's cover colour, beating with the music.
+        neon_frame: bool = true,
+        /// How hard the shell works for its looks: `max` (performance
+        /// first), `balanced` or `visual` (looks first). See
+        /// `Appearance::performance`.
+        performance: String = "balanced".into(),
         transparency: Transparency = Transparency::default(),
     }
 );
@@ -242,6 +249,9 @@ section!(
     Bar {
         /// The edge it sits on: left (the default), right, top or bottom.
         side: Side = Side::Left,
+        /// Its items gathered in the middle on a soft glass island (as a
+        /// dock) instead of spread along the edge.
+        centered: bool = false,
         /// Always shown and reserved; otherwise it slides out on hover.
         persistent: bool = true,
         /// An image file for the logo at the top (PNG with transparency
@@ -255,6 +265,8 @@ section!(
             ("spacer", true),
             ("activeWindow", true),
             ("spacer", true),
+            // The song playing: its cover, title, play/pause and progress.
+            ("music", true),
             ("tray", true),
             // Off until switched on: it looks the weather up by the
             // machine's address.
@@ -393,6 +405,9 @@ section!(
         height: f32 = 160.0,
         /// The text of a `notes` widget.
         text: String = String::new(),
+        /// Which kept note a `notes` widget shows (the shell keeps every
+        /// note apart from the widgets, in `notes\notes.json`); 0 = none yet.
+        note: u64 = 0,
         /// The pieces it shows (see `WIDGET_PARTS`); empty shows its defaults.
         parts: Vec<String> = Vec::new(),
         /// The font of its main text (a clock's time): empty is the
@@ -401,11 +416,72 @@ section!(
         /// Turned in depth, in degrees: positive brings its left side
         /// closer and sends the right side back; 0 is flat.
         tilt: f32 = 0.0,
+        /// Turned in depth around the horizontal axis, in degrees: positive
+        /// brings its top closer and sends the bottom back. Combines with
+        /// `tilt`.
+        tilt_y: f32 = 0.0,
         /// How fast a `drip` music widget drips and fills the desktop:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
     }
 );
+
+/// How hard the shell works for its looks (`appearance.performance`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Performance {
+    /// Fewer frames, shorter animations, no glass blur and no neon frame.
+    Max,
+    Balanced,
+    /// Every effect, at the smoothest rate.
+    Visual,
+}
+
+impl Appearance {
+    #[must_use]
+    pub fn performance(&self) -> Performance {
+        match self.performance.as_str() {
+            "max" => Performance::Max,
+            "visual" => Performance::Visual,
+            _ => Performance::Balanced,
+        }
+    }
+
+    /// The animation durations' multiplier, the profile's included: the
+    /// performance profile shortens them.
+    #[must_use]
+    pub fn anim(&self) -> f32 {
+        match self.performance() {
+            Performance::Max => self.anim_scale * 0.6,
+            _ => self.anim_scale,
+        }
+    }
+
+    /// Milliseconds between frames of the desktop's moving widgets;
+    /// `smooth` for the ones that move every frame (Beautiful lyrics).
+    #[must_use]
+    pub fn frame_ms(&self, smooth: bool) -> u32 {
+        match (self.performance(), smooth) {
+            (Performance::Max, true) => 33,
+            (Performance::Max, false) => 50,
+            (Performance::Balanced, true) | (Performance::Visual, _) => 16,
+            (Performance::Balanced, false) => 33,
+        }
+    }
+
+    /// Whether the neon frame shows (on, and not in the performance
+    /// profile).
+    #[must_use]
+    pub fn neon(&self) -> bool {
+        self.neon_frame && self.performance() != Performance::Max
+    }
+
+    /// Whether panels are frosted glass (the blurred wallpaper under them);
+    /// the performance profile draws them plain.
+    #[must_use]
+    pub fn glass(&self) -> bool {
+        self.performance() != Performance::Max
+    }
+}
 
 /// Fonts a widget's main text can use besides the theme's (Windows ships
 /// them all).
@@ -454,6 +530,10 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
     ("calendar", &["month"]),
     ("notes", &["paper", "list", "sticky", "terminal"]),
     ("system", &["rings", "bars"]),
+    (
+        "visualizer",
+        &["bars", "wave", "circle", "fluid", "minimal", "pulse"],
+    ),
 ];
 
 /// Pieces each widget kind can show or hide, and whether each shows by
@@ -548,6 +628,8 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("system", _) => (270.0, 130.0),
         ("claude", "chart") => (270.0, 200.0),
         ("claude", _) => (270.0, 160.0),
+        ("visualizer", "circle" | "pulse") => (150.0, 150.0),
+        ("visualizer", _) => (160.0, 70.0),
         _ => (120.0, 80.0),
     }
 }
@@ -589,6 +671,9 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("system", _) => (330.0, 150.0),
         ("claude", "chart") => (330.0, 230.0),
         ("claude", _) => (330.0, 180.0),
+        ("visualizer", "circle" | "pulse") => (240.0, 240.0),
+        ("visualizer", "minimal") => (220.0, 100.0),
+        ("visualizer", _) => (380.0, 160.0),
         _ => (240.0, 160.0),
     }
 }
@@ -725,6 +810,21 @@ impl Config {
                 Entry {
                     id: "weather".to_string(),
                     enabled: false,
+                },
+            );
+        }
+        // The bar's music item, new: before the tray (or the weather, or
+        // the clock), on, since it only shows while something plays.
+        if !self.bar.entries.iter().any(|e| e.id == "music") {
+            let at = ["tray", "weather", "clock"]
+                .iter()
+                .find_map(|id| self.bar.entries.iter().position(|e| e.id == *id))
+                .unwrap_or(self.bar.entries.len());
+            self.bar.entries.insert(
+                at,
+                Entry {
+                    id: "music".to_string(),
+                    enabled: true,
                 },
             );
         }
@@ -946,7 +1046,7 @@ mod tests {
         assert_eq!(config.border.rounding, 25.0);
         assert!(config.bar.clock.show_date);
         assert!(config.bar.clock.show_icon);
-        assert_eq!(config.bar.entries.len(), 10);
+        assert_eq!(config.bar.entries.len(), 11);
         Ok(())
     }
 
@@ -957,12 +1057,13 @@ mod tests {
         )?;
         let mut config = config.sanitized();
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["logo", "weather", "clock", "power"]);
-        assert!(!config.bar.entries[1].enabled);
+        assert_eq!(ids, ["logo", "music", "weather", "clock", "power"]);
+        assert!(config.bar.entries[1].enabled);
+        assert!(!config.bar.entries[2].enabled);
         // Once there, it stays where the user put it.
-        config.bar.entries.swap(1, 0);
+        config.bar.entries.swap(2, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 4);
+        assert_eq!(config.bar.entries.len(), 5);
         assert_eq!(config.bar.entries[0].id, "weather");
         Ok(())
     }

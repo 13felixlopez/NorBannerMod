@@ -39,6 +39,15 @@ const WIDGET_GLYPHS: [char; 7] = [
     crate::icons::TERMINAL,
 ];
 
+/// Vertical tilt presets of the widget menu: degrees and their words.
+const PITCHES: [(f32, &str); 5] = [
+    (0.0, "tilt_none"),
+    (12.0, "tilt_top"),
+    (22.0, "tilt_top_strong"),
+    (-12.0, "tilt_bottom"),
+    (-22.0, "tilt_bottom_strong"),
+];
+
 /// Tilt presets of the widget menu: degrees and their words.
 const TILTS: [(f32, &str); 5] = [
     (0.0, "tilt_none"),
@@ -233,6 +242,26 @@ impl App {
     }
 
     /// Which cells of the main screen's icon grid widgets cover.
+    /// A screen's whole area, and the part of it widgets can use (without
+    /// the bar and the frame).
+    pub(super) fn widget_space(&self, desk: &DesktopLayer) -> (Rect, Rect) {
+        let bounds = desk.bounds();
+        let tokens = Tokens::for_scale(&self.config, desk.scale);
+        (bounds, widgets::safe_area(&self.config, &tokens, bounds))
+    }
+
+    /// Where desktop icons go: Windows' work area, but never under the bar
+    /// or the frame even when Windows has just dropped the reservation.
+    pub(super) fn icon_area(&self, desk: &DesktopLayer) -> Rect {
+        let work = desk.work_area();
+        let (_, safe) = self.widget_space(desk);
+        let left = work.x.max(safe.x);
+        let top = work.y.max(safe.y);
+        let right = work.right().min(safe.right()).max(left + 1.0);
+        let bottom = work.bottom().min(safe.bottom()).max(top + 1.0);
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
     pub(super) fn widget_cells(
         &self,
         desk: &DesktopLayer,
@@ -240,14 +269,14 @@ impl App {
         cols: u32,
         rows: u32,
     ) -> Vec<bool> {
-        let bounds = desk.bounds();
+        let (bounds, safe) = self.widget_space(desk);
         let rects: Vec<Rect> = self
             .config
             .desktop
             .widgets
             .iter()
             .filter(|w| w.screen == 0)
-            .map(|w| widgets::rect_of(w, bounds))
+            .map(|w| widgets::rect_of(w, bounds, safe))
             .collect();
         widgets::blocked_cells((work.x, work.y), cols, rows, &rects)
     }
@@ -298,6 +327,11 @@ impl App {
             return;
         }
         self.state.ambient = art.map(|art| (id, Arc::new(crate::backdrop::ambient(&art))));
+        self.state.cover_color = self
+            .state
+            .ambient
+            .as_ref()
+            .and_then(|(_, wash)| crate::backdrop::cover_color(wash));
         self.mark_desks_dirty();
     }
 
@@ -317,6 +351,7 @@ impl App {
                         "crystal" | "wave" | "vinyl" | "pill" | "spectrum" | "record" | "drip"
                     ))
                     || w.kind == "lyrics"
+                    || w.kind == "visualizer"
             });
         let fading = self
             .desk_hover
@@ -409,7 +444,7 @@ impl App {
                 .widgets
                 .iter()
                 .any(|w| w.kind == "lyrics" && w.style == "beautiful");
-        let every = if smooth { 16 } else { 33 };
+        let every = self.config.appearance.frame_ms(smooth);
         if want == self.desk_anim && (!want || every == self.desk_anim_ms) {
             return;
         }
@@ -581,20 +616,40 @@ impl App {
         let palette = self.theme.palette;
         let other = self.theme_other.palette;
         let dark = self.theme.dark;
+        // Only the layers drawn now need their items laid out (this runs on
+        // every frame of anything, the bar's included).
+        let drawn: Vec<bool> = self
+            .desks
+            .iter()
+            .map(|desk| desk.dirty && (!desk.covered || desk.raised()))
+            .collect();
+        if !drawn.contains(&true) {
+            return;
+        }
         let icon_sets: Vec<(Vec<DeskIcon>, Vec<widgets::Fence>)> = self
             .desks
             .iter()
             .enumerate()
             .map(|(i, desk)| {
-                if numbers[i] == 0 {
+                if drawn[i] && numbers[i] == 0 {
                     self.icon_layout(desk)
                 } else {
                     (Vec::new(), Vec::new())
                 }
             })
             .collect();
-        let bands: Vec<Option<Rect>> = (0..self.desks.len()).map(|i| self.band_on(i)).collect();
-        let places: Vec<_> = (0..self.desks.len()).map(|i| self.drop_places(i)).collect();
+        let bands: Vec<Option<Rect>> = (0..self.desks.len())
+            .map(|i| if drawn[i] { self.band_on(i) } else { None })
+            .collect();
+        let places: Vec<_> = (0..self.desks.len())
+            .map(|i| {
+                if drawn[i] {
+                    self.drop_places(i)
+                } else {
+                    (Vec::new(), Vec::new(), None, 0.0)
+                }
+            })
+            .collect();
         let fade = |since: &Instant| {
             (now.duration_since(*since).as_secs_f32() / widgets::HOVER_TIME.as_secs_f32())
                 .clamp(0.0, 1.0)
@@ -609,7 +664,7 @@ impl App {
             .map(|(id, since)| (id.clone(), 1.0 - fade(since)));
         let dragged_icon = self.desk_icon_drag.clone().filter(|d| d.moved);
         for (i, desk) in self.desks.iter_mut().enumerate() {
-            if !desk.dirty || (desk.covered && !desk.raised()) {
+            if !drawn[i] {
                 continue;
             }
             let (icons, fences) = &icon_sets[i];
@@ -789,8 +844,13 @@ impl App {
             }
             drag.moved = true;
             self.desks[i].drag = Some(drag);
+            // Pressed on one of the widget's buttons but dragged: it moves
+            // the widget, and the button does nothing on release.
+            if self.desks[i].pressed.take().is_some() {
+                self.desks[i].dirty = true;
+            }
         }
-        let bounds = self.desks[i].bounds();
+        let (bounds, safe) = self.widget_space(&self.desks[i]);
         let Some(widget) = self.config.desktop.widgets.get_mut(drag.widget) else {
             return;
         };
@@ -798,15 +858,20 @@ impl App {
         let snap = |v: f32| (v / GRID).round() * GRID;
         match drag.grab {
             Grab::Move => {
-                let x = snap(drag.start.x + dx).clamp(0.0, (bounds.w - drag.start.w).max(0.0));
-                let y = snap(drag.start.y + dy).clamp(0.0, (bounds.h - drag.start.h).max(0.0));
+                // Never under the bar or the frame, on any edge.
+                let x = snap(drag.start.x + dx)
+                    .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
+                let y = snap(drag.start.y + dy)
+                    .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
                 widget.x = x / bounds.w;
                 widget.y = y / bounds.h;
             }
             Grab::Resize => {
                 let (min_w, min_h) = widget_min_size(&widget.kind, &widget.style);
-                widget.width = snap(drag.start.w + dx).clamp(min_w, bounds.w - drag.start.x);
-                widget.height = snap(drag.start.h + dy).clamp(min_h, bounds.h - drag.start.y);
+                widget.width =
+                    snap(drag.start.w + dx).clamp(min_w, (safe.right() - drag.start.x).max(min_w));
+                widget.height =
+                    snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
         }
         self.desks[i].dirty = true;
@@ -821,6 +886,24 @@ impl App {
         if let Some(action) = self.desk_action_at(i, lx, ly) {
             self.desks[i].pressed = Some(action);
             self.desks[i].dirty = true;
+            // On a widget, the press may still become a drag that moves it
+            // (a click opens the player; dragging the player moves it).
+            if !self.desk_editing
+                && let Some((widget, r)) = self.desks[i]
+                    .placed
+                    .iter()
+                    .rev()
+                    .find(|(_, r)| r.contains(lx, ly))
+                    .copied()
+            {
+                self.desks[i].drag = Some(Drag {
+                    widget,
+                    grab: Grab::Move,
+                    from: (lx, ly),
+                    start: r,
+                    moved: false,
+                });
+            }
             return;
         }
         if !self.desk_editing {
@@ -889,10 +972,15 @@ impl App {
             if drag.moved {
                 self.settle_widget(i, drag);
                 self.save_desktop();
-            } else if self.desk_note.is_some() {
-                self.finish_note();
+                return;
             }
-            return;
+            if pressed.is_none() {
+                if self.desk_note.is_some() {
+                    self.finish_note();
+                }
+                return;
+            }
+            // Not moved, on a button: a plain click, handled below.
         }
         if self.desk_band.take().is_some() {
             self.mark_desks_dirty();
@@ -1087,6 +1175,21 @@ impl App {
                 })
                 .collect(),
         ));
+        entries.push(Entry::SubIcon(
+            word("menu_tilt_y").into(),
+            crate::icons::DEPLOYED_CODE,
+            PITCHES
+                .iter()
+                .enumerate()
+                .map(|(n, (deg, key))| {
+                    Entry::Check(
+                        800 + n as u32,
+                        word(key).into(),
+                        (widget.tilt_y - deg).abs() < 0.5,
+                    )
+                })
+                .collect(),
+        ));
         entries.push(Entry::Separator);
         entries.push(Entry::Icon(
             1,
@@ -1098,6 +1201,13 @@ impl App {
             .into(),
             crate::icons::BRUSH,
         ));
+        if widget.kind == "notes" {
+            entries.push(Entry::Icon(
+                4,
+                word("notes_folder").into(),
+                crate::icons::FOLDER,
+            ));
+        }
         entries.push(Entry::Icon(2, s.desk_remove.into(), crate::icons::CLOSE));
         let Some(chosen) = self.show_menu(i, at, &entries) else {
             return;
@@ -1106,6 +1216,7 @@ impl App {
             1 => self.perform(Action::Desk(Desk::Edit(!self.desk_editing))),
             2 => self.perform(Action::Desk(Desk::Remove(index))),
             3 => self.perform(Action::CleanDrip(widget.screen)),
+            4 => self.perform(Action::Desk(Desk::NotesFolder)),
             n => {
                 let Some(w) = self.config.desktop.widgets.get_mut(index) else {
                     return;
@@ -1140,6 +1251,11 @@ impl App {
                     5 => {
                         if let Some((deg, _)) = TILTS.get(k) {
                             w.tilt = *deg;
+                        }
+                    }
+                    8 => {
+                        if let Some((deg, _)) = PITCHES.get(k) {
+                            w.tilt_y = *deg;
                         }
                     }
                     7 => {
@@ -1203,6 +1319,11 @@ impl App {
                 crate::icons::BRUSH,
             ),
             Entry::Check(5, word("show_icons").into(), self.config.desktop.icons),
+            Entry::Check(
+                11,
+                word("neon_frame").into(),
+                self.config.appearance.neon_frame,
+            ),
             self.organize_entry(),
             Entry::Separator,
             Entry::Icon(3, word("refresh").into(), crate::icons::CACHED),
@@ -1283,6 +1404,7 @@ impl App {
             8 => self.perform(Action::OpenSettings),
             9 => self.sync_layouts(),
             10 => self.perform(Action::CleanDrip(number)),
+            11 => self.perform(Action::ToggleNeon),
             _ => {}
         }
     }
@@ -1301,13 +1423,10 @@ impl App {
     /// A widget that grew (a new style needs more room) and now touches
     /// another moves to the nearest free place.
     fn settle_after_resize(&mut self, i: usize, index: usize) {
-        let Some(r) = self
-            .config
-            .desktop
-            .widgets
-            .get(index)
-            .map(|w| widgets::rect_of(w, self.desks[i].bounds()))
-        else {
+        let Some(r) = self.config.desktop.widgets.get(index).map(|w| {
+            let (bounds, safe) = self.widget_space(&self.desks[i]);
+            widgets::rect_of(w, bounds, safe)
+        }) else {
             return;
         };
         self.settle_widget(
@@ -1325,7 +1444,7 @@ impl App {
     /// After a move or resize: a widget that ended up on another moves to
     /// the nearest free place (or, resized, goes back to its size).
     fn settle_widget(&mut self, i: usize, drag: Drag) {
-        let bounds = self.desks[i].bounds();
+        let (bounds, safe) = self.widget_space(&self.desks[i]);
         let number = self.desk_number(i);
         let others: Vec<Rect> = self
             .config
@@ -1334,18 +1453,18 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(n, w)| *n != drag.widget && w.screen == number)
-            .map(|(_, w)| widgets::rect_of(w, bounds))
+            .map(|(_, w)| widgets::rect_of(w, bounds, safe))
             .collect();
         let Some(widget) = self.config.desktop.widgets.get_mut(drag.widget) else {
             return;
         };
-        let r = widgets::rect_of(widget, bounds);
+        let r = widgets::rect_of(widget, bounds, safe);
         if !widgets::overlaps(r, &others) {
             return;
         }
         match drag.grab {
             Grab::Move => {
-                let spot = widgets::free_spot(r, bounds, &others).unwrap_or(drag.start);
+                let spot = widgets::free_spot(r, safe, &others).unwrap_or(drag.start);
                 widget.x = spot.x / bounds.w;
                 widget.y = spot.y / bounds.h;
             }
@@ -1369,6 +1488,14 @@ impl App {
                 let ids = self.desk_ids();
                 for desk in &mut self.desks {
                     desk.set_raised(on, &ids);
+                    if !on {
+                        // The edit frame must be painted away even when
+                        // something "covers" the desktop and the usual draw
+                        // would skip it: otherwise the toolbar stays on
+                        // screen, still answering clicks.
+                        desk.covered = false;
+                        desk.dirty = true;
+                    }
                 }
                 if on {
                     self.close_keyboard_drawers();
@@ -1405,17 +1532,17 @@ impl App {
                 };
                 // Never on top of another widget.
                 if let Some(i) = (0..self.desks.len()).find(|&i| self.desk_number(i) == screen) {
-                    let bounds = self.desks[i].bounds();
+                    let (bounds, safe) = self.widget_space(&self.desks[i]);
                     let others: Vec<Rect> = self
                         .config
                         .desktop
                         .widgets
                         .iter()
                         .filter(|w| w.screen == screen)
-                        .map(|w| widgets::rect_of(w, bounds))
+                        .map(|w| widgets::rect_of(w, bounds, safe))
                         .collect();
                     if let Some(spot) =
-                        widgets::free_spot(widgets::rect_of(&widget, bounds), bounds, &others)
+                        widgets::free_spot(widgets::rect_of(&widget, bounds, safe), safe, &others)
                     {
                         widget.x = spot.x / bounds.w;
                         widget.y = spot.y / bounds.h;
@@ -1426,6 +1553,9 @@ impl App {
             }
             Desk::Remove(index) => {
                 if index < self.config.desktop.widgets.len() {
+                    // Its note stays kept: any notes widget can open it.
+                    self.keep_note(index);
+                    self.state.notes.scroll.clear();
                     self.config.desktop.widgets.remove(index);
                     self.desk_focus = None;
                     self.desk_note = None;
@@ -1464,6 +1594,12 @@ impl App {
                     self.save_desktop();
                 }
             }
+            Desk::SetTiltY(index, degrees) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.tilt_y = degrees as f32;
+                    self.save_desktop();
+                }
+            }
             Desk::SetFont(index, font) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
                     w.font = font;
@@ -1485,6 +1621,69 @@ impl App {
                     self.settle_on_screen(index);
                     self.save_desktop();
                 }
+            }
+            Desk::OpenNote(index, id) => {
+                self.finish_note();
+                self.keep_note(index);
+                let Some(text) = self.state.notes.get(id).map(|n| n.text.clone()) else {
+                    return;
+                };
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.note = id;
+                    w.text = text;
+                }
+                self.state.notes.scroll.remove(&index);
+                self.save_desktop();
+                self.perform(Action::Desk(Desk::WriteNote(index)));
+            }
+            Desk::NewNote(index) => {
+                self.finish_note();
+                self.keep_note(index);
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.note = 0;
+                    w.text.clear();
+                }
+                self.save_desktop();
+                self.perform(Action::Desk(Desk::WriteNote(index)));
+            }
+            Desk::DeleteNote(id) => {
+                self.state.notes.remove(id);
+                let mut shown = false;
+                for w in &mut self.config.desktop.widgets {
+                    if w.kind == "notes" && w.note == id {
+                        w.note = 0;
+                        w.text.clear();
+                        shown = true;
+                    }
+                }
+                if shown {
+                    self.save_desktop();
+                }
+            }
+            Desk::ScrollNotes(index, step) => {
+                let Some(w) = self.config.desktop.widgets.get(index) else {
+                    return;
+                };
+                let others = self
+                    .state
+                    .notes
+                    .list
+                    .iter()
+                    .filter(|n| n.id != w.note)
+                    .count();
+                let reach = (others as f32 * (widgets::NOTE_CHIP + widgets::NOTE_GAP)
+                    - (w.width - 80.0))
+                    .max(0.0);
+                let at = self.state.notes.scroll.entry(index).or_insert(0.0);
+                *at = (*at + step as f32 * (widgets::NOTE_CHIP + widgets::NOTE_GAP))
+                    .clamp(0.0, reach);
+            }
+            Desk::NotesFolder => {
+                let folder = crate::notes::Notes::folder();
+                let _ = std::fs::create_dir_all(&folder);
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(folder)
+                    .spawn();
             }
             Desk::WriteNote(index) => {
                 if self.desk_note == Some(index) {
@@ -1512,9 +1711,10 @@ impl App {
 
     /// Ends writing a note and keeps what was written.
     pub(super) fn finish_note(&mut self) {
-        if self.desk_note.take().is_none() {
+        let Some(index) = self.desk_note.take() else {
             return;
-        }
+        };
+        self.keep_note(index);
         for desk in &mut self.desks {
             desk.set_activatable(false);
         }
@@ -1557,6 +1757,7 @@ impl App {
             }
             _ => return true,
         }
+        self.keep_note(index);
         self.mark_desks_dirty();
         true
     }
@@ -1574,8 +1775,55 @@ impl App {
         {
             widget.text.push(c);
         }
+        self.keep_note(index);
         self.mark_desks_dirty();
         true
+    }
+
+    /// Keeps notes widget `index`'s text in the notes store (saved at once,
+    /// so nothing written is lost), giving a new note its identity.
+    pub(super) fn keep_note(&mut self, index: usize) {
+        if let Some(w) = self.config.desktop.widgets.get_mut(index)
+            && w.kind == "notes"
+        {
+            w.note = self.state.notes.keep(w.note, &w.text);
+        }
+    }
+
+    /// Puts every notes widget's text in the notes store (at start: older
+    /// widgets had their note only in themselves).
+    pub(super) fn adopt_notes(&mut self) {
+        let mut changed = false;
+        for w in &mut self.config.desktop.widgets {
+            if w.kind == "notes" {
+                let id = self.state.notes.keep(w.note, &w.text);
+                changed |= id != w.note;
+                w.note = id;
+            }
+        }
+        if changed {
+            self.save_desktop();
+        }
+    }
+
+    /// The wheel over the desktop: scrolls a notes widget's strip.
+    pub(super) fn desk_wheel(&mut self, i: usize, x: i32, y: i32, delta: i32) {
+        let desk = &self.desks[i];
+        // Wheel coordinates are screen coordinates.
+        let (lx, ly) = desk.to_logical(x - desk.rect.left, y - desk.rect.top);
+        let target = desk
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(lx, ly) && matches!(h.kind, HitKind::Scroll(_)))
+            .and_then(|h| match &h.kind {
+                HitKind::Scroll(Action::Desk(Desk::ScrollNotes(index, _))) => Some(*index),
+                _ => None,
+            });
+        if let Some(index) = target {
+            let step = if delta > 0 { -1 } else { 1 };
+            self.perform(Action::Desk(Desk::ScrollNotes(index, step)));
+        }
     }
 
     /// Writes the widgets to `shell.json`.

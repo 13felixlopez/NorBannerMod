@@ -65,6 +65,64 @@ fn init_com() {
     }
 }
 
+/// The device enumerator, for the spectrum's loopback capture.
+pub(crate) fn device_enumerator() -> Option<IMMDeviceEnumerator> {
+    enumerator()
+}
+
+/// How a mix format stores a sample, for the spectrum.
+pub(crate) fn sample_of(format: &WAVEFORMATEX) -> Sample {
+    sample_kind(format)
+}
+
+/// Averages the channels of `count` interleaved samples at `data` into
+/// `out`, as −1–1.
+///
+/// # Safety
+/// `data` must hold `count` samples of kind `sample`.
+pub(crate) unsafe fn mix_down(
+    sample: Sample,
+    data: *const u8,
+    count: usize,
+    channels: usize,
+    out: &mut Vec<f32>,
+) {
+    let channels = channels.max(1);
+    let mut push = |values: &mut dyn Iterator<Item = f32>| {
+        let mut sum = 0.0;
+        for (i, v) in values.enumerate() {
+            sum += v;
+            if (i + 1) % channels == 0 {
+                out.push(sum / channels as f32);
+                sum = 0.0;
+            }
+        }
+    };
+    // SAFETY: The caller vouches for `count` samples of this kind.
+    unsafe {
+        match sample {
+            Sample::Float => {
+                push(
+                    &mut std::slice::from_raw_parts(data.cast::<f32>(), count)
+                        .iter()
+                        .copied(),
+                );
+            }
+            Sample::Int16 => push(
+                &mut std::slice::from_raw_parts(data.cast::<i16>(), count)
+                    .iter()
+                    .map(|s| f32::from(*s) / 32768.0),
+            ),
+            Sample::Int32 => push(
+                &mut std::slice::from_raw_parts(data.cast::<i32>(), count)
+                    .iter()
+                    .map(|s| *s as f32 / 2_147_483_648.0),
+            ),
+            Sample::Unknown => {}
+        }
+    }
+}
+
 fn enumerator() -> Option<IMMDeviceEnumerator> {
     init_com();
     // SAFETY: Creates the system's device enumerator.
@@ -284,7 +342,8 @@ fn listen(level: &AtomicU32, stop: &AtomicBool) -> Option<()> {
     Some(())
 }
 
-enum Sample {
+#[derive(Clone, Copy)]
+pub(crate) enum Sample {
     Float,
     Int16,
     Int32,

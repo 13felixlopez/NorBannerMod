@@ -42,6 +42,11 @@ pub struct BlobScene {
     /// A line along the surface's edge (alpha 0: none), and its width.
     pub outline: Color,
     pub outline_width: f32,
+    /// The neon frame along the edge (alpha 0: none), its tube's width and
+    /// how far its glow reaches, in physical pixels.
+    pub neon: Color,
+    pub neon_width: f32,
+    pub neon_reach: f32,
 }
 
 #[repr(C)]
@@ -55,6 +60,8 @@ struct Constants {
     glass: [f32; 4],
     cover: [f32; 4],
     outline: [f32; 4],
+    neon: [f32; 4],
+    neon_params: [f32; 4],
     blobs: [[f32; 4]; MAX_BLOBS],
     radii: [[f32; 4]; MAX_BLOBS],
 }
@@ -216,6 +223,8 @@ impl Pipeline {
                 scene.outline.b,
                 scene.outline.a,
             ],
+            neon: [scene.neon.r, scene.neon.g, scene.neon.b, scene.neon.a],
+            neon_params: [scene.neon_width, scene.neon_reach, 0.0, 0.0],
             blobs: [[0.0; 4]; MAX_BLOBS],
             radii: [[0.0; 4]; MAX_BLOBS],
         };
@@ -305,5 +314,27 @@ impl Pipeline {
         let view = texture(&device, image).ok()?;
         *cached = Some((*generation, view.clone()));
         Some(view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shader is compiled when the shell starts: a mistake in it must
+    /// show here, not as a shell that cannot draw.
+    #[test]
+    fn the_shader_compiles() -> Result<()> {
+        compile(s!("vs"), s!("vs_4_0"))?;
+        compile(s!("ps"), s!("ps_4_0"))?;
+        Ok(())
+    }
+
+    /// The constants the shader reads, in its order and size.
+    #[test]
+    fn the_constants_match_the_shader() {
+        // 10 float4 before the blobs, then the blobs and their radii.
+        assert_eq!(size_of::<Constants>(), (10 + MAX_BLOBS * 2) * 16);
+        assert!(SOURCE.contains("float4 blobs[24]"));
     }
 }

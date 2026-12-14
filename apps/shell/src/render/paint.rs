@@ -1,7 +1,10 @@
 //! Direct2D drawing in logical pixels, with the caches that make it cheap
 //! to redraw a whole screen every animation frame.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+};
 
 use norbanner_core::geom::Rect;
 use norbanner_shell::icons::IconImage;
@@ -172,7 +175,19 @@ pub struct Cache {
     pub sans: String,
     pub mono: String,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
-    images: HashMap<u64, ID2D1Bitmap1>,
+    /// Pictures uploaded to the GPU, with their size in bytes.
+    images: HashMap<u64, (ID2D1Bitmap1, usize)>,
+    /// The order they were uploaded in, oldest first, to let the oldest go
+    /// once they take more than `IMAGE_BUDGET`.
+    image_order: VecDeque<u64>,
+    image_bytes: usize,
+    /// Offscreen pictures tilted widgets were drawn into, kept for the
+    /// next frames (making one each frame for each widget made editing
+    /// stutter): their size and the frame they were last used in.
+    tilt_pool: Vec<(u32, u32, u64, ID2D1Bitmap1)>,
+    /// Counts frames, so a picture isn't reused within the frame that
+    /// still draws it.
+    frame: u64,
     brush: Option<ID2D1SolidColorBrush>,
     round: Option<ID2D1StrokeStyle>,
 }
@@ -184,6 +199,10 @@ impl Default for Cache {
             mono: "Cascadia Code".into(),
             formats: HashMap::new(),
             images: HashMap::new(),
+            image_order: VecDeque::new(),
+            image_bytes: 0,
+            tilt_pool: Vec::new(),
+            frame: 0,
             brush: None,
             round: None,
         }
@@ -204,9 +223,17 @@ thread_local! {
 /// under the same key).
 pub fn forget_image(key: u64) {
     with_cache(|cache| {
-        cache.images.remove(&key);
+        if let Some((_, bytes)) = cache.images.remove(&key) {
+            cache.image_bytes = cache.image_bytes.saturating_sub(bytes);
+        }
     });
 }
+
+/// How much picture memory the cache keeps on the GPU: past it, the
+/// pictures uploaded longest ago go (they are uploaded again if drawn).
+/// Without a limit every song's cover and every wallpaper ever shown would
+/// stay.
+const IMAGE_BUDGET: usize = 160 * 1024 * 1024;
 
 /// Runs `f` with the UI thread's paint cache.
 pub fn with_cache<R>(f: impl FnOnce(&mut Cache) -> R) -> R {
@@ -255,6 +282,7 @@ impl<'a> Painter<'a> {
     pub(super) fn new(gpu: &'a Gpu, _dpi: f32) -> Self {
         // SAFETY: Resets the device context's transform for this frame.
         unsafe { gpu.dc.SetTransform(&Matrix3x2::identity()) };
+        with_cache(|cache| cache.frame += 1);
         Self {
             gpu,
             transforms: Vec::new(),
@@ -658,7 +686,7 @@ impl<'a> Painter<'a> {
 
     fn bitmap(&self, key: u64, image: &IconImage) -> Option<ID2D1Bitmap1> {
         with_cache(|cache| {
-            if let Some(bitmap) = cache.images.get(&key) {
+            if let Some((bitmap, _)) = cache.images.get(&key) {
                 return Some(bitmap.clone());
             }
             if image.width == 0 || image.height == 0 {
@@ -686,7 +714,29 @@ impl<'a> Painter<'a> {
                 )
             }
             .ok()?;
-            cache.images.insert(key, bitmap.clone());
+            let bytes = image.width as usize * image.height as usize * 4;
+            cache.images.insert(key, (bitmap.clone(), bytes));
+            cache.image_order.push_back(key);
+            cache.image_bytes += bytes;
+            // The oldest go first; the one just made always stays.
+            while cache.image_bytes > IMAGE_BUDGET && cache.image_order.len() > 1 {
+                let Some(old) = cache.image_order.pop_front() else {
+                    break;
+                };
+                if old == key {
+                    cache.image_order.push_back(old);
+                    continue;
+                }
+                if let Some((_, size)) = cache.images.remove(&old) {
+                    cache.image_bytes = cache.image_bytes.saturating_sub(size);
+                }
+            }
+            // Keys forgotten earlier leave stale entries: drop them now and
+            // then so the queue doesn't grow.
+            if cache.image_order.len() > cache.images.len() * 2 + 64 {
+                let images = &cache.images;
+                cache.image_order.retain(|k| images.contains_key(k));
+            }
             Some(bitmap)
         })
     }
@@ -1209,9 +1259,18 @@ impl<'a> Painter<'a> {
     }
 
     /// Starts drawing what falls inside `r` into its own bitmap, to be
-    /// turned in depth by `end_tilt`. `None` (draw as usual) when flat.
-    pub fn begin_tilt(&mut self, r: Rect, degrees: f32) -> Option<Tilt> {
-        if degrees.abs() < 0.5 || self.clips > 0 || r.w < 1.0 || r.h < 1.0 {
+    /// turned in depth by `end_tilt`: `degrees` around the vertical axis,
+    /// `pitch` around the horizontal one. `None` (draw as usual) when flat.
+    /// Physical pixels per logical pixel in this frame.
+    pub fn dpi_scale(&self) -> f32 {
+        let (mut dpi_x, mut dpi_y) = (96.0, 96.0);
+        // SAFETY: Reads the device context's DPI.
+        unsafe { self.gpu.dc.GetDpi(&mut dpi_x, &mut dpi_y) };
+        dpi_x / 96.0
+    }
+
+    pub fn begin_tilt(&mut self, r: Rect, degrees: f32, pitch: f32) -> Option<Tilt> {
+        if (degrees.abs() < 0.5 && pitch.abs() < 0.5) || self.clips > 0 || r.w < 1.0 || r.h < 1.0 {
             return None;
         }
         let dc = self.gpu.dc.clone();
@@ -1235,7 +1294,17 @@ impl<'a> Painter<'a> {
                 bitmapOptions: windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_TARGET,
                 ..Default::default()
             };
-            let bitmap = dc.CreateBitmap(size, None, 0, &properties).ok()?;
+            let reused = with_cache(|cache| {
+                let frame = cache.frame;
+                let at = cache.tilt_pool.iter().position(|(w, h, used, _)| {
+                    *w == size.width && *h == size.height && *used != frame
+                })?;
+                Some(cache.tilt_pool.swap_remove(at).3)
+            });
+            let bitmap = match reused {
+                Some(bitmap) => bitmap,
+                None => dc.CreateBitmap(size, None, 0, &properties).ok()?,
+            };
             let previous = dc.GetTarget().ok()?;
             dc.SetTarget(&bitmap);
             dc.Clear(Some(&D2D1_COLOR_F::default()));
@@ -1247,19 +1316,21 @@ impl<'a> Painter<'a> {
                 previous,
                 rect: r,
                 degrees,
+                pitch,
             })
         }
     }
 
-    /// Draws what was drawn since `begin_tilt`, turned in depth around the
-    /// vertical axis: positive degrees bring the left side closer and send
-    /// the right side back, in perspective.
+    /// Draws what was drawn since `begin_tilt`, turned in depth, in
+    /// perspective: positive degrees bring the left side closer and send the
+    /// right side back; positive pitch brings the top closer.
     pub fn end_tilt(&mut self, tilt: Option<Tilt>) {
         let Some(Tilt {
             bitmap,
             previous,
             rect: r,
             degrees,
+            pitch,
         }) = tilt
         else {
             return;
@@ -1276,6 +1347,7 @@ impl<'a> Painter<'a> {
             let (cx, cy) = (r.w / 2.0, r.h / 2.0);
             let turn = windows_numerics::Matrix4x4::translation(-cx, -cy, 0.0)
                 * windows_numerics::Matrix4x4::rotation_y(degrees)
+                * rotation_x(pitch)
                 * windows_numerics::Matrix4x4::perspective_projection(r.w.max(r.h) * 1.6)
                 * windows_numerics::Matrix4x4::translation(cx, cy, 0.0);
             dc.DrawBitmap(
@@ -1295,6 +1367,25 @@ impl<'a> Painter<'a> {
             self.transforms.pop();
             self.apply();
         }
+        // Kept for the next frames; the oldest go past a handful.
+        // SAFETY: Reads the bitmap's size.
+        let size = unsafe { bitmap.GetPixelSize() };
+        with_cache(|cache| {
+            let frame = cache.frame;
+            cache
+                .tilt_pool
+                .push((size.width, size.height, frame, bitmap));
+            while cache.tilt_pool.len() > 16 {
+                let oldest = cache
+                    .tilt_pool
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, (_, _, used, _))| *used)
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                cache.tilt_pool.swap_remove(oldest);
+            }
+        });
     }
 
     /// Scales what is drawn next by `scale` around `(cx, cy)`, until
@@ -1368,4 +1459,29 @@ pub struct Tilt {
     previous: windows::Win32::Graphics::Direct2D::ID2D1Image,
     rect: Rect,
     degrees: f32,
+    pitch: f32,
+}
+
+/// A turn of `degrees` around the horizontal axis (row vectors, as
+/// Direct2D's): positive brings the top closer.
+fn rotation_x(degrees: f32) -> windows_numerics::Matrix4x4 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    windows_numerics::Matrix4x4 {
+        M11: 1.0,
+        M12: 0.0,
+        M13: 0.0,
+        M14: 0.0,
+        M21: 0.0,
+        M22: cos,
+        M23: -sin,
+        M24: 0.0,
+        M31: 0.0,
+        M32: sin,
+        M33: cos,
+        M34: 0.0,
+        M41: 0.0,
+        M42: 0.0,
+        M43: 0.0,
+        M44: 1.0,
+    }
 }

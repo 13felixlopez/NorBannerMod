@@ -56,7 +56,6 @@ pub struct Strings {
     pub tray_close: &'static str,
     /// The bubble about a newer version.
     pub update_title: &'static str,
-    pub update_install: &'static str,
     /// The right-click menu of an app in the bar or the launcher.
     pub pin_to_bar: &'static str,
     pub unpin_from_bar: &'static str,
@@ -140,7 +139,6 @@ const EN: Strings = Strings {
     nothing_playing: "Nothing playing",
     tray_close: "Close",
     update_title: "New version",
-    update_install: "Install",
     pin_to_bar: "Pin to bar",
     task_manager: "Task Manager",
     run_as_admin: "Run as administrator",
@@ -220,7 +218,6 @@ const ES: Strings = Strings {
     nothing_playing: "No se reproduce nada",
     tray_close: "Cerrar",
     update_title: "Nueva versión",
-    update_install: "Instalar",
     pin_to_bar: "Fijar en la barra",
     task_manager: "Administrador de tareas",
     run_as_admin: "Ejecutar como administrador",
@@ -300,7 +297,6 @@ const FR: Strings = Strings {
     nothing_playing: "Aucune lecture",
     tray_close: "Fermer",
     update_title: "Nouvelle version",
-    update_install: "Installer",
     pin_to_bar: "Épingler à la barre",
     task_manager: "Gestionnaire des tâches",
     run_as_admin: "Exécuter en tant qu'administrateur",
@@ -380,7 +376,6 @@ const PT: Strings = Strings {
     nothing_playing: "Nada tocando",
     tray_close: "Fechar",
     update_title: "Nova versão",
-    update_install: "Instalar",
     pin_to_bar: "Fixar na barra",
     task_manager: "Gerenciador de tarefas",
     run_as_admin: "Executar como administrador",
@@ -608,6 +603,32 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Arrêt en cours…",
             "Desligando…",
         ],
+    ),
+    (
+        "restarting",
+        [
+            "Restarting…",
+            "Reiniciando…",
+            "Redémarrage…",
+            "Reiniciando…",
+        ],
+    ),
+    (
+        "signing_out",
+        [
+            "Signing out…",
+            "Cerrando sesión…",
+            "Déconnexion…",
+            "Saindo…",
+        ],
+    ),
+    (
+        "star_press",
+        ["PRESS PLAY", "PULSA PLAY", "APPUIE SUR PLAY", "APERTE PLAY"],
+    ),
+    (
+        "star_auto",
+        ["STARTING IN", "EMPIEZA EN", "DEBUT DANS", "COMECA EM"],
     ),
     (
         "going_to_sleep",
@@ -1072,6 +1093,138 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("lcd", ["Retro LCD", "LCD retro", "LCD rétro", "LCD retrô"]),
     ("outline", ["Outline", "Contorno", "Contour", "Contorno"]),
+    (
+        "plug_charging",
+        ["Charging", "Cargando", "En charge", "Carregando"],
+    ),
+    (
+        "plug_connected",
+        ["Connected", "Conectado", "Branché", "Conectado"],
+    ),
+    (
+        "plug_unplugged",
+        ["Unplugged", "Desconectado", "Débranché", "Desconectado"],
+    ),
+    (
+        "menu_tilt_x",
+        [
+            "Horizontal tilt",
+            "Inclinación horizontal",
+            "Inclinaison horizontale",
+            "Inclinação horizontal",
+        ],
+    ),
+    (
+        "menu_tilt_y",
+        [
+            "Vertical tilt",
+            "Inclinación vertical",
+            "Inclinaison verticale",
+            "Inclinação vertical",
+        ],
+    ),
+    (
+        "tilt_top",
+        ["Top closer", "Arriba cerca", "Haut proche", "Topo perto"],
+    ),
+    (
+        "tilt_top_strong",
+        [
+            "Top closer (strong)",
+            "Arriba cerca (fuerte)",
+            "Haut proche (fort)",
+            "Topo perto (forte)",
+        ],
+    ),
+    (
+        "tilt_bottom",
+        ["Bottom closer", "Abajo cerca", "Bas proche", "Base perto"],
+    ),
+    (
+        "tilt_bottom_strong",
+        [
+            "Bottom closer (strong)",
+            "Abajo cerca (fuerte)",
+            "Bas proche (fort)",
+            "Base perto (forte)",
+        ],
+    ),
+    (
+        "color_reset",
+        [
+            "Reset theme colour",
+            "Restablecer color del tema",
+            "Rétablir la couleur du thème",
+            "Restaurar cor do tema",
+        ],
+    ),
+    (
+        "update_now",
+        [
+            "Update now",
+            "Actualizar ahora",
+            "Mettre à jour",
+            "Atualizar agora",
+        ],
+    ),
+    (
+        "update_later",
+        ["Later", "Más tarde", "Plus tard", "Mais tarde"],
+    ),
+    (
+        "update_downloading",
+        [
+            "Downloading…",
+            "Descargando…",
+            "Téléchargement…",
+            "Baixando…",
+        ],
+    ),
+    (
+        "update_installing",
+        ["Installing…", "Instalando…", "Installation…", "Instalando…"],
+    ),
+    (
+        "update_failed",
+        [
+            "Could not update",
+            "No se pudo actualizar",
+            "Échec de la mise à jour",
+            "Não foi possível atualizar",
+        ],
+    ),
+    (
+        "update_retry",
+        ["Try again", "Reintentar", "Réessayer", "Tentar de novo"],
+    ),
+    (
+        "update_done",
+        [
+            "Updated to",
+            "Actualizado a",
+            "Mis à jour vers",
+            "Atualizado para",
+        ],
+    ),
+    ("update_ok", ["OK", "Aceptar", "OK", "OK"]),
+    (
+        "notes_folder",
+        [
+            "Open notes folder",
+            "Abrir carpeta de notas",
+            "Ouvrir le dossier des notes",
+            "Abrir pasta de notas",
+        ],
+    ),
+    (
+        "notes_none",
+        [
+            "No other notes yet",
+            "Aún no hay otras notas",
+            "Pas encore d'autres notes",
+            "Ainda não há outras notas",
+        ],
+    ),
     ("drip", ["Drip", "Goteo", "Gouttes", "Gotejamento"]),
     (
         "drip_rate",
@@ -1141,6 +1294,92 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("paper", ["Paper", "Papel", "Papier", "Papel"]),
     ("rings", ["Rings", "Anillos", "Anneaux", "Anéis"]),
     ("bars", ["Bars", "Barras", "Barres", "Barras"]),
+    ("circle", ["Circle", "Círculo", "Cercle", "Círculo"]),
+    (
+        "neon_frame",
+        ["Neon frame", "Marco neón", "Cadre néon", "Moldura neon"],
+    ),
+    (
+        "neon_turn_off",
+        [
+            "Turn off the neon light around the windows",
+            "Apagar la luz neón alrededor de las ventanas",
+            "Éteindre la lumière néon autour des fenêtres",
+            "Desligar a luz neon em volta das janelas",
+        ],
+    ),
+    (
+        "neon_turn_on",
+        [
+            "Turn on the neon light around the windows",
+            "Encender la luz neón alrededor de las ventanas",
+            "Allumer la lumière néon autour des fenêtres",
+            "Ligar a luz neon em volta das janelas",
+        ],
+    ),
+    (
+        "neon_on",
+        [
+            "Neon frame on",
+            "Marco neón activado",
+            "Cadre néon activé",
+            "Moldura neon ativada",
+        ],
+    ),
+    (
+        "neon_off",
+        [
+            "Neon frame off",
+            "Marco neón desactivado",
+            "Cadre néon désactivé",
+            "Moldura neon desativada",
+        ],
+    ),
+    ("wall_apply", ["Apply", "Aplicar", "Appliquer", "Aplicar"]),
+    ("wall_current", ["Current", "Actual", "Actuel", "Atual"]),
+    (
+        "wall_applying",
+        [
+            "Applying wallpaper…",
+            "Aplicando fondo…",
+            "Application du fond…",
+            "Aplicando papel de parede…",
+        ],
+    ),
+    (
+        "wall_applied",
+        [
+            "Wallpaper applied",
+            "Fondo aplicado",
+            "Fond appliqué",
+            "Papel de parede aplicado",
+        ],
+    ),
+    (
+        "wall_failed",
+        [
+            "Couldn't set the wallpaper",
+            "No se pudo aplicar el fondo",
+            "Impossible d'appliquer le fond",
+            "Não foi possível aplicar o papel de parede",
+        ],
+    ),
+    (
+        "wall_engine",
+        [
+            "Wallpaper Engine controls the wallpaper",
+            "Wallpaper Engine controla el fondo",
+            "Wallpaper Engine gère le fond",
+            "O Wallpaper Engine controla o papel de parede",
+        ],
+    ),
+    ("cmd_done", ["Done", "Listo", "Terminé", "Pronto"]),
+    ("fluid", ["Fluid", "Fluido", "Fluide", "Fluido"]),
+    ("pulse", ["Pulse", "Pulso", "Pulsation", "Pulso"]),
+    (
+        "visualizer",
+        ["Visualizer", "Visualizador", "Visualiseur", "Visualizador"],
+    ),
     ("date", ["Date", "Fecha", "Date", "Data"]),
     ("seconds", ["Seconds", "Segundos", "Secondes", "Segundos"]),
     ("title", ["Title", "Título", "Titre", "Título"]),

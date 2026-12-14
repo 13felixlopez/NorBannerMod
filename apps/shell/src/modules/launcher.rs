@@ -3,11 +3,17 @@
 //! colour variant, light/dark, session actions); arithmetic shows its
 //! result live.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use norbanner_config::{Config, GalleryStyle};
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
-use norbanner_shell::{apps::App, session};
+use norbanner_shell::{apps::App, icons::IconImage, session};
 
 use super::categories::{self, Category};
 use crate::{
@@ -72,7 +78,30 @@ pub struct LauncherState {
     wallpaper_previews: std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
     pending_wallpaper_previews: std::collections::HashSet<PathBuf>,
     gallery_selected_changed: Option<std::time::Instant>,
+    /// The wallpaper command shows its slider instead of the list.
+    pub slider: bool,
+    /// Where the slider is now (it glides towards `selected`) and when it
+    /// was last drawn.
+    pub slide: Cell<(f32, Option<Instant>)>,
+    /// The wallpapers' pictures for the slider, by path; `None` while one
+    /// loads (or could not be read).
+    pub thumbs: HashMap<PathBuf, Option<Arc<IconImage>>>,
+    /// The wallpaper set now, marked in the slider.
+    pub current_wall: Option<PathBuf>,
+    /// What the last command is doing or did, and since when.
+    pub status: Option<(Status, Instant)>,
 }
+
+/// What a command is doing or did, shown over the bottom of the launcher.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Working(String),
+    Done(String),
+    Failed(String),
+}
+
+/// How long a finished command's status stays.
+pub const STATUS_SHOWN: Duration = Duration::from_millis(2600);
 
 /// The home view: pinned apps over the categories, one category's apps,
 /// or every app A–Z.
@@ -179,6 +208,46 @@ fn command(name: &str, desc: &str, glyph: char, kind: Kind) -> Item {
 }
 
 impl LauncherState {
+    pub fn set_status(&mut self, status: Status) {
+        self.status = Some((status, Instant::now()));
+    }
+
+    /// Whether something in it moves on its own now (frames are needed):
+    /// the slider gliding, or a command's status.
+    pub fn animating(&self, now: Instant) -> bool {
+        let gliding = self.slider && (self.slide.get().0 - self.selected as f32).abs() > 0.001;
+        let status = self.status.as_ref().is_some_and(|(status, since)| {
+            matches!(status, Status::Working(_))
+                || now.saturating_duration_since(*since) < STATUS_SHOWN + Duration::from_millis(300)
+        });
+        gliding || status
+    }
+
+    /// The wallpapers near the slider's selection whose pictures are still
+    /// to be read; they are marked as loading.
+    pub fn thumbs_wanted(&mut self) -> Vec<PathBuf> {
+        if !self.slider {
+            return Vec::new();
+        }
+        let from = self.selected.saturating_sub(3);
+        let wanted: Vec<PathBuf> = self
+            .items
+            .iter()
+            .skip(from)
+            .take(7)
+            .filter_map(|item| match &item.kind {
+                Kind::Run(Action::SetWallpaper(path)) if !self.thumbs.contains_key(path) => {
+                    Some(path.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for path in &wanted {
+            self.thumbs.insert(path.clone(), None);
+        }
+        wanted
+    }
+
     pub fn clear(&mut self) {
         self.view = View::Categories;
         self.list_first = 0;
@@ -483,6 +552,35 @@ impl LauncherState {
         let shown = config.launcher.max_shown as usize;
         self.selected = self.selected.min(self.items.len().saturating_sub(1));
         self.first = self.first.min(self.items.len().saturating_sub(shown));
+        // The wallpaper command: a slider, starting on the wallpaper set now.
+        let slider = !self.items.is_empty()
+            && query
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with("wallpaper "))
+            && self
+                .items
+                .iter()
+                .all(|item| matches!(item.kind, Kind::Run(Action::SetWallpaper(_))));
+        if slider && !self.slider {
+            self.current_wall = norbanner_shell::wallpaper::current();
+            if let Some(index) = self.items.iter().position(|item| {
+                matches!(&item.kind, Kind::Run(Action::SetWallpaper(p)) if Some(p) == self.current_wall.as_ref())
+            }) {
+                self.selected = index;
+            }
+            self.slide.set((self.selected as f32, None));
+        }
+        if !slider && self.slider {
+            // Done with the slider: its pictures go.
+            for path in self.thumbs.keys() {
+                crate::render::paint::forget_image(state::image_key(&format!(
+                    "wallthumb:{}",
+                    path.display()
+                )));
+            }
+            self.thumbs.clear();
+        }
+        self.slider = slider;
     }
 
     /// Paths whose previews are not cached yet. Marking them pending keeps
@@ -636,6 +734,16 @@ fn commands(
             Kind::Run(Action::SetMode(false)),
         ),
         command(
+            crate::strings::word("neon_frame"),
+            crate::strings::word(if config.appearance.neon_frame {
+                "neon_turn_off"
+            } else {
+                "neon_turn_on"
+            }),
+            icons::LIGHT_MODE,
+            Kind::Run(Action::ToggleNeon),
+        ),
+        command(
             s.action_lock,
             s.action_lock_desc,
             icons::LOCK,
@@ -686,6 +794,7 @@ fn commands(
         "widgets",
         "dark",
         "light",
+        "neon",
         "lock",
         "logout",
         "sleep",
@@ -878,7 +987,11 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
             inner.bottom() - search.bottom() - 8.0 * m.d - m.pad,
         )
     };
-    if !launcher.home {
+    if wallpaper_gallery {
+        results(ui, body, &m, launcher);
+    } else if launcher.slider {
+        wallpaper_slider(ui, body, &m, launcher);
+    } else if !launcher.home {
         results(ui, body, &m, launcher);
     } else {
         match launcher.view {
@@ -911,6 +1024,429 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
             m.strip,
         ),
         &m,
+    );
+    status(
+        ui,
+        Rect::new(inner.x, body.bottom(), inner.w, m.pad),
+        &m,
+        launcher,
+    );
+}
+
+/// The last command's status, a pill over the bottom of the launcher: a
+/// spinner while it works, then a tick (or a warning) that fades.
+fn status(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let Some((status, since)) = &launcher.status else {
+        return;
+    };
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let age = ui.now.saturating_duration_since(*since).as_secs_f32();
+    let (label, glyph, colour) = match status {
+        Status::Working(label) => (label, None, pal.primary),
+        Status::Done(label) => (label, Some(icons::CHECK), pal.primary),
+        Status::Failed(label) => (label, Some(icons::ERROR), pal.error),
+    };
+    let shown = STATUS_SHOWN.as_secs_f32();
+    let fade = if glyph.is_some() {
+        (1.0 - (age - shown) / 0.3).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let appear = (age / 0.18).clamp(0.0, 1.0);
+    let alpha = fade * appear;
+    if alpha <= 0.0 {
+        return;
+    }
+    let style = TextStyle::new(t.font.small).weight(600.0);
+    let (tw, _) = ui.p.measure(label, style);
+    let h = 30.0 * m.d;
+    let w = tw + h + 26.0 * m.d;
+    let pill = Rect::new(
+        area.x + (area.w - w) / 2.0,
+        area.y + (area.h - h) / 2.0 + (1.0 - appear) * 6.0,
+        w,
+        h,
+    );
+    let before = ui.p.opacity;
+    ui.p.opacity = before * alpha;
+    ui.p.glow(pill, h / 2.0, pal.shadow.with_alpha(0.35), 10.0);
+    ui.p.rect(pill, h / 2.0, pal.surface_container_high);
+    ui.p.outline(pill, h / 2.0, 1.0, colour.with_alpha(0.45));
+    let (icx, cy) = (pill.x + h * 0.62, pill.y + h / 2.0);
+    match glyph {
+        Some(glyph) => ui.p.icon(glyph, icx, cy, h * 0.55, 1.0, colour),
+        None => {
+            // A spinner: an arc going round.
+            let turn = age * std::f32::consts::TAU * 1.2;
+            ui.p.arc(icx, cy, h * 0.22, turn, 4.2, 2.2 * m.d, colour);
+        }
+    }
+    ui.p.text(
+        label,
+        Rect::new(pill.x + h * 1.05, pill.y, tw + 8.0, h),
+        style,
+        pal.on_surface,
+    );
+    ui.p.opacity = before;
+}
+
+/// The wallpaper command: the folder's wallpapers as a slider of little
+/// desktops (the bar and the frame drawn over each, as they will look),
+/// the chosen one in the middle, its neighbours smaller at the sides. A
+/// click on a neighbour (or ←/→, the wheel) brings it to the middle; a
+/// click on the middle one, Enter or Apply sets it.
+fn wallpaper_slider(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let s = crate::strings::word;
+    let count = launcher.items.len();
+    // Glide towards the selection, the same speed at any frame rate.
+    let now = ui.now;
+    let target = launcher.selected as f32;
+    let (mut pos, last) = launcher.slide.get();
+    match last {
+        Some(last) => {
+            let dt = now.saturating_duration_since(last).as_secs_f32().min(0.1);
+            pos += (target - pos) * (1.0 - (-dt * 11.0).exp());
+            if (target - pos).abs() < 0.002 {
+                pos = target;
+            }
+        }
+        None => pos = target,
+    }
+    launcher.slide.set((pos, Some(now)));
+    ui.scroll(area, Action::LauncherSelect(usize::MAX));
+
+    // The selection's name, where it is in the list, and "Current".
+    let head = 26.0 * m.d;
+    let item = &launcher.items[launcher.selected];
+    let selected_path = match &item.kind {
+        Kind::Run(Action::SetWallpaper(path)) => Some(path.clone()),
+        _ => None,
+    };
+    let current = selected_path.is_some() && selected_path == launcher.current_wall;
+    let counter = format!("{} / {count}", launcher.selected + 1);
+    let small = TextStyle::new(t.font.small).weight(600.0);
+    let (cw, _) = ui.p.measure(&counter, small);
+    ui.p.text(
+        &item.title,
+        Rect::new(area.x, area.y, area.w - cw - 12.0, head),
+        TextStyle::new(t.font.smaller).weight(650.0),
+        pal.on_surface,
+    );
+    ui.p.text(
+        &counter,
+        Rect::new(area.right() - cw, area.y, cw + 2.0, head),
+        small,
+        pal.on_surface_variant,
+    );
+
+    // The little desktops.
+    let foot = 44.0 * m.d;
+    let stage = Rect::new(
+        area.x,
+        area.y + head + 6.0 * m.d,
+        area.w,
+        area.h - head - foot - 12.0 * m.d,
+    );
+    let aspect = ui
+        .state
+        .wallpaper
+        .as_ref()
+        .map_or(16.0 / 9.0, |(_, image)| {
+            image.width.max(1) as f32 / image.height.max(1) as f32
+        })
+        .clamp(1.0, 3.6);
+    let card_h = stage.h.min(stage.w * 0.6 / aspect);
+    let card_w = card_h * aspect;
+    let (cx, cy) = stage.center();
+    let spacing = card_w * 0.74;
+    let mut order: Vec<usize> = (0..count)
+        .filter(|&i| (i as f32 - pos).abs() < 2.6)
+        .collect();
+    // The far ones first, so the middle one lies on top.
+    order.sort_by(|&a, &b| {
+        (b as f32 - pos)
+            .abs()
+            .partial_cmp(&(a as f32 - pos).abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    ui.p.clip(Rect::new(
+        area.x - m.pad,
+        stage.y - 8.0,
+        area.w + m.pad * 2.0,
+        stage.h + 16.0,
+    ));
+    for i in order {
+        let offset = i as f32 - pos;
+        let distance = offset.abs();
+        let scale = 1.0 - 0.24 * distance.min(1.6);
+        let (w, h) = (card_w * scale, card_h * scale);
+        let x = cx + offset.signum() * spacing * distance.powf(0.85) - w / 2.0;
+        let r = Rect::new(x, cy - h / 2.0, w, h);
+        let radius = 10.0 * m.d * scale;
+        let fade = (1.0 - 0.38 * distance).clamp(0.0, 1.0);
+        let before = ui.p.opacity;
+        ui.p.opacity = before * fade;
+        ui.p.glow(r, radius, pal.shadow.with_alpha(0.45), 14.0 * scale);
+        let path = match &launcher.items[i].kind {
+            Kind::Run(Action::SetWallpaper(path)) => Some(path),
+            _ => None,
+        };
+        match path.and_then(|p| launcher.thumbs.get(p).cloned().flatten()) {
+            Some(image) => {
+                let key = state::image_key(&format!(
+                    "wallthumb:{}",
+                    path.map_or(String::new(), |p| p.display().to_string())
+                ));
+                ui.p.image(key, &image, r, radius);
+            }
+            None => {
+                ui.p.rect(r, radius, pal.surface_container_highest);
+                let turn = ui
+                    .now
+                    .duration_since(*SPIN.get_or_init(Instant::now))
+                    .as_secs_f32()
+                    * std::f32::consts::TAU;
+                ui.p.arc(
+                    r.center().0,
+                    r.center().1,
+                    12.0 * m.d * scale,
+                    turn,
+                    4.0,
+                    2.0 * m.d,
+                    pal.primary,
+                );
+            }
+        }
+        // As on the desktop: the bar and the frame around the windows.
+        mock_desktop(ui, r, radius, scale);
+        if i == launcher.selected {
+            ui.p.outline(
+                r.inset(-3.0 * m.d),
+                radius + 3.0 * m.d,
+                2.5 * m.d,
+                pal.primary,
+            );
+            ui.click(r, Action::LauncherRun(i));
+            if path.is_some() && path == launcher.current_wall.as_ref() {
+                badge(ui, r, m, s("wall_current"));
+            }
+        } else {
+            // Darker the farther, and a click brings it to the middle.
+            ui.p.rect(r, radius, pal.scrim.with_alpha(0.25 * distance.min(1.0)));
+            ui.click(r, Action::LauncherSelect(i));
+        }
+        ui.p.opacity = before;
+    }
+    ui.p.unclip();
+
+    // Below: back, the dots (the selection a longer pill), forward, Apply.
+    let fy = area.bottom() - foot;
+    let arrow = 32.0 * m.d;
+    let apply_label = if current {
+        s("wall_current")
+    } else {
+        s("wall_apply")
+    };
+    let apply_style = TextStyle::new(t.font.small).weight(650.0);
+    let (aw, _) = ui.p.measure(apply_label, apply_style);
+    let apply = Rect::new(
+        area.right() - aw - 40.0 * m.d,
+        fy + (foot - arrow) / 2.0,
+        aw + 40.0 * m.d,
+        arrow,
+    );
+    let back = Rect::new(area.x, fy + (foot - arrow) / 2.0, arrow, arrow);
+    let next = Rect::new(back.right() + 6.0 * m.d, back.y, arrow, arrow);
+    for (r, glyph, delta) in [
+        (back, icons::CHEVRON_LEFT, -1i32),
+        (next, icons::CHEVRON_RIGHT, 1),
+    ] {
+        let to = launcher.selected as i32 + delta;
+        let usable = to >= 0 && (to as usize) < count;
+        let hovered = usable && ui.hovered(r);
+        ui.p.rect(
+            r,
+            arrow / 2.0,
+            pal.on_surface.with_alpha(if hovered { 0.14 } else { 0.07 }),
+        );
+        ui.p.icon(
+            glyph,
+            r.center().0,
+            r.center().1,
+            arrow * 0.62,
+            1.0,
+            pal.on_surface.with_alpha(if usable { 1.0 } else { 0.3 }),
+        );
+        if usable {
+            ui.click(r, Action::LauncherSelect(to as usize));
+        }
+    }
+    let dots_area = Rect::new(
+        next.right() + 12.0 * m.d,
+        fy,
+        apply.x - next.right() - 24.0 * m.d,
+        foot,
+    );
+    let shown = count.min(15);
+    let first = launcher
+        .selected
+        .saturating_sub(shown / 2)
+        .min(count - shown);
+    let dot = 6.0 * m.d;
+    let gap = 6.0 * m.d;
+    let wide = dot * 3.2;
+    let total = shown as f32 * (dot + gap) - gap + (wide - dot);
+    let mut x = dots_area.x + (dots_area.w - total) / 2.0;
+    for i in first..first + shown {
+        let on = i == launcher.selected;
+        let w = if on { wide } else { dot };
+        let r = Rect::new(x, dots_area.center().1 - dot / 2.0, w, dot);
+        ui.p.rect(
+            r,
+            dot / 2.0,
+            if on {
+                pal.primary
+            } else {
+                pal.on_surface.with_alpha(0.25)
+            },
+        );
+        ui.click(r.inset(-3.0), Action::LauncherSelect(i));
+        x += w + gap;
+    }
+    let hovered = !current && ui.hovered(apply);
+    ui.p.rect(
+        apply,
+        arrow / 2.0,
+        if current {
+            pal.on_surface.with_alpha(0.08)
+        } else if hovered {
+            pal.primary.mix(pal.on_primary, 0.12)
+        } else {
+            pal.primary
+        },
+    );
+    ui.p.text(
+        apply_label,
+        apply,
+        apply_style.center(),
+        if current {
+            pal.on_surface_variant
+        } else {
+            pal.on_primary
+        },
+    );
+    if !current {
+        ui.click(apply, Action::LauncherRun(launcher.selected));
+    }
+}
+
+static SPIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// The shell over a little desktop: the bar on its side and the frame
+/// around the windows, in proportion.
+fn mock_desktop(ui: &mut Ui, r: Rect, radius: f32, scale: f32) {
+    use norbanner_config::Side;
+    let pal = *ui.pal;
+    // A 1920-pixel-wide screen shrunk to the card.
+    let k = r.w / 1920.0;
+    let bar = (crate::modules::bar::width(
+        ui.t.bar_inner,
+        ui.config.border.thickness,
+        ui.t.padding.small,
+    ) * k)
+        .max(4.0 * scale);
+    let frame = (ui.config.border.thickness * k).max(1.5 * scale);
+    let glass = pal.surface.with_alpha(0.72);
+    let inner = match ui.config.bar.side {
+        Side::Left => Rect::new(r.x + bar, r.y + frame, r.w - bar - frame, r.h - frame * 2.0),
+        Side::Right => Rect::new(
+            r.x + frame,
+            r.y + frame,
+            r.w - bar - frame,
+            r.h - frame * 2.0,
+        ),
+        Side::Top => Rect::new(r.x + frame, r.y + bar, r.w - frame * 2.0, r.h - bar - frame),
+        Side::Bottom => Rect::new(
+            r.x + frame,
+            r.y + frame,
+            r.w - frame * 2.0,
+            r.h - bar - frame,
+        ),
+    };
+    let bar_rect = match ui.config.bar.side {
+        Side::Left => Rect::new(r.x, r.y, bar, r.h),
+        Side::Right => Rect::new(r.right() - bar, r.y, bar, r.h),
+        Side::Top => Rect::new(r.x, r.y, r.w, bar),
+        Side::Bottom => Rect::new(r.x, r.bottom() - bar, r.w, bar),
+    };
+    if ui.config.border.thickness > 0.0 {
+        // The frame: the card's edge, less the windows' area.
+        let edge = [
+            Rect::new(r.x, r.y, r.w, inner.y - r.y),
+            Rect::new(r.x, inner.bottom(), r.w, r.bottom() - inner.bottom()),
+            Rect::new(r.x, inner.y, inner.x - r.x, inner.h),
+            Rect::new(inner.right(), inner.y, r.right() - inner.right(), inner.h),
+        ];
+        ui.p.clip(r);
+        for e in edge {
+            ui.p.rect(e, 0.0, glass);
+        }
+        ui.p.unclip();
+        ui.p.outline(
+            inner,
+            (ui.config.border.rounding * k).min(inner.h / 2.0),
+            1.0,
+            pal.outline_variant.with_alpha(0.6),
+        );
+    } else {
+        ui.p.clip(r);
+        ui.p.rect(bar_rect, 0.0, glass);
+        ui.p.unclip();
+    }
+    // A few dots on the bar, for its icons.
+    let (along, across) = if bar_rect.w > bar_rect.h {
+        (bar_rect.w, bar_rect.h)
+    } else {
+        (bar_rect.h, bar_rect.w)
+    };
+    let dot = (across * 0.32).max(1.5);
+    for n in 0..4 {
+        let at = along * (0.12 + n as f32 * 0.05);
+        let (x, y) = if bar_rect.w > bar_rect.h {
+            (bar_rect.x + at, bar_rect.center().1)
+        } else {
+            (bar_rect.center().0, bar_rect.y + at)
+        };
+        ui.p.circle(x, y, dot / 2.0, pal.on_surface.with_alpha(0.55));
+    }
+    ui.p.outline(r, radius, 1.0, pal.on_surface.with_alpha(0.12));
+}
+
+/// A small label in the top-right corner of a picture.
+fn badge(ui: &mut Ui, r: Rect, m: &Metrics, label: &str) {
+    let pal = *ui.pal;
+    let style = TextStyle::new(ui.t.font.small).weight(700.0);
+    let (tw, _) = ui.p.measure(label, style);
+    let h = 22.0 * m.d;
+    let w = tw + h + 12.0 * m.d;
+    let pill = Rect::new(r.right() - w - 8.0 * m.d, r.y + 8.0 * m.d, w, h);
+    ui.p.rect(pill, h / 2.0, pal.primary);
+    ui.p.icon(
+        icons::CHECK,
+        pill.x + h * 0.55,
+        pill.center().1,
+        h * 0.62,
+        1.0,
+        pal.on_primary,
+    );
+    ui.p.text(
+        label,
+        Rect::new(pill.x + h, pill.y, tw + 6.0, h),
+        style,
+        pal.on_primary,
     );
 }
 

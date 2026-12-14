@@ -232,6 +232,12 @@ export function App() {
           <ColourInput label={t.customColour} value={config.theme.sourceColor}
             onChange={(sourceColor) => change({ theme: { sourceColor } })} />
         </SubRow>
+        <Row label={t.resetThemeColour}>
+          <button type="button" className="tonal-button"
+            onClick={() => void defaultConfig().then((d) => change({
+              theme: { source: d.theme.source, sourceColor: d.theme.sourceColor, variant: d.theme.variant },
+            }))}>{t.resetThemeColour}</button>
+        </Row>
         <Row label={t.mode}>
           <Segmented label={t.mode} value={config.theme.mode}
             options={[
@@ -289,6 +295,10 @@ export function App() {
               { value: "bottom", label: t.barSideBottom },
             ]}
             onChange={(side) => change({ bar: { side } })} />
+        </Row>
+        <Row label={t.barCentered} hint={t.barCenteredHint}>
+          <Toggle label={t.barCentered} checked={config.bar.centered ?? false}
+            onChange={(centered) => change({ bar: { centered } })} />
         </Row>
       </Card>
       <Card title={t.barLogo}>
@@ -549,6 +559,19 @@ export function App() {
         <Row label={t.shutdownAnimation} hint={t.shutdownAnimationHint}>
           <Toggle label={t.shutdownAnimation} checked={config.appearance.shutdownAnimation ?? true}
             onChange={(shutdownAnimation) => change({ appearance: { shutdownAnimation } })} />
+        </Row>
+        <Row label={t.performance} hint={t.performanceHint}>
+          <Segmented label={t.performance} value={config.appearance.performance ?? "balanced"}
+            options={[
+              { value: "max", label: t.performanceMax },
+              { value: "balanced", label: t.performanceBalanced },
+              { value: "visual", label: t.performanceVisual },
+            ]}
+            onChange={(performance) => change({ appearance: { performance } })} />
+        </Row>
+        <Row label={t.neonFrame} hint={t.neonFrameHint}>
+          <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
+            onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
         </Row>
       </Card>
       <Card title={t.fonts}>

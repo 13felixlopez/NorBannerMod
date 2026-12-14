@@ -15,6 +15,7 @@
   "sourceAccent": "Windows accent",
   "sourceCustom": "Custom",
   "customColour": "Colour",
+  "resetThemeColour": "Reset theme colour",
   "mode": "Mode",
   "modeDark": "Dark",
   "modeLight": "Light",
@@ -52,6 +53,8 @@
   "barSideTop": "Top",
   "barSideBottom": "Bottom",
   "side": "Side",
+  "barCentered": "Centered",
+  "barCenteredHint": "Gathers the bar's items in the middle on a soft glass island, like a dock.",
   "barEntries": "Items",
   "entryNames": {
     "logo": "Logo (opens the launcher)",
@@ -60,6 +63,7 @@
     "activeWindow": "Active window",
     "tray": "Hidden icons",
     "weather": "Weather",
+    "music": "Music",
     "clock": "Clock",
     "statusIcons": "Status icons",
     "power": "Power"
@@ -223,7 +227,14 @@
   "mainColours": "Main colour",
   "mainColoursHint": "A quick choice for the colour of the whole system.",
   "startupAnimation": "Startup animation",
-  "startupAnimationHint": "Meteors of light falling into the logo while Norbanner starts.",
+  "startupAnimationHint": "Star Play: an arcade start screen with a PLAY button and a five-second countdown.",
   "shutdownAnimation": "Shutdown animation",
-  "shutdownAnimationHint": "\"Game Over\" on the whole screen before the computer shuts down."
+  "shutdownAnimationHint": "Arcade screens on the whole screen before shutting down (Game Over), restarting, signing out or sleeping.",
+  "performance": "Performance",
+  "performanceHint": "Maximum performance: fewer frames, shorter animations, plain panels and no neon frame. Visual: every effect at the smoothest rate.",
+  "performanceMax": "Maximum performance",
+  "performanceBalanced": "Balanced",
+  "performanceVisual": "Visual",
+  "neonFrame": "Neon frame",
+  "neonFrameHint": "A soft light around the windows in the colour of the playing song's cover, beating with the music."
 }

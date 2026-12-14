@@ -19,7 +19,7 @@ export type HoverEffect = typeof HOVER_EFFECTS[number];
 export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
-  text: string; parts: string[]; font: string; tilt: number; drip?: string;
+  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; drip?: string; note?: number;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
@@ -38,6 +38,8 @@ export interface Config {
     animScale: number;
     startupAnimation: boolean;
     shutdownAnimation: boolean;
+    neonFrame?: boolean;
+    performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };
   theme: { source: SchemeSource; sourceColor: string; mode: Mode; variant: string };
@@ -52,6 +54,8 @@ export interface Config {
   bar: {
     /** The screen edge the bar sits on. */
     side: "left" | "right" | "top" | "bottom";
+    /** Items gathered in the middle on a glass island. */
+    centered?: boolean;
     persistent: boolean;
     /** Image file for the logo; empty uses Norbanner's. */
     logo: string;

@@ -16,7 +16,14 @@ use norbanner_core::{
 use norbanner_shell::status::Network;
 use norbanner_theme::Color;
 
-use crate::{actions::Action, icons, render::paint::TextStyle, state::image_key, ui::Ui};
+use crate::{
+    actions::Action,
+    icons,
+    layout::{self, Item, Justify},
+    render::paint::TextStyle,
+    state::image_key,
+    ui::Ui,
+};
 
 /// Per-screen bar state that outlives a frame.
 pub struct BarState {
@@ -75,6 +82,7 @@ enum Entry {
     Clock,
     StatusIcons,
     Power,
+    Music,
 }
 
 fn entry(id: &str) -> Option<Entry> {
@@ -88,6 +96,7 @@ fn entry(id: &str) -> Option<Entry> {
         "clock" => Entry::Clock,
         "statusIcons" => Entry::StatusIcons,
         "power" => Entry::Power,
+        "music" => Entry::Music,
         _ => return None,
     })
 }
@@ -140,38 +149,13 @@ fn accents(ui: &Ui) -> (Color, Color) {
 
 /// The bar's long axis: vertical on the left and right edges, horizontal on
 /// the top and bottom ones.
-#[derive(Clone, Copy, PartialEq)]
-enum Along {
-    Vertical,
-    Horizontal,
-}
-
-impl Along {
-    fn of(bar: Rect) -> Self {
-        if bar.w > bar.h {
-            Along::Horizontal
-        } else {
-            Along::Vertical
-        }
-    }
-
-    /// Where the bar starts and how long it is on this axis.
-    fn span(self, bar: Rect) -> (f32, f32) {
-        match self {
-            Along::Vertical => (bar.y, bar.h),
-            Along::Horizontal => (bar.x, bar.w),
-        }
-    }
-}
+use layout::Axis as Along;
 
 pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     let t = *ui.t;
     let inner = t.bar_inner;
     let along = Along::of(bar);
-    let (cross_start, cross_len) = match along {
-        Along::Vertical => (bar.x, bar.w),
-        Along::Horizontal => (bar.y, bar.h),
-    };
+    let (cross_start, cross_len) = along.cross(bar);
     let cross = cross_start + (cross_len - inner) / 2.0;
     let entries: Vec<Entry> = ui
         .config
@@ -200,25 +184,43 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     };
     let spacing = t.spacing.medium;
     let v_padding = t.padding.large;
+    let centered = ui.config.bar.centered;
+    let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
+        music_length(ui, vertical)
+    } else {
+        0.0
+    };
     let heights_for = |fit: Fit| -> Vec<Option<f32>> {
         entries
             .iter()
             .map(|e| match e {
+                // Gathered in the middle: no room between the items.
+                Entry::Spacer if centered => Some(0.0),
                 Entry::Spacer | Entry::ActiveWindow => None,
+                Entry::Music => Some(music_len),
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
                 Entry::Weather => Some(weather_len),
                 Entry::Clock => Some(clock_height(ui, fit)),
-                Entry::StatusIcons => Some(status_height(ui)),
+                Entry::StatusIcons => Some(status_height(ui, along)),
                 Entry::Power => Some(inner),
             })
             .collect()
     };
-    let fixed_for = |heights: &[Option<f32>]| {
-        let shown = heights.iter().filter(|h| h.is_none_or(|h| h > 0.0)).count();
-        heights.iter().flatten().sum::<f32>() + spacing * shown.saturating_sub(1) as f32
+    // Each entry as a flex item: a fixed length, or a share of the rest.
+    let items_for = |heights: &[Option<f32>], active_h: f32| -> Vec<Item> {
+        entries
+            .iter()
+            .zip(heights)
+            .map(|(entry, height)| match (entry, height) {
+                (_, Some(h)) => Item::fixed(*h),
+                (Entry::ActiveWindow, None) => Item::fixed(active_h),
+                _ => Item::grow(1.0),
+            })
+            .collect()
     };
+    let fixed_for = |heights: &[Option<f32>]| layout::needed(&items_for(heights, 0.0), spacing);
     // The app's name counts when choosing what to leave out (up to a
     // reasonable length), so it is not the first thing squeezed.
     let wanted_name = if has_active {
@@ -244,12 +246,18 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     } else {
         0.0
     };
-    let spacers = entries
-        .iter()
-        .filter(|e| matches!(e, Entry::Spacer))
-        .count()
-        .max(1) as f32;
-    let free = ((left - active_h) / spacers).max(0.0);
+    let items = items_for(&heights, active_h);
+    let slots = layout::flex(
+        &items,
+        along.span(bar).0 + v_padding,
+        available,
+        spacing,
+        if centered {
+            Justify::Center
+        } else {
+            Justify::Start
+        },
+    );
 
     // Scrolling: workspaces over the workspace island, volume over the
     // first half, brightness over the second.
@@ -276,20 +284,19 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.bluetooth = None;
     state.battery = None;
     state.power = None;
-    let mut along_pos = along.span(bar).0 + v_padding;
-    for (entry, height) in entries.iter().zip(&heights) {
-        if height.is_some_and(|h| h <= 0.0) {
-            continue;
-        }
-        let h = height.unwrap_or(if matches!(entry, Entry::ActiveWindow) {
-            active_h
-        } else {
-            free
-        });
-        let rect = match along {
-            Along::Vertical => Rect::new(cross, along_pos, inner, h),
-            Along::Horizontal => Rect::new(along_pos, cross, h, inner),
-        };
+    if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
+        // The items in the middle, on a soft glass island.
+        let used = layout::needed(&items, spacing);
+        let pad = t.padding.large;
+        let island = along.rect(
+            (first.0 - pad, used + pad * 2.0),
+            (cross - pad * 0.5, inner + pad),
+        );
+        glass_island(ui, island);
+    }
+    for (entry, slot) in entries.iter().zip(&slots) {
+        let Some(slot) = *slot else { continue };
+        let rect = along.rect(slot, (cross, inner));
         match entry {
             Entry::Logo => logo(ui, rect),
             Entry::Workspaces => workspaces(ui, rect, state, fit, along),
@@ -306,10 +313,185 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 state.power = Some(rect);
                 power_button(ui, rect);
             }
+            Entry::Music => music(ui, rect, along),
         }
-        along_pos += h + spacing;
     }
 }
+
+/// A soft glass island (as macOS's dock): a light frosted pill, a light
+/// top edge and a thin rim.
+fn glass_island(ui: &mut Ui, r: Rect) {
+    let pal = *ui.pal;
+    let radius = r.w.min(r.h) / 2.0;
+    ui.p.glow(r, radius, pal.shadow.with_alpha(0.25), 12.0);
+    ui.p.rect_vgradient(
+        r,
+        radius,
+        pal.on_surface.with_alpha(0.1),
+        pal.on_surface.with_alpha(0.04),
+    );
+    ui.p.outline(r, radius, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.14));
+}
+
+/// How long the music item is: its cover, words and button along a top or
+/// bottom bar; nothing on a side bar or while nothing plays.
+fn music_length(ui: &Ui, vertical: bool) -> f32 {
+    // Only on a top or bottom bar: a side bar has no room for it.
+    if vertical || ui.state.media.is_none() {
+        return 0.0;
+    }
+    ui.t.bar_inner * 6.2
+}
+
+/// The song playing: its cover (with a little equalizer while it plays),
+/// title and artist, play/pause, and its progress as a thin line. A click
+/// on it brings the player forward.
+fn music(ui: &mut Ui, rect: Rect, along: Along) {
+    let Some(track) = ui.state.media.clone() else {
+        return;
+    };
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let now = ui.now;
+    let main = ui.state.cover_color.unwrap_or(pal.primary);
+    let progress = track
+        .timeline
+        .map(|line| line.position_at(now).as_secs_f32() / line.duration.as_secs_f32().max(1.0));
+    let side = rect.w.min(rect.h);
+    let cover = Rect::new(rect.x, rect.y + (rect.h - side) / 2.0, side, side);
+    let radius = side * 0.28;
+    let hovered = ui.hovered(rect);
+    let art_key = image_key(&format!(
+        "barcover:{}:{}",
+        track.title,
+        track.artwork.as_ref().map_or(0, |a| a.width)
+    ));
+    let draw_cover = |ui: &mut Ui, r: Rect| match track.artwork.clone() {
+        Some(art) => ui.p.image(art_key, &art, r, radius),
+        None => {
+            ui.p.rect(r, radius, main.with_alpha(0.85));
+            ui.p.icon(
+                icons::MUSIC_NOTE,
+                r.center().0,
+                r.center().1,
+                r.w * 0.5,
+                1.0,
+                pal.on_primary,
+            );
+        }
+    };
+    if matches!(along, Along::Vertical) {
+        return;
+    }
+    // A soft glass pill under it all; it lights up under the pointer.
+    ui.p.rect(
+        rect,
+        rect.h / 2.0,
+        pal.on_surface.with_alpha(if hovered { 0.12 } else { 0.06 }),
+    );
+    let art = cover.inset(side * 0.12);
+    draw_cover(ui, art);
+    // The equalizer beside the cover: the sound when it is analysed,
+    // otherwise a gentle dance; still while paused.
+    let bars = 3;
+    let eq_w = side * 0.32;
+    let eq = Rect::new(
+        art.right() + side * 0.18,
+        rect.y + side * 0.3,
+        eq_w,
+        side * 0.4,
+    );
+    let sound = ui.state.spectrum;
+    let clock = now
+        .duration_since(*EQ_START.get_or_init(Instant::now))
+        .as_secs_f32();
+    for k in 0..bars {
+        let v = if !track.playing {
+            0.2
+        } else if sound.level > 0.01 {
+            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
+        } else {
+            0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
+        };
+        let bw = eq_w / (bars as f32 * 1.6);
+        let h = eq.h * v;
+        let x = eq.x + k as f32 * bw * 1.6;
+        ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
+    }
+    // The words, then play/pause.
+    let button = Rect::new(rect.right() - side, rect.y, side, side);
+    let text_x = eq.right() + side * 0.22;
+    let text_w = (button.x - text_x - 4.0).max(0.0);
+    let two_lines = rect.h >= 30.0;
+    if two_lines {
+        let line = rect.h * 0.36;
+        ui.p.text(
+            &track.title,
+            Rect::new(text_x, rect.y + rect.h * 0.13, text_w, line),
+            TextStyle::new(t.font.small).weight(650.0),
+            pal.on_surface,
+        );
+        ui.p.text(
+            &track.artist,
+            Rect::new(text_x, rect.y + rect.h * 0.13 + line, text_w, line),
+            TextStyle::new(t.font.small * 0.92),
+            pal.on_surface_variant,
+        );
+    } else {
+        ui.p.text(
+            &format!("{} · {}", track.title, track.artist),
+            Rect::new(text_x, rect.y, text_w, rect.h),
+            TextStyle::new(t.font.small).weight(600.0),
+            pal.on_surface,
+        );
+    }
+    ui.click(
+        Rect::new(rect.x, rect.y, button.x - rect.x, rect.h),
+        Action::OpenPlayer,
+    );
+    let button_hovered = ui.hovered(button);
+    if button_hovered {
+        ui.p.circle(
+            button.center().0,
+            button.center().1,
+            side * 0.38,
+            pal.on_surface.with_alpha(0.1),
+        );
+    }
+    ui.p.icon(
+        if track.playing {
+            icons::PAUSE
+        } else {
+            icons::PLAY_ARROW
+        },
+        button.center().0,
+        button.center().1,
+        side * 0.55,
+        1.0,
+        pal.on_surface,
+    );
+    if track.toggle {
+        ui.click(button, Action::Media(crate::media::Control::PlayPause));
+    }
+    // The progress, a thin line along the bottom of the pill.
+    if let Some(progress) = progress {
+        let inset = rect.h / 2.0;
+        let y = rect.bottom() - 2.5;
+        let w = rect.w - inset * 2.0;
+        ui.p.rect(
+            Rect::new(rect.x + inset, y, w, 1.5),
+            0.75,
+            pal.on_surface.with_alpha(0.12),
+        );
+        ui.p.rect(
+            Rect::new(rect.x + inset, y, w * progress.clamp(0.0, 1.0), 1.5),
+            0.75,
+            main,
+        );
+    }
+}
+
+static EQ_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 /// The logo, on its own (no background): the image set in `bar.logo`, or
 /// Norbanner's. It grows a little under the pointer. Click: the launcher.
@@ -381,7 +563,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = accents(ui);
-    let scale = ui.config.appearance.anim_scale;
+    let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
     ui.p.rect(rect, t.rounding.medium.min(rect.w / 2.0), ui.layer);
     if ui.config.bar.scroll_actions.workspaces {
@@ -747,16 +929,23 @@ fn statuses(ui: &Ui) -> Vec<Status> {
 }
 
 /// Height of one status row; the battery capsule is taller.
-fn status_row(t: &crate::tokens::Tokens, status: Status) -> f32 {
-    match status {
-        Status::Battery => t.icon.small * 1.1 + t.spacing.extra_small + t.font.small * 1.3,
+fn status_row(t: &crate::tokens::Tokens, status: Status, along: Along) -> f32 {
+    match (status, along) {
+        // Standing: the capsule with the percentage under it.
+        (Status::Battery, Along::Vertical) => {
+            t.icon.small * 1.1 + t.spacing.extra_small + t.font.small * 1.3
+        }
+        // Lying down: the capsule, its terminal, then the percentage.
+        (Status::Battery, Along::Horizontal) => {
+            t.icon.small * 1.1 + 3.0 + t.spacing.extra_small * 2.0 + t.font.small * 1.7
+        }
         _ => t.icon.small + t.spacing.small,
     }
 }
 
-fn status_height(ui: &Ui) -> f32 {
+fn status_height(ui: &Ui, along: Along) -> f32 {
     let t = ui.t;
-    let rows: f32 = statuses(ui).iter().map(|&s| status_row(t, s)).sum();
+    let rows: f32 = statuses(ui).iter().map(|&s| status_row(t, s, along)).sum();
     rows.max(t.icon.small) + t.padding.medium * 2.0
 }
 
@@ -788,46 +977,108 @@ pub fn volume_icon(percent: f32, muted: bool) -> char {
 
 /// The battery as a capsule filling with gradient liquid, its percentage
 /// underneath.
-fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool) {
+/// The battery as a capsule of liquid: standing on a vertical bar, with the
+/// percentage under it; lying down on a horizontal one, with the percentage
+/// beside it.
+fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = accents(ui);
     let low = percent <= 15 && !charging;
     let (from, to) = if low { (pal.error, pal.error) } else { (b, a) };
-    let body_h = t.icon.small * 1.1;
-    let body_w = body_h * 0.52;
-    let (cx, _) = area.center();
-    let body = Rect::new(
-        cx - body_w / 2.0,
-        area.y + t.spacing.extra_small,
-        body_w,
-        body_h,
-    );
+    let long = t.icon.small * 1.1;
+    let thick = long * 0.52;
+    let standing = along == Along::Vertical;
+    let (cx, cy) = area.center();
+    let (body, nub) = if standing {
+        let body = Rect::new(
+            cx - thick / 2.0,
+            area.y + t.spacing.extra_small,
+            thick,
+            long,
+        );
+        let nub = Rect::new(cx - thick * 0.2, body.y - 2.5, thick * 0.4, 3.0);
+        (body, nub)
+    } else {
+        let body = Rect::new(
+            area.x + t.spacing.extra_small,
+            cy - thick / 2.0,
+            long,
+            thick,
+        );
+        let nub = Rect::new(body.right() - 0.5, cy - thick * 0.2, 3.0, thick * 0.4);
+        (body, nub)
+    };
     // Terminal nub, shell, then the liquid.
-    ui.p.rect(
-        Rect::new(cx - body_w * 0.2, body.y - 2.5, body_w * 0.4, 3.0),
-        1.5,
-        pal.outline,
-    );
-    ui.p.rect(body, body_w * 0.3, pal.surface_container_highest);
+    ui.p.rect(nub, 1.5, pal.outline);
+    ui.p.rect(body, thick * 0.3, pal.surface_container_highest);
     let inner = body.inset(2.5);
-    let level = inner.h * f32::from(percent.min(100)) / 100.0;
-    if level > 0.5 {
-        let liquid = Rect::new(inner.x, inner.bottom() - level, inner.w, level);
-        ui.p.rect_gradient(liquid, (inner.w * 0.3).min(level / 2.0), from, to);
+    let fill = f32::from(percent.min(100)) / 100.0;
+    let level = if standing { inner.h } else { inner.w } * fill;
+    // The charger just plugged in or out: a few seconds of animation.
+    let plug = crate::modules::battery::plug_phase(ui.state, ui.now);
+    if let Some((plugged, t)) = plug {
+        let fade = (1.0 - t).powf(0.6);
+        let colour = if plugged { a } else { pal.outline };
+        ui.p.glow(
+            body,
+            thick * 0.3,
+            colour.with_alpha(0.55 * fade),
+            6.0 + 4.0 * fade,
+        );
     }
-    if charging {
+    if level > 0.5 {
+        // Filling up from the bottom, or from the left.
+        let liquid = if standing {
+            Rect::new(inner.x, inner.bottom() - level, inner.w, level)
+        } else {
+            Rect::new(inner.x, inner.y, level, inner.h)
+        };
+        let radius = (inner.w.min(inner.h) * 0.3).min(level / 2.0);
+        ui.p.rect_gradient(liquid, radius, from, to);
+        // Plugged in: light runs along the liquid, twice.
+        if let Some((true, t)) = plug {
+            let run = (t * 2.0).fract();
+            let clear = Color::rgba(1.0, 1.0, 1.0, 0.0);
+            let light = Color::rgba(1.0, 1.0, 1.0, 0.55 * (1.0 - t));
+            ui.p.clip(liquid);
+            if standing {
+                let band = inner.h * 0.35;
+                let top = inner.bottom() - run * (inner.h + band);
+                ui.p.rect_vgradient(Rect::new(inner.x, top, inner.w, band), 0.0, clear, light);
+            } else {
+                let band = inner.w * 0.35;
+                let left = inner.x - band + run * (inner.w + band);
+                ui.p.rect_gradient(Rect::new(left, inner.y, band, inner.h), 0.0, clear, light);
+            }
+            ui.p.unclip();
+        }
+    }
+    // The bolt: beats in when plugged in, shrinks away when plugged out.
+    let bolt = match plug {
+        Some((true, t)) => Some(1.0 + 0.3 * (-((t - 0.08) * 14.0).powi(2)).exp()),
+        Some((false, t)) => Some((1.0 - t * 3.0).max(0.0)),
+        None => charging.then_some(1.0),
+    };
+    if let Some(scale) = bolt.filter(|s| *s > 0.01) {
         let (lx, ly) = body.center();
+        ui.p.push_scale(scale, lx, ly);
         ui.p.icon(
             icons::BATTERY_CHARGING_FULL,
             lx,
             ly,
-            body_h * 0.62,
+            long * 0.62,
             1.0,
             pal.on_surface,
         );
+        ui.p.pop_transform();
     }
-    let label = Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3);
+    let label = if standing {
+        Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3)
+    } else {
+        let x = nub.right() + t.spacing.extra_small;
+        Rect::new(x, area.y, (area.right() - x).max(0.0), area.h)
+    };
     ui.p.text(
         &percent.to_string(),
         label,
@@ -843,7 +1094,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     ui.p.rect(rect, t.full, ui.layer);
     let mut pos = along.span(rect).0 + t.padding.medium;
     for status in statuses(ui) {
-        let len = status_row(&t, status);
+        let len = status_row(&t, status, along);
         let (cell, cx, cy) = match along {
             Along::Vertical => (
                 Rect::new(rect.x, pos, rect.w, len),
@@ -904,7 +1155,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             }
             Status::Battery => {
                 if let Some(battery) = ui.state.battery {
-                    battery_capsule(ui, cell, battery.percent, battery.charging);
+                    battery_capsule(ui, cell, battery.percent, battery.charging, along);
                     state.battery = Some(cell);
                     ui.click(cell, Action::ToggleBattery);
                 }

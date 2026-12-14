@@ -8,6 +8,12 @@
 //!
 //! Other shortcuts (`alt+space`, `ctrl+alt+end` …) use `RegisterHotKey`.
 //!
+//! Windows' own taskbar stays hidden while Norbanner runs, but it can still
+//! end up with the keyboard focus (after a click on the desktop, Win+D, or
+//! when the window in front closes), with its Start button selected: Enter
+//! or Space then "pressed" that button and opened Start. Those two keys are
+//! kept from the hidden taskbar.
+//!
 //! While Norbanner's sliders are on, the volume keys go to the shell, not
 //! to Windows: Windows would show its own indicator for a frame or two
 //! before the shell could hide it.
@@ -21,11 +27,12 @@ use windows::Win32::{
             HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
             KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
             RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_LWIN,
-            VK_NUMLOCK, VK_RWIN, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+            VK_NUMLOCK, VK_RETURN, VK_RWIN, VK_SPACE, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
-            CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, SetWindowsHookExW,
-            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            CallNextHookEx, GetClassNameW, GetForegroundWindow, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
+            LLKHF_INJECTED, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
+            WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         },
     },
 };
@@ -36,6 +43,13 @@ use crate::events::{self, Event};
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 static SUPER_TAP: AtomicBool = AtomicBool::new(false);
+/// Star Play waits for PLAY: Enter and Space press it.
+static STAR_PLAY: AtomicBool = AtomicBool::new(false);
+
+/// Whether Enter and Space press Star Play's PLAY.
+pub fn set_star_play(waiting: bool) {
+    STAR_PLAY.store(waiting, Ordering::Relaxed);
+}
 /// The volume keys change the volume through the shell (see the top).
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
@@ -89,6 +103,15 @@ fn send_mask() {
     }
 }
 
+/// Whether the window in front is Windows' (hidden) taskbar.
+fn taskbar_in_front() -> bool {
+    let mut name = [0u16; 32];
+    // SAFETY: Read-only queries into a bounded local buffer.
+    let len = unsafe { GetClassNameW(GetForegroundWindow(), &mut name) }.max(0) as usize;
+    let name = String::from_utf16_lossy(&name[..len]);
+    name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd"
+}
+
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
@@ -110,7 +133,21 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             }
             return LRESULT(1);
         }
+        if !injected && STAR_PLAY.load(Ordering::Relaxed) && (vk == VK_RETURN || vk == VK_SPACE) {
+            if down {
+                events::push(Event::Service(crate::app::WM_STAR_PLAY));
+            }
+            return LRESULT(1);
+        }
         if !injected {
+            // Enter and Space never reach the hidden taskbar (see the top).
+            // Injected ones still do: opening the hidden icons sends Enter.
+            if (vk == VK_RETURN || vk == VK_SPACE)
+                && !WIN_DOWN.load(Ordering::Relaxed)
+                && taskbar_in_front()
+            {
+                return LRESULT(1);
+            }
             let is_win = vk == VK_LWIN || vk == VK_RWIN;
             if is_win && down {
                 if !WIN_DOWN.swap(true, Ordering::Relaxed) {

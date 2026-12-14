@@ -180,7 +180,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         return;
     };
     ui.scroll(rect, Action::LyricsOffset(0));
-    let scale = ui.config.appearance.anim_scale;
+    let scale = ui.config.appearance.anim();
     let now = ui.now;
     let line_p = Curve::EmphasizedDecel.ease(progress(view.changed, LINE, scale, now));
     let word_p = Curve::StandardDecel.ease(progress(view.word_changed, WORD, scale, now));

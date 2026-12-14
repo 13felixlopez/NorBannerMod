@@ -15,6 +15,7 @@
   "sourceAccent": "Couleur d'accent de Windows",
   "sourceCustom": "Personnalisée",
   "customColour": "Couleur",
+  "resetThemeColour": "Rétablir la couleur du thème",
   "mode": "Mode",
   "modeDark": "Sombre",
   "modeLight": "Clair",
@@ -52,6 +53,8 @@
   "barSideTop": "Haut",
   "barSideBottom": "Bas",
   "side": "Côté",
+  "barCentered": "Centrée",
+  "barCenteredHint": "Regroupe les éléments de la barre au milieu sur un îlot de verre doux, comme un dock.",
   "barEntries": "Éléments",
   "entryNames": {
     "logo": "Logo (ouvre le lanceur)",
@@ -60,6 +63,7 @@
     "activeWindow": "Fenêtre active",
     "tray": "Icônes masquées",
     "weather": "Météo",
+    "music": "Musique",
     "clock": "Horloge",
     "statusIcons": "Icônes d'état",
     "power": "Alimentation"
@@ -223,7 +227,14 @@
   "mainColours": "Couleur principale",
   "mainColoursHint": "Un choix rapide de la couleur de tout le système.",
   "startupAnimation": "Animation de démarrage",
-  "startupAnimationHint": "Des météores de lumière tombent vers le logo au démarrage de Norbanner.",
+  "startupAnimationHint": "Star Play : un écran de démarrage arcade avec un bouton PLAY et un compte à rebours de cinq secondes.",
   "shutdownAnimation": "Animation d'arrêt",
-  "shutdownAnimationHint": "« Game Over » sur tout l'écran avant l'arrêt de l'ordinateur."
+  "shutdownAnimationHint": "Écrans arcade avant l'arrêt (Game Over), le redémarrage, la déconnexion ou la mise en veille.",
+  "performance": "Performances",
+  "performanceHint": "Performances maximales : moins d'images, animations plus courtes, panneaux sans verre et sans cadre néon. Visuel : tous les effets, le plus fluides possible.",
+  "performanceMax": "Performances maximales",
+  "performanceBalanced": "Équilibré",
+  "performanceVisual": "Visuel",
+  "neonFrame": "Cadre néon",
+  "neonFrameHint": "Une lumière douce autour des fenêtres, aux couleurs de la pochette en cours, au rythme de la musique."
 }
