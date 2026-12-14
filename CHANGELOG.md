@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.81]
+
+### English
+
+- Fixed: maximized windows sometimes slipped under the bar for a few seconds and then moved back. Explorer recomputes the work area by itself now and then (for example when the hour changes) and made it the whole screen again. Norbanner noticed only every five seconds. It now registers the bar and frame with Explorer again, as invisible AppBars on each edge, so those recomputations keep the reserved space and windows no longer move. The work area is still also set directly, and it is checked every second instead of every five.
+- Fixed: the hidden tray icons bubble could open over the Wi-Fi panel and stay there while the pointer moved over the network list. While the Wi-Fi, Bluetooth or battery panel or the launcher is open, the bubble no longer opens on hover. Clicking the tray button closes the panel first.
+
+### Español
+
+- Arreglado: a veces las ventanas maximizadas se metían unos segundos debajo de la barra y luego volvían a su sitio. Explorer recalcula por su cuenta el área de trabajo de vez en cuando (por ejemplo, al cambiar la hora) y la volvía a poner como la pantalla entera. Norbanner solo lo notaba cada cinco segundos. Ahora vuelve a registrar la barra y el marco en Explorer, como AppBars invisibles en cada borde, así que esos recálculos respetan el espacio reservado y las ventanas ya no se mueven. El área de trabajo se sigue fijando también directamente y se revisa cada segundo en vez de cada cinco.
+- Arreglado: la burbuja de iconos ocultos de la bandeja podía abrirse encima del panel de Wi-Fi y quedarse ahí mientras el puntero pasaba por la lista de redes. Con el panel de Wi-Fi, Bluetooth o batería, o el lanzador abiertos, la burbuja ya no se abre al pasar el ratón. Al hacer clic en el botón de la bandeja, primero se cierra el panel.
+
 ## [0.1.80]
 
 ### English
