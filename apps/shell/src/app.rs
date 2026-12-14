@@ -501,16 +501,6 @@ fn settings_exe() -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
-/// In a debug shell, only open the dev Settings app when that exact app is
-/// already running. Otherwise the old configuration-file fallback is safer.
-fn settings_exe_for_action(
-    settings: Option<PathBuf>,
-    debug: bool,
-    is_running: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    settings.filter(|path| !debug || is_running(path))
-}
-
 /// How long between background looks for a newer version.
 const UPDATE_EVERY: Duration = Duration::from_secs(20 * 60 * 60);
 /// How long without input counts as the user being away (an install
@@ -2336,7 +2326,9 @@ impl App {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
                 screen.battery.set(false, scale, now);
-                screen.dash_state.weather_open = false;
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, now);
                 screen.set_activatable(false);
             }
         }
@@ -2344,7 +2336,9 @@ impl App {
         if launcher {
             screen.session.set(false, scale, now);
             screen.battery.set(false, scale, now);
-            screen.dash_state.weather_open = false;
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, now);
             // The dashboard hangs from the top; on short screens the two
             // would meet in the middle, so only one shows.
             screen.dashboard.set(false, scale, now);
@@ -2401,7 +2395,9 @@ impl App {
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
-            screen.dash_state.weather_open = false;
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, now);
             screen.set_activatable(false);
             screen.dirty = true;
         }
@@ -2716,22 +2712,9 @@ impl App {
                 self.close_keyboard_drawers();
             }
         } else {
-            screen.dash_state.weather_open = false;
-        }
-    }
-
-    fn toggle_weather(&mut self) {
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        let screen = &mut self.screens[i];
-        if !screen.dashboard.wanted {
-            return;
-        }
-        screen.dash_state.weather_open = !screen.dash_state.weather_open;
-        screen.dirty = true;
-        if screen.dash_state.weather_open && self.weather_stale() {
-            self.weather_work();
+            screen
+                .dash_state
+                .select(crate::modules::dashboard::Page::Dashboard, now);
         }
     }
 
@@ -2748,10 +2731,14 @@ impl App {
         let scale = self.config.appearance.anim();
         {
             let screen = &mut self.screens[i];
-            if screen.dashboard.wanted && screen.dash_state.weather_open {
+            if screen.dashboard.wanted
+                && screen.dash_state.page == crate::modules::dashboard::Page::Weather
+            {
                 screen.dashboard.set(false, scale, now);
                 screen.dashboard_pinned = false;
-                screen.dash_state.weather_open = false;
+                screen
+                    .dash_state
+                    .select(crate::modules::dashboard::Page::Dashboard, now);
                 screen.dirty = true;
                 return;
             }
@@ -2762,7 +2749,9 @@ impl App {
             self.close_keyboard_drawers();
         }
         let screen = &mut self.screens[i];
-        screen.dash_state.weather_open = true;
+        screen
+            .dash_state
+            .select(crate::modules::dashboard::Page::Weather, now);
         screen.dashboard.set(true, scale, now);
         screen.dashboard_pinned = true;
         screen.dirty = true;
@@ -2932,7 +2921,14 @@ impl App {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
-            Action::ToggleWeather => self.toggle_weather(),
+            Action::DashboardPage(page) => {
+                let Some(i) = self.pointer_screen() else {
+                    return;
+                };
+                let now = Instant::now();
+                self.screens[i].dash_state.select(page, now);
+                self.screens[i].dirty = true;
+            }
             Action::OpenWeather => self.open_weather(),
             Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
@@ -3446,13 +3442,15 @@ impl App {
                     // Found: its button in the launcher stops glowing.
                     self.save_config(|c| c.launcher.settings_seen = true);
                 }
-                let settings = settings_exe_for_action(
-                    settings_exe(),
-                    cfg!(debug_assertions),
-                    shell_link::is_executable_running,
-                );
-                match settings {
-                    Some(path) => open_uri(&path.display().to_string()),
+                match settings_exe() {
+                    Some(path) => {
+                        if let Err(error) = std::process::Command::new(path).spawn() {
+                            norbanner_shell::log::line(&format!(
+                                "could not open Settings: {error}"
+                            ));
+                            open_uri(&self.config_path.display().to_string());
+                        }
+                    }
                     None => open_uri(&self.config_path.display().to_string()),
                 }
             }
@@ -5340,23 +5338,6 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn debug_settings_only_opens_when_the_dev_app_is_running() {
-        let settings = PathBuf::from(r"E:\Norbanner\target\debug\norbanner-settings.exe");
-        assert_eq!(
-            settings_exe_for_action(Some(settings.clone()), true, |_| true),
-            Some(settings.clone())
-        );
-        assert_eq!(
-            settings_exe_for_action(Some(settings.clone()), true, |_| false),
-            None
-        );
-        assert_eq!(
-            settings_exe_for_action(Some(settings.clone()), false, |_| false),
-            Some(settings)
-        );
-    }
 
     #[test]
     fn only_path_backed_apps_can_run_as_admin() {

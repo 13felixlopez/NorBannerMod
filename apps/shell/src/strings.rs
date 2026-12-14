@@ -1052,7 +1052,26 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "tab_dashboard",
         ["Dashboard", "Panel", "Tableau de bord", "Painel"],
     ),
+    ("tab_media", ["Media", "Multimedia", "Média", "Multimídia"]),
+    (
+        "tab_performance",
+        ["Performance", "Rendimiento", "Performance", "Desempenho"],
+    ),
     ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
+    (
+        "tab_workspaces",
+        ["Workspaces", "Espacios", "Espaces", "Espaços"],
+    ),
+    ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
+    (
+        "workspaces_empty",
+        [
+            "No workspaces with windows",
+            "No hay espacios con ventanas",
+            "Aucun espace avec des fenêtres",
+            "Nenhum espaço com janelas",
+        ],
+    ),
     (
         "weather_loading",
         [

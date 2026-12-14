@@ -10,9 +10,8 @@ pub enum Action {
     ToggleLauncher,
     ToggleSession,
     ToggleDashboard,
-    /// Switches the dashboard between its two tabs: the overview and the
-    /// weather page.
-    ToggleWeather,
+    /// Switches the dashboard category.
+    DashboardPage(crate::modules::dashboard::Page),
     /// Opens the dashboard on its weather page (the bar's weather item).
     OpenWeather,
     /// Looks the weather up again.

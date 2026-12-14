@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.84]
+
+### English
+
+- **A categorized dashboard**: the top dashboard now opens on Dashboard and separates Media, Performance, Weather and Workspaces into their own pages. Category changes glide with a smooth fade-and-slide transition.
+- **Settings opens once**: the launcher now starts the Settings app directly, without falling back to the configuration file in debug builds or launching it twice.
+
+### Español
+
+- **Panel por categorías**: el panel superior ahora abre Panel y separa Multimedia, Rendimiento, Tiempo y Espacios en páginas propias. Los cambios de categoría usan una transición suave con desvanecimiento y desplazamiento.
+- **Ajustes se abre una sola vez**: el lanzador inicia la aplicación Ajustes directamente, sin abrir el archivo de configuración en compilaciones de depuración ni lanzarla dos veces.
+
 ## [0.1.83]
 
 ### English

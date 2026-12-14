@@ -24,12 +24,83 @@ use crate::{
     ui::{Ctx, Ui},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Dashboard,
+    Media,
+    Performance,
+    Weather,
+    Workspaces,
+}
+
+impl Page {
+    pub const ALL: [Self; 5] = [
+        Self::Dashboard,
+        Self::Media,
+        Self::Performance,
+        Self::Weather,
+        Self::Workspaces,
+    ];
+
+    fn index(self) -> usize {
+        match self {
+            Self::Dashboard => 0,
+            Self::Media => 1,
+            Self::Performance => 2,
+            Self::Weather => 3,
+            Self::Workspaces => 4,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "tab_dashboard",
+            Self::Media => "tab_media",
+            Self::Performance => "tab_performance",
+            Self::Weather => "tab_weather",
+            Self::Workspaces => "tab_workspaces",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct DashState {
     /// Months away from the current one the calendar shows.
     pub month_offset: i32,
-    /// The weather page (the dashboard's second tab) is showing.
-    pub weather_open: bool,
+    /// The category shown in the dashboard.
+    pub page: Page,
+    previous_page: Option<Page>,
+    page_changed: Option<Instant>,
+}
+
+impl DashState {
+    pub fn select(&mut self, page: Page, now: Instant) {
+        if page == self.page {
+            return;
+        }
+        self.previous_page = Some(self.page);
+        self.page = page;
+        self.page_changed = Some(now);
+    }
+
+    pub fn animating(&self, now: Instant) -> bool {
+        self.page_changed.is_some_and(|changed| {
+            now.saturating_duration_since(changed) < std::time::Duration::from_millis(280)
+        })
+    }
+
+    fn transition(&self, now: Instant) -> (f32, f32) {
+        let Some(changed) = self.page_changed else {
+            return (1.0, 0.0);
+        };
+        let elapsed = now.saturating_duration_since(changed).as_secs_f32();
+        let progress = (elapsed / 0.22).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        let from = self.previous_page.unwrap_or(self.page).index() as i32;
+        let direction = (self.page.index() as i32 - from).signum() as f32;
+        (eased, direction)
+    }
 }
 
 struct Layout {
@@ -75,25 +146,28 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
-    let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
     let area = rect.inset(t.padding.large);
-    if dash.weather_open {
-        weather_tab(ui, area, dash);
-        return;
+    tabs(ui, (area.x, area.y), dash);
+    let head = tabs_height(&t);
+    let body = Rect::new(area.x, area.y + head + gap, area.w, area.h - head - gap);
+    let (progress, direction) = dash.transition(ui.now);
+    let before = ui.p.opacity;
+    ui.p.opacity *= progress;
+    let body = Rect::new(
+        body.x + direction * (1.0 - progress) * 18.0,
+        body.y,
+        body.w,
+        body.h,
+    );
+    match dash.page {
+        Page::Dashboard => dashboard_page(ui, body, dash),
+        Page::Media => media_page(ui, body),
+        Page::Performance => resources_card(ui, body),
+        Page::Weather => weather_tab(ui, body),
+        Page::Workspaces => workspaces_page(ui, body),
     }
-    let left_w = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
-    let user = Rect::new(area.x, area.y, left_w, l.user_h);
-    let row_y = area.y + l.user_h + gap;
-    let date = Rect::new(area.x, row_y, l.date_w, l.row_h);
-    let calendar = Rect::new(date.right() + gap, row_y, l.calendar_w, l.row_h);
-    let resources = Rect::new(calendar.right() + gap, row_y, l.resources_w, l.row_h);
-    let media = Rect::new(area.x + left_w + gap, area.y, l.media_w, area.h);
-    user_card(ui, user, dash);
-    date_card(ui, date);
-    calendar_card(ui, calendar, dash);
-    resources_card(ui, resources);
-    media_card(ui, media);
+    ui.p.opacity = before;
 }
 
 /// Height of the tab switch.
@@ -107,23 +181,18 @@ fn tab_width(t: &crate::tokens::Tokens) -> f32 {
 }
 
 fn tabs_width(t: &crate::tokens::Tokens) -> f32 {
-    tab_width(t) * 2.0 + TAB_INSET * 2.0
+    tab_width(t) * Page::ALL.len() as f32 + TAB_INSET * 2.0
 }
 
 const TAB_INSET: f32 = 3.0;
 
-/// The switch between the dashboard and its weather page: two tabs in a
-/// pill, the open one filled. The other one is a click away.
+/// The category switch: the open page is filled and the rest are a click away.
 fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
     let t = *ui.t;
     let pal = *ui.pal;
     let track = Rect::new(at.0, at.1, tabs_width(&t), tabs_height(&t));
     ui.p.rect(track, track.h / 2.0, pal.surface_container_high);
-    let tabs = [
-        ("tab_dashboard", !dash.weather_open),
-        ("tab_weather", dash.weather_open),
-    ];
-    for (i, (key, open)) in tabs.into_iter().enumerate() {
+    for (i, page) in Page::ALL.into_iter().enumerate() {
         let pill = Rect::new(
             track.x + TAB_INSET + tab_width(&t) * i as f32,
             track.y + TAB_INSET,
@@ -131,13 +200,17 @@ fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
             track.h - TAB_INSET * 2.0,
         );
         let radius = pill.h / 2.0;
+        let open = dash.page == page;
         if open {
             ui.p.rect(pill, radius, pal.secondary_container);
         } else {
-            ui.button(pill, radius, pal.on_surface, Action::ToggleWeather);
+            ui.button(pill, radius, pal.on_surface, Action::DashboardPage(page));
+        }
+        if open {
+            ui.click(pill, Action::DashboardPage(page));
         }
         ui.p.text(
-            word(key),
+            word(page.label()),
             pill,
             TextStyle::new(t.font.normal).weight(600.0).center(),
             if open {
@@ -149,14 +222,12 @@ fn tabs(ui: &mut Ui, at: (f32, f32), dash: &DashState) {
     }
 }
 
-/// The dashboard's second tab: the tab switch and a refresh button over
-/// the weather page, which takes all the room the dashboard has.
-fn weather_tab(ui: &mut Ui, area: Rect, dash: &DashState) {
+/// The weather category: a refresh button over the weather page.
+fn weather_tab(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     let gap = t.spacing.medium;
     let head = tabs_height(&t);
-    tabs(ui, (area.x, area.y), dash);
     ui.icon_button(
         Rect::new(area.right() - head, area.y, head, head),
         icons::CACHED,
@@ -170,7 +241,130 @@ fn weather_tab(ui: &mut Ui, area: Rect, dash: &DashState) {
     super::weather::page(ui, body);
 }
 
-fn user_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
+fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
+    let t = *ui.t;
+    let l = layout(&ui.ctx());
+    let gap = t.spacing.medium;
+    let user = Rect::new(area.x, area.y, area.w, l.user_h);
+    let row_y = area.y + l.user_h + gap;
+    let date = Rect::new(area.x, row_y, l.date_w, area.h - l.user_h - gap);
+    let calendar = Rect::new(
+        date.right() + gap,
+        row_y,
+        area.right() - date.right() - gap,
+        date.h,
+    );
+    user_card(ui, user);
+    date_card(ui, date);
+    calendar_card(ui, calendar, dash);
+}
+
+fn media_page(ui: &mut Ui, area: Rect) {
+    let media_w = ui.t.dash_media_width * 1.45;
+    let media = Rect::new(area.x + (area.w - media_w) / 2.0, area.y, media_w, area.h);
+    media_card(ui, media);
+}
+
+fn workspaces_page(ui: &mut Ui, area: Rect) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    ui.card(area, t.rounding.extra_large);
+    let visible: Vec<usize> = ui
+        .state
+        .desktop_apps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, apps)| (!apps.is_empty()).then_some(i))
+        .collect();
+    if visible.is_empty() {
+        ui.p.text(
+            word("workspaces_empty"),
+            area,
+            TextStyle::new(t.font.normal).center(),
+            pal.on_surface_variant,
+        );
+        return;
+    }
+    let gap = t.spacing.medium;
+    let count = visible.len().min(5);
+    let card_w = (area.w - gap * (count - 1) as f32) / count as f32;
+    let current = ui.state.desktops.current;
+    for (column, index) in visible.into_iter().take(count).enumerate() {
+        let card = Rect::new(
+            area.x + column as f32 * (card_w + gap),
+            area.y,
+            card_w,
+            area.h,
+        );
+        let selected = index == current;
+        ui.p.rect(
+            card.inset(t.padding.medium),
+            t.rounding.large,
+            if selected {
+                pal.secondary_container
+            } else {
+                pal.surface_container_high
+            },
+        );
+        ui.click(card, Action::StepDesktop(index as i32 - current as i32));
+        ui.p.text(
+            &format!("{} {}", word("workspace"), index + 1),
+            Rect::new(
+                card.x + t.padding.large,
+                card.y + t.padding.large,
+                card.w - t.padding.large * 2.0,
+                t.font.normal * 2.0,
+            ),
+            TextStyle::new(t.font.normal).weight(600.0).center(),
+            if selected {
+                pal.on_secondary_container
+            } else {
+                pal.on_surface
+            },
+        );
+        let apps = ui
+            .state
+            .desktop_apps
+            .get(index)
+            .cloned()
+            .unwrap_or_default();
+        let icon = t.icon.large * 1.4;
+        let cols = ((card.w - t.padding.large * 2.0) / (icon + t.spacing.medium))
+            .floor()
+            .max(1.0) as usize;
+        for (n, app) in apps.into_iter().enumerate() {
+            let col = n % cols;
+            let row = n / cols;
+            let x = card.x + t.padding.large + col as f32 * (icon + t.spacing.medium);
+            let y = card.y
+                + t.padding.large * 2.0
+                + t.font.normal * 2.0
+                + row as f32 * (icon + t.spacing.medium);
+            let tile = Rect::new(x, y, icon, icon);
+            let action = if app.windows.is_empty() {
+                Action::Launch(app.app_id.clone())
+            } else {
+                Action::ActivateApp {
+                    desktop: index,
+                    windows: app.windows,
+                }
+            };
+            ui.button(tile, t.rounding.medium, pal.on_surface, action);
+            if let Some(image) = ui.state.icons.get(&app.app_id) {
+                ui.p.image_fit(
+                    state::image_key(&app.app_id),
+                    &image,
+                    tile.inset(t.padding.small),
+                );
+            } else {
+                let (cx, cy) = tile.center();
+                ui.p.circle(cx, cy, icon * 0.18, pal.outline);
+            }
+        }
+    }
+}
+
+fn user_card(ui: &mut Ui, rect: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     ui.card(rect, t.rounding.extra_large);
@@ -200,7 +394,7 @@ fn user_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         );
     }
     let x = avatar.right() + t.spacing.large;
-    let w = rect.right() - x - t.padding.large * 2.0 - tabs_width(&t);
+    let w = rect.right() - x - t.padding.large * 2.0;
     let name = ui.state.user_name.clone();
     ui.p.text(
         &name,
@@ -228,14 +422,6 @@ fn user_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         ),
         TextStyle::new(t.font.normal),
         pal.on_surface_variant,
-    );
-    tabs(
-        ui,
-        (
-            rect.right() - t.padding.large - tabs_width(&t),
-            rect.y + t.padding.large,
-        ),
-        dash,
     );
 }
 
@@ -571,6 +757,7 @@ fn media_card(ui: &mut Ui, rect: Rect) {
             );
         }
     }
+
     // A click on the cover brings the player forward (the lyrics switch,
     // after it, keeps its corner).
     if track.is_some() {
@@ -694,5 +881,22 @@ fn media_card(ui: &mut Ui, rect: Rect) {
             ui.p.icon(glyph, bcx, bcy, t.icon.large, 1.0, pal.outline);
         }
         bx += button + t.spacing.small;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn category_selection_animates_the_page_change() {
+        let now = Instant::now();
+        let mut dash = DashState::default();
+
+        dash.select(Page::Media, now);
+
+        assert_eq!(dash.page, Page::Media);
+        assert!(dash.animating(now));
+        assert!(!dash.animating(now + std::time::Duration::from_millis(300)));
     }
 }
