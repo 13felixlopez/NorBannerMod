@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.76]
+
+### English
+
+- **Reserving the bar's space without AppBars**: the room the bar and frame take is now worked out per monitor (from `GetMonitorInfoW`) and set directly as that monitor's work area (`SPI_SETWORKAREA`), instead of registering AppBar windows with `SHAppBarMessage`. It is redone when the screens change (`WM_DISPLAYCHANGE`). If Windows resets it, it goes back within a second. If another program keeps fighting over it, Norbanner leaves it alone for a minute instead of looping. The original work area of each monitor is restored when the space is released or the shell closes.
+- The bar's items are now laid out by a small flex container that runs vertically or horizontally. Fixed items keep their length, spacers share what is left, and centred mode gathers them in the middle. The side bars and the top and bottom bars share a single layout instead of duplicated arithmetic.
+
+### Español
+
+- **Reserva del espacio de la barra sin AppBars**: el espacio que ocupan la barra y el marco ahora se calcula por monitor (con `GetMonitorInfoW`) y se aplica directamente como el área de trabajo de ese monitor (`SPI_SETWORKAREA`), en lugar de registrar ventanas AppBar con `SHAppBarMessage`. Se vuelve a calcular cuando cambian las pantallas (`WM_DISPLAYCHANGE`). Si Windows la restablece, se vuelve a poner en menos de un segundo. Si otro programa se la pelea en bucle, Norbanner le cede un minuto en vez de entrar en un bucle. Al liberar el espacio o cerrar el shell se restaura el área de trabajo original de cada monitor.
+- Los elementos de la barra ahora los coloca un pequeño contenedor flex que funciona en vertical o en horizontal. Los elementos fijos conservan su tamaño, los espaciadores se reparten el resto y el modo centrado los junta en el medio. Las barras laterales y las barras de arriba y abajo comparten un único layout en vez de cálculos duplicados.
+
 ## [0.1.75]
 
 ### English
