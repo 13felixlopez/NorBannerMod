@@ -2,9 +2,8 @@
 //! shell starts, and the "Game Over" family while the session ends. Each
 //! can be turned off in Settings → Appearance → Animations.
 //!
-//! Star Play: a dark arcade title screen (a starfield racing at you over a
-//! glowing perspective floor, "STAR PLAY" in pixel letters and a PLAY
-//! button). A five-second countdown starts on its own; PLAY (a click, or
+//! Star Play: an arcade title screen (stars racing at you over pure black,
+//! "STAR PLAY" in pixel letters and a PLAY button). A five-second countdown starts on its own; PLAY (a click, or
 //! Enter or Space) goes in at once. Going in, the stars warp and the screen
 //! breaks into pixels that clear away to the desktop. The countdown counts
 //! from the moment the shell started, so nothing can restart it, and the
@@ -23,9 +22,7 @@ use norbanner_theme::Color;
 
 use crate::{
     actions::Action,
-    icons,
     render::paint::{Painter, TextStyle},
-    state::image_key,
     strings::word,
     ui::Ui,
 };
@@ -340,7 +337,6 @@ fn pixel_text(p: &mut Painter, text: &str, cx: f32, top: f32, cell: f32, c: Colo
 
 fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>) {
     let pal = *ui.pal;
-    let logo_image = ui.state.logo.clone();
     let (cx, cy) = r.center();
     let s = r.w.min(r.h);
     let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
@@ -355,60 +351,20 @@ fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>) {
     let open = out_cubic(t / 0.45);
 
     ui.p.faded(scene, |p| {
+        // An arcade screen: pure black, with stars racing at you; faster,
+        // and streaking, going in.
         p.rect(r, 0.0, black);
-        // The sky: deep night from the theme, a glow at the horizon.
-        let horizon = cy + s * 0.14;
-        p.rect_vgradient(
-            Rect::new(r.x, r.y, r.w, horizon - r.y),
-            0.0,
-            Color::rgba(0.0, 0.0, 0.02, 1.0),
-            pal.primary.mix(black, 0.72).with_alpha(1.0),
-        );
-        // A striped retro sun sinking behind the floor.
-        let sun = s * 0.2;
-        p.radial(
-            cx,
-            horizon,
-            sun * 1.9,
-            &[
-                (0.0, pal.tertiary.with_alpha(0.35)),
-                (1.0, pal.tertiary.with_alpha(0.0)),
-            ],
-        );
-        p.clip(Rect::new(r.x, horizon - sun, r.w, sun));
-        p.radial(
-            cx,
-            horizon,
-            sun,
-            &[
-                (0.0, pal.tertiary),
-                (0.7, pal.primary),
-                (0.98, pal.primary),
-                (1.0, pal.primary.with_alpha(0.0)),
-            ],
-        );
-        for k in 0..6 {
-            let gap = sun * (0.03 + 0.012 * k as f32);
-            let y = horizon - sun * 0.12 - k as f32 * sun * 0.13;
-            p.rect(Rect::new(r.x, y, r.w, gap), 0.0, black);
-        }
-        p.unclip();
-
-        // Stars racing at you; faster, and streaking, going in.
         let speed = 0.12 + warp * 1.6;
         let reach = (r.w * r.w + r.h * r.h).sqrt() * 0.55;
-        for i in 0..180u32 {
+        for i in 0..160u32 {
             let angle = rnd(i, 1) * TAU;
             let z = (rnd(i, 2) + t * speed * (0.6 + rnd(i, 3))).fract();
             let depth = z * z;
             let (dx, dy) = (angle.cos(), angle.sin());
             let far = reach * depth;
-            let (x, y) = (cx + dx * far, cy * 0.85 + dy * far);
-            if y > horizon {
-                continue;
-            }
-            let size = (1.0 + 3.0 * depth) * (s / 1000.0).max(0.7);
-            let alpha = ramp(z, 0.0, 0.25) * (0.5 + 0.5 * rnd(i, 4));
+            let (x, y) = (cx + dx * far, cy + dy * far);
+            let size = (1.0 + 2.5 * depth) * (s / 1000.0).max(0.7);
+            let alpha = ramp(z, 0.0, 0.25) * (0.35 + 0.5 * rnd(i, 4));
             if warp > 0.05 {
                 let tail = reach * 0.25 * warp * depth;
                 p.line(
@@ -422,62 +378,13 @@ fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>) {
             }
         }
 
-        // The floor: a grid in perspective, scrolling towards you.
-        let floor = Rect::new(r.x, horizon, r.w, r.bottom() - horizon);
-        p.rect_vgradient(
-            floor,
-            0.0,
-            pal.primary.mix(black, 0.85).with_alpha(1.0),
-            black,
-        );
-        let line = pal.primary.mix(white, 0.25);
-        let scroll = (t * (0.5 + warp * 3.0)).fract();
-        for k in 0..14 {
-            let d = (k as f32 + scroll) / 14.0;
-            let y = horizon + floor.h * d * d;
-            p.rect(
-                Rect::new(r.x, y, r.w, 1.0 + 2.0 * d),
-                0.0,
-                line.with_alpha(0.15 + 0.55 * d),
-            );
-        }
-        for k in -14..=14 {
-            let x = cx + k as f32 * r.w * 0.09;
-            p.line(
-                (cx + (x - cx) * 0.05, horizon),
-                (cx + (x - cx) * 2.6, r.bottom()),
-                1.5,
-                line.with_alpha(0.45),
-            );
-        }
-        p.rect(
-            Rect::new(r.x, horizon - 1.0, r.w, 2.0),
-            0.0,
-            line.with_alpha(0.9),
-        );
-
-        // The logo, then STAR PLAY dropping in.
+        // STAR PLAY dropping in.
         let arrive = out_cubic(ramp(t, 0.35, ENTRANCE));
         let lift = (1.0 - arrive) * -s * 0.25 - warp * s * 0.05;
         let title = "STAR PLAY";
         let cell = (r.w * 0.82 / (6.0 * title.len() as f32)).min(s * 0.019);
         let title_top = cy - s * 0.27 + lift;
-        let side = s * 0.075;
         p.faded(arrive, |p| {
-            let logo = Rect::new(cx - side / 2.0, title_top - side * 1.35, side, side);
-            match &logo_image {
-                Some(image) => {
-                    p.image_fit(image_key(&format!("logo:{}", image.width)), image, logo);
-                }
-                None => p.icon(
-                    icons::DEPLOYED_CODE,
-                    cx,
-                    logo.center().1,
-                    side * 0.8,
-                    1.0,
-                    white,
-                ),
-            }
             // A colour-split shadow, as on an arcade cabinet.
             pixel_text(
                 p,
@@ -633,27 +540,6 @@ fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>) {
         }
     }
 
-    // Scan lines and the tube's edges, while the scene shows.
-    if scene > 0.0 {
-        let mut y = r.y;
-        while y < r.bottom() {
-            ui.p.rect(
-                Rect::new(r.x, y, r.w, 1.0),
-                0.0,
-                black.with_alpha(0.22 * scene),
-            );
-            y += 3.0;
-        }
-        ui.p.radial(
-            cx,
-            cy,
-            (r.w * r.w + r.h * r.h).sqrt() * 0.62,
-            &[
-                (0.55, black.with_alpha(0.0)),
-                (1.0, black.with_alpha(0.65 * scene)),
-            ],
-        );
-    }
     // Powering on: black above and below a line that opens.
     if open < 1.0 {
         let half = r.h / 2.0 * open;
