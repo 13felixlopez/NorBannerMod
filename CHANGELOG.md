@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.69]
+
+### English
+
+- **Performance profiles**: Settings → Appearance → Performance offers **Maximum performance**, **Balanced** and **Visual**. Maximum performance really lightens the shell: the desktop's moving widgets run at 20 frames a second (instead of 30–60), animations are shorter, the lyrics island moves less often, panels are drawn without the frosted-glass blur and the neon frame is off. Visual runs every effect at the smoothest rate. The neon frame and the visualizers no longer redraw behind a full-screen app.
+- **Wallpaper command, now a slider**: `>wallpaper ` in the launcher shows the folder's wallpapers as little desktops (the bar and the frame drawn over each, as they will look), the chosen one in the middle and its neighbours at the sides, gliding smoothly. ←/→, the wheel, the arrows, the dots or a click on a neighbour move through them; it starts on the wallpaper set now, marked "Current". Enter, a click on the middle one or **Apply** sets it without closing the launcher.
+- **Commands show what they are doing**: "Applying wallpaper…" with a spinner, then "Wallpaper applied" (or what went wrong, for example when Wallpaper Engine controls the wallpaper); changing the theme's look says "Done". Commands that open something (the desktop editor, settings…) close the launcher first so it isn't in the way, and the screenshot button waits for the launcher to go so it isn't in the picture.
+- **Music in the bar**: a new bar item shows the song playing (cover, a little equalizer, title and artist, play/pause and a thin progress line) on a top or bottom bar; on a side bar, the cover with its progress as a ring. It only appears while something plays, and Settings → Bar → Items moves it or turns it off.
+- **Centered bar**: Settings → Bar → Centered gathers the bar's items in the middle on a soft glass island, like a dock.
+
+### Español
+
+- **Perfiles de rendimiento**: Ajustes → Apariencia → Rendimiento ofrece **Rendimiento máximo**, **Equilibrado** y **Visual**. Rendimiento máximo aligera de verdad el shell: los widgets animados del escritorio van a 20 fotogramas por segundo (en vez de 30–60), las animaciones son más cortas, la isla de letras se mueve con menos frecuencia, los paneles se dibujan sin el desenfoque de cristal y el marco neón se apaga. Visual ejecuta todos los efectos con la máxima fluidez. El marco neón y los visualizadores ya no se redibujan detrás de una app a pantalla completa.
+- **El comando Wallpaper, ahora un carrusel**: `>wallpaper ` en el lanzador muestra los fondos de la carpeta como pequeños escritorios (con la barra y el marco dibujados encima, tal como se verán), el elegido en el centro y sus vecinos a los lados, deslizándose con suavidad. ←/→, la rueda, las flechas, los puntos o un clic en un vecino recorren la lista; empieza en el fondo actual, marcado «Actual». Enter, un clic en el del centro o **Aplicar** lo pone sin cerrar el lanzador.
+- **Los comandos muestran lo que hacen**: «Aplicando fondo…» con un indicador giratorio, luego «Fondo aplicado» (o qué falló, por ejemplo cuando Wallpaper Engine controla el fondo); cambiar el aspecto del tema dice «Listo». Los comandos que abren algo (el editor de escritorio, los ajustes…) cierran antes el lanzador para que no estorbe, y el botón de captura espera a que el lanzador se vaya para que no salga en la imagen.
+- **Música en la barra**: un nuevo elemento de la barra muestra la canción que suena (portada, un pequeño ecualizador, título y artista, reproducir/pausa y una fina línea de progreso) en una barra superior o inferior; en una barra lateral, la portada con su progreso como anillo. Solo aparece mientras suena algo, y Ajustes → Barra → Elementos permite moverlo o desactivarlo.
+- **Barra centrada**: Ajustes → Barra → Centrada reúne los elementos de la barra en el centro sobre una isla de cristal suave, como un dock.
+
 ## [0.1.68]
 
 ### English

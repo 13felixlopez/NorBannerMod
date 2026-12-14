@@ -75,6 +75,7 @@ enum Entry {
     Clock,
     StatusIcons,
     Power,
+    Music,
 }
 
 fn entry(id: &str) -> Option<Entry> {
@@ -88,6 +89,7 @@ fn entry(id: &str) -> Option<Entry> {
         "clock" => Entry::Clock,
         "statusIcons" => Entry::StatusIcons,
         "power" => Entry::Power,
+        "music" => Entry::Music,
         _ => return None,
     })
 }
@@ -208,11 +210,20 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     };
     let spacing = t.spacing.medium;
     let v_padding = t.padding.large;
+    let centered = ui.config.bar.centered;
+    let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
+        music_length(ui, vertical)
+    } else {
+        0.0
+    };
     let heights_for = |fit: Fit| -> Vec<Option<f32>> {
         entries
             .iter()
             .map(|e| match e {
+                // Gathered in the middle: no room between the items.
+                Entry::Spacer if centered => Some(0.0),
                 Entry::Spacer | Entry::ActiveWindow => None,
+                Entry::Music => Some(music_len),
                 Entry::Logo => Some(inner),
                 Entry::Workspaces => Some(workspaces_height(ui, fit)),
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
@@ -257,7 +268,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         .filter(|e| matches!(e, Entry::Spacer))
         .count()
         .max(1) as f32;
-    let free = ((left - active_h) / spacers).max(0.0);
+    let free = if centered {
+        0.0
+    } else {
+        ((left - active_h) / spacers).max(0.0)
+    };
 
     // Scrolling: workspaces over the workspace island, volume over the
     // first half, brightness over the second.
@@ -285,6 +300,27 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.battery = None;
     state.power = None;
     let mut along_pos = along.span(bar).0 + v_padding;
+    if centered {
+        // The items in the middle, on a soft glass island.
+        let used = fixed + active_h;
+        along_pos += ((available - used) / 2.0).max(0.0);
+        let pad = t.padding.large;
+        let island = match along {
+            Along::Vertical => Rect::new(
+                cross - pad * 0.5,
+                along_pos - pad,
+                inner + pad,
+                used + pad * 2.0,
+            ),
+            Along::Horizontal => Rect::new(
+                along_pos - pad,
+                cross - pad * 0.5,
+                used + pad * 2.0,
+                inner + pad,
+            ),
+        };
+        glass_island(ui, island);
+    }
     for (entry, height) in entries.iter().zip(&heights) {
         if height.is_some_and(|h| h <= 0.0) {
             continue;
@@ -314,10 +350,214 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 state.power = Some(rect);
                 power_button(ui, rect);
             }
+            Entry::Music => music(ui, rect, along),
         }
         along_pos += h + spacing;
     }
 }
+
+/// A soft glass island (as macOS's dock): a light frosted pill, a light
+/// top edge and a thin rim.
+fn glass_island(ui: &mut Ui, r: Rect) {
+    let pal = *ui.pal;
+    let radius = r.w.min(r.h) / 2.0;
+    ui.p.glow(r, radius, pal.shadow.with_alpha(0.25), 12.0);
+    ui.p.rect_vgradient(
+        r,
+        radius,
+        pal.on_surface.with_alpha(0.1),
+        pal.on_surface.with_alpha(0.04),
+    );
+    ui.p.outline(r, radius, 1.0, Color::rgba(1.0, 1.0, 1.0, 0.14));
+}
+
+/// How long the music item is: nothing while nothing plays; along a
+/// horizontal bar its cover, words and button, across a vertical one its
+/// cover.
+fn music_length(ui: &Ui, vertical: bool) -> f32 {
+    if ui.state.media.is_none() {
+        return 0.0;
+    }
+    let inner = ui.t.bar_inner;
+    if vertical { inner } else { inner * 6.2 }
+}
+
+/// The song playing: its cover (with a little equalizer while it plays),
+/// title and artist, play/pause, and its progress as a thin line. A click
+/// on it brings the player forward.
+fn music(ui: &mut Ui, rect: Rect, along: Along) {
+    let Some(track) = ui.state.media.clone() else {
+        return;
+    };
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let now = ui.now;
+    let main = ui.state.cover_color.unwrap_or(pal.primary);
+    let progress = track
+        .timeline
+        .map(|line| line.position_at(now).as_secs_f32() / line.duration.as_secs_f32().max(1.0));
+    let side = rect.w.min(rect.h);
+    let cover = Rect::new(rect.x, rect.y + (rect.h - side) / 2.0, side, side);
+    let radius = side * 0.28;
+    let hovered = ui.hovered(rect);
+    let art_key = image_key(&format!(
+        "barcover:{}:{}",
+        track.title,
+        track.artwork.as_ref().map_or(0, |a| a.width)
+    ));
+    let draw_cover = |ui: &mut Ui, r: Rect| match track.artwork.clone() {
+        Some(art) => ui.p.image(art_key, &art, r, radius),
+        None => {
+            ui.p.rect(r, radius, main.with_alpha(0.85));
+            ui.p.icon(
+                icons::MUSIC_NOTE,
+                r.center().0,
+                r.center().1,
+                r.w * 0.5,
+                1.0,
+                pal.on_primary,
+            );
+        }
+    };
+    if matches!(along, Along::Vertical) {
+        // Just the cover, its progress a ring around it.
+        let r = cover.inset(side * 0.1);
+        draw_cover(ui, r);
+        if let Some(progress) = progress {
+            let (cx, cy) = r.center();
+            ui.p.arc(
+                cx,
+                cy,
+                side * 0.47,
+                -std::f32::consts::FRAC_PI_2,
+                progress.clamp(0.0, 1.0) * std::f32::consts::TAU,
+                2.0,
+                main,
+            );
+        }
+        if !track.playing {
+            ui.p.rect(r, radius, Color::rgba(0.0, 0.0, 0.0, 0.4));
+            ui.p.icon(
+                icons::PLAY_ARROW,
+                r.center().0,
+                r.center().1,
+                r.w * 0.6,
+                1.0,
+                Color::rgba(1.0, 1.0, 1.0, 1.0),
+            );
+        }
+        ui.click(rect, Action::OpenPlayer);
+        return;
+    }
+    // A soft glass pill under it all; it lights up under the pointer.
+    ui.p.rect(
+        rect,
+        rect.h / 2.0,
+        pal.on_surface.with_alpha(if hovered { 0.12 } else { 0.06 }),
+    );
+    let art = cover.inset(side * 0.12);
+    draw_cover(ui, art);
+    // The equalizer beside the cover: the sound when it is analysed,
+    // otherwise a gentle dance; still while paused.
+    let bars = 3;
+    let eq_w = side * 0.32;
+    let eq = Rect::new(
+        art.right() + side * 0.18,
+        rect.y + side * 0.3,
+        eq_w,
+        side * 0.4,
+    );
+    let sound = ui.state.spectrum;
+    let clock = now
+        .duration_since(*EQ_START.get_or_init(Instant::now))
+        .as_secs_f32();
+    for k in 0..bars {
+        let v = if !track.playing {
+            0.2
+        } else if sound.level > 0.01 {
+            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
+        } else {
+            0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
+        };
+        let bw = eq_w / (bars as f32 * 1.6);
+        let h = eq.h * v;
+        let x = eq.x + k as f32 * bw * 1.6;
+        ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
+    }
+    // The words, then play/pause.
+    let button = Rect::new(rect.right() - side, rect.y, side, side);
+    let text_x = eq.right() + side * 0.22;
+    let text_w = (button.x - text_x - 4.0).max(0.0);
+    let two_lines = rect.h >= 30.0;
+    if two_lines {
+        let line = rect.h * 0.36;
+        ui.p.text(
+            &track.title,
+            Rect::new(text_x, rect.y + rect.h * 0.13, text_w, line),
+            TextStyle::new(t.font.small).weight(650.0),
+            pal.on_surface,
+        );
+        ui.p.text(
+            &track.artist,
+            Rect::new(text_x, rect.y + rect.h * 0.13 + line, text_w, line),
+            TextStyle::new(t.font.small * 0.92),
+            pal.on_surface_variant,
+        );
+    } else {
+        ui.p.text(
+            &format!("{} · {}", track.title, track.artist),
+            Rect::new(text_x, rect.y, text_w, rect.h),
+            TextStyle::new(t.font.small).weight(600.0),
+            pal.on_surface,
+        );
+    }
+    ui.click(
+        Rect::new(rect.x, rect.y, button.x - rect.x, rect.h),
+        Action::OpenPlayer,
+    );
+    let button_hovered = ui.hovered(button);
+    if button_hovered {
+        ui.p.circle(
+            button.center().0,
+            button.center().1,
+            side * 0.38,
+            pal.on_surface.with_alpha(0.1),
+        );
+    }
+    ui.p.icon(
+        if track.playing {
+            icons::PAUSE
+        } else {
+            icons::PLAY_ARROW
+        },
+        button.center().0,
+        button.center().1,
+        side * 0.55,
+        1.0,
+        pal.on_surface,
+    );
+    if track.toggle {
+        ui.click(button, Action::Media(crate::media::Control::PlayPause));
+    }
+    // The progress, a thin line along the bottom of the pill.
+    if let Some(progress) = progress {
+        let inset = rect.h / 2.0;
+        let y = rect.bottom() - 2.5;
+        let w = rect.w - inset * 2.0;
+        ui.p.rect(
+            Rect::new(rect.x + inset, y, w, 1.5),
+            0.75,
+            pal.on_surface.with_alpha(0.12),
+        );
+        ui.p.rect(
+            Rect::new(rect.x + inset, y, w * progress.clamp(0.0, 1.0), 1.5),
+            0.75,
+            main,
+        );
+    }
+}
+
+static EQ_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 /// The logo, on its own (no background): the image set in `bar.logo`, or
 /// Norbanner's. It grows a little under the pointer. Click: the launcher.
@@ -389,7 +629,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = accents(ui);
-    let scale = ui.config.appearance.anim_scale;
+    let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
     ui.p.rect(rect, t.rounding.medium.min(rect.w / 2.0), ui.layer);
     if ui.config.bar.scroll_actions.workspaces {

@@ -53,6 +53,8 @@
   "barSideTop": "أعلى",
   "barSideBottom": "أسفل",
   "side": "الجهة",
+  "barCentered": "في المنتصف",
+  "barCenteredHint": "يجمع عناصر الشريط في المنتصف على جزيرة زجاجية ناعمة، مثل شريط الإرساء.",
   "barEntries": "العناصر",
   "entryNames": {
     "logo": "الشعار (يفتح المشغّل)",
@@ -61,6 +63,7 @@
     "activeWindow": "النافذة النشطة",
     "tray": "الرموز المخفية",
     "weather": "الطقس",
+    "music": "الموسيقى",
     "clock": "الساعة",
     "statusIcons": "رموز الحالة",
     "power": "الطاقة"
@@ -222,6 +225,11 @@
   "startupAnimationHint": "شهب من الضوء تسقط نحو الشعار أثناء بدء Norbanner.",
   "shutdownAnimation": "حركة الإيقاف",
   "shutdownAnimationHint": "\"Game Over\" على الشاشة كلها قبل إيقاف تشغيل الحاسوب.",
+  "performance": "الأداء",
+  "performanceHint": "أقصى أداء: إطارات أقل ورسوم متحركة أقصر ولوحات بلا زجاج وبلا إطار نيون. مرئي: كل التأثيرات بأعلى سلاسة.",
+  "performanceMax": "أقصى أداء",
+  "performanceBalanced": "متوازن",
+  "performanceVisual": "مرئي",
   "neonFrame": "إطار نيون",
   "neonFrameHint": "ضوء ناعم حول النوافذ بلون غلاف الأغنية الحالية، ينبض مع الموسيقى."
 }

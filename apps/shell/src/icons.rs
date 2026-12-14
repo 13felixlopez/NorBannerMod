@@ -75,6 +75,7 @@ pub const WORK: char = '\u{e943}'; // work
 pub const SPATIAL_AUDIO: char = '\u{ebeb}'; // spatial_audio
 pub const SPEAKER: char = '\u{e32d}'; // speaker
 pub const CHECK: char = '\u{e668}'; // check
+pub const ERROR: char = '\u{f8b6}'; // error
 pub const OPEN_IN_NEW: char = '\u{e89e}'; // open_in_new
 pub const WATER_DROP: char = '\u{e798}'; // water_drop
 pub const CLEANING_SERVICES: char = '\u{f0ff}'; // cleaning_services

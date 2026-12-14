@@ -1295,6 +1295,45 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("rings", ["Rings", "Anillos", "Anneaux", "Anéis"]),
     ("bars", ["Bars", "Barras", "Barres", "Barras"]),
     ("circle", ["Circle", "Círculo", "Cercle", "Círculo"]),
+    ("wall_apply", ["Apply", "Aplicar", "Appliquer", "Aplicar"]),
+    ("wall_current", ["Current", "Actual", "Actuel", "Atual"]),
+    (
+        "wall_applying",
+        [
+            "Applying wallpaper…",
+            "Aplicando fondo…",
+            "Application du fond…",
+            "Aplicando papel de parede…",
+        ],
+    ),
+    (
+        "wall_applied",
+        [
+            "Wallpaper applied",
+            "Fondo aplicado",
+            "Fond appliqué",
+            "Papel de parede aplicado",
+        ],
+    ),
+    (
+        "wall_failed",
+        [
+            "Couldn't set the wallpaper",
+            "No se pudo aplicar el fondo",
+            "Impossible d'appliquer le fond",
+            "Não foi possível aplicar o papel de parede",
+        ],
+    ),
+    (
+        "wall_engine",
+        [
+            "Wallpaper Engine controls the wallpaper",
+            "Wallpaper Engine controla el fondo",
+            "Wallpaper Engine gère le fond",
+            "O Wallpaper Engine controla o papel de parede",
+        ],
+    ),
+    ("cmd_done", ["Done", "Listo", "Terminé", "Pronto"]),
     ("fluid", ["Fluid", "Fluido", "Fluide", "Fluido"]),
     ("pulse", ["Pulse", "Pulso", "Pulsation", "Pulso"]),
     (

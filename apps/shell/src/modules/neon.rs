@@ -9,7 +9,7 @@ use crate::ui::Ui;
 
 /// Draws it inside `inner` (the windows' area, with its rounding).
 pub fn draw(ui: &mut Ui, inner: Rect, radius: f32, full: Rect) {
-    if !ui.config.appearance.neon_frame {
+    if !ui.config.appearance.neon() {
         return;
     }
     // No frame around the windows: nothing to light.

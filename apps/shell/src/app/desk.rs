@@ -424,7 +424,7 @@ impl App {
                 .widgets
                 .iter()
                 .any(|w| w.kind == "lyrics" && w.style == "beautiful");
-        let every = if smooth { 16 } else { 33 };
+        let every = self.config.appearance.frame_ms(smooth);
         if want == self.desk_anim && (!want || every == self.desk_anim_ms) {
             return;
         }

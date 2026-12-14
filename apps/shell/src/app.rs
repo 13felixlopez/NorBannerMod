@@ -166,6 +166,10 @@ enum Work {
     Wallpaper(u64, norbanner_shell::icons::IconImage),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
+    /// A wallpaper's picture for the launcher's slider.
+    WallThumb(PathBuf, Option<IconImage>),
+    /// A wallpaper was set (or not).
+    WallpaperSet(PathBuf, bool),
     /// What the Desktop folder holds, and (the first time) where Windows'
     /// desktop showed it.
     DeskItems(
@@ -1493,7 +1497,7 @@ impl App {
     /// last window. Pictures of windows that closed are dropped.
     fn sync_window_panels(&mut self) {
         let now = Instant::now();
-        let scale = self.config.appearance.anim_scale;
+        let scale = self.config.appearance.anim();
         let apps = &self.state.desktop_apps;
         let find = |app_id: &str| {
             apps.iter()
@@ -1640,11 +1644,7 @@ impl App {
         }
         for screen in &mut self.screens {
             let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
-            screen.set_fullscreen(
-                fullscreen,
-                self.config.appearance.anim_scale,
-                Instant::now(),
-            );
+            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), Instant::now());
         }
         self.mark_all_dirty();
     }
@@ -2195,7 +2195,7 @@ impl App {
 
     fn open_keyboard_drawer(&mut self, index: usize, launcher: bool) {
         let now = Instant::now();
-        let scale = self.config.appearance.anim_scale;
+        let scale = self.config.appearance.anim();
         for (i, screen) in self.screens.iter_mut().enumerate() {
             if i != index {
                 screen.launcher.set(false, scale, now);
@@ -2252,7 +2252,7 @@ impl App {
 
     fn close_keyboard_drawers(&mut self) {
         let now = Instant::now();
-        let scale = self.config.appearance.anim_scale;
+        let scale = self.config.appearance.anim();
         // The Wi-Fi panel forgets what was typed in it.
         self.state.wifi.password.clear();
         self.state.wifi.selected = None;
@@ -2275,7 +2275,7 @@ impl App {
 
     fn close_battery(&mut self) {
         let now = Instant::now();
-        let scale = self.config.appearance.anim_scale;
+        let scale = self.config.appearance.anim();
         for screen in &mut self.screens {
             if screen.battery.wanted {
                 screen.battery.set(false, scale, now);
@@ -2297,7 +2297,7 @@ impl App {
             return;
         };
         self.close_keyboard_drawers();
-        let (scale, now) = (self.config.appearance.anim_scale, Instant::now());
+        let (scale, now) = (self.config.appearance.anim(), Instant::now());
         self.state.wifi.problem = None;
         self.state.wifi.asks_password = false;
         let screen = &mut self.screens[i];
@@ -2327,7 +2327,7 @@ impl App {
             return;
         };
         self.close_keyboard_drawers();
-        let (scale, now) = (self.config.appearance.anim_scale, Instant::now());
+        let (scale, now) = (self.config.appearance.anim(), Instant::now());
         let screen = &mut self.screens[i];
         screen.battery.set(true, scale, now);
         screen.set_activatable(true);
@@ -2352,7 +2352,7 @@ impl App {
             return;
         };
         self.close_keyboard_drawers();
-        let (scale, now) = (self.config.appearance.anim_scale, Instant::now());
+        let (scale, now) = (self.config.appearance.anim(), Instant::now());
         let screen = &mut self.screens[i];
         screen.bluetooth.set(true, scale, now);
         screen.set_activatable(true);
@@ -2567,7 +2567,7 @@ impl App {
             return;
         };
         let now = Instant::now();
-        let scale = self.config.appearance.anim_scale;
+        let scale = self.config.appearance.anim();
         let screen = &mut self.screens[i];
         let open = !screen.dashboard.wanted;
         let launcher_open = screen.launcher.wanted;
@@ -2610,7 +2610,7 @@ impl App {
             return;
         };
         let now = Instant::now();
-        let scale = self.config.appearance.anim_scale;
+        let scale = self.config.appearance.anim();
         {
             let screen = &mut self.screens[i];
             if screen.dashboard.wanted && screen.dash_state.weather_open {
@@ -2774,7 +2774,7 @@ impl App {
         let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
         let screen = &mut self.screens[i];
         screen.osd_state.until = Some(now + delay);
-        screen.osd.set(true, self.config.appearance.anim_scale, now);
+        screen.osd.set(true, self.config.appearance.anim(), now);
         screen.dirty = true;
         // SAFETY: One-shot timer on our window (re-armed on every change).
         unsafe {
@@ -2800,7 +2800,7 @@ impl App {
             Action::RefreshWeather => self.weather_work(),
             Action::CloseDrawers => {
                 self.close_keyboard_drawers();
-                let scale = self.config.appearance.anim_scale;
+                let scale = self.config.appearance.anim();
                 for screen in &mut self.screens {
                     screen.dashboard.set(false, scale, now);
                     screen.dashboard_pinned = false;
@@ -2822,7 +2822,18 @@ impl App {
                 }
             }
             Action::LauncherRun(index) => match self.launcher.run(index, &self.config) {
-                Some(action) => self.perform(action),
+                Some(action) => {
+                    // Commands that show their result in the launcher keep
+                    // it open (the theme's look, the wallpaper slider); the
+                    // rest close it first, so what they open isn't behind
+                    // it.
+                    let stays = matches!(action, Action::SetVariant(_) | Action::SetMode(_))
+                        || (matches!(action, Action::SetWallpaper(_)) && self.launcher.slider);
+                    if !stays && !matches!(action, Action::CopyText(_) | Action::Launch(_)) {
+                        self.close_keyboard_drawers();
+                    }
+                    self.perform(action);
+                }
                 None => {
                     self.launcher.refresh(&self.state.apps, &self.config);
                     self.mark_all_dirty();
@@ -2840,7 +2851,12 @@ impl App {
             }
             Action::Screenshot => {
                 self.close_keyboard_drawers();
-                open_uri("ms-screenclip:");
+                // After the launcher has slid away, or it would be in the
+                // picture.
+                let _ = thread::Builder::new().name("screenshot".into()).spawn(|| {
+                    thread::sleep(Duration::from_millis(320));
+                    open_uri("ms-screenclip:");
+                });
             }
             Action::ClipboardHistory | Action::EmojiPanel => {
                 self.close_keyboard_drawers();
@@ -2974,7 +2990,7 @@ impl App {
                 for screen in &mut self.screens {
                     screen
                         .tray
-                        .set(false, self.config.appearance.anim_scale, Instant::now());
+                        .set(false, self.config.appearance.anim(), Instant::now());
                 }
                 self.mark_all_dirty();
             }
@@ -2999,7 +3015,7 @@ impl App {
                 for screen in &mut self.screens {
                     screen
                         .tray
-                        .set(false, self.config.appearance.anim_scale, Instant::now());
+                        .set(false, self.config.appearance.anim(), Instant::now());
                 }
                 self.mark_all_dirty();
             }
@@ -3032,7 +3048,7 @@ impl App {
                 // The bubble already opens on hover; a click (or a touch)
                 // opens it too, on the screen under the pointer.
                 if let Some(i) = self.pointer_screen() {
-                    let scale = self.config.appearance.anim_scale;
+                    let scale = self.config.appearance.anim();
                     let screen = &mut self.screens[i];
                     if !screen.tray.wanted {
                         screen.tray.set(true, scale, Instant::now());
@@ -3270,7 +3286,7 @@ impl App {
                 }
             }
             Action::ToggleMixer => {
-                let (scale, now) = (self.config.appearance.anim_scale, Instant::now());
+                let (scale, now) = (self.config.appearance.anim(), Instant::now());
                 if let Some(i) = self.pointer_screen() {
                     let screen = &mut self.screens[i];
                     let open = !screen.mixer.wanted;
@@ -3354,27 +3370,54 @@ impl App {
                 }
             }
             Action::SetWallpaper(path) => {
+                use crate::modules::launcher::Status;
                 if self.state.engine {
                     // Wallpaper Engine owns the visible wallpaper.
                     norbanner_shell::log::line("wallpaper: Wallpaper Engine is managing it");
+                    self.launcher
+                        .set_status(Status::Failed(strings::word("wall_engine").into()));
                 } else {
-                    self.close_keyboard_drawers();
-                    if let Err(error) = norbanner_shell::wallpaper::set(&path) {
-                        norbanner_shell::log::line(&format!(
-                            "could not set the wallpaper: {error}"
-                        ));
-                    }
-                    self.wallpaper_changed(true);
+                    // Set on a worker (it can take a moment), the launcher
+                    // showing it working, then done.
+                    self.launcher
+                        .set_status(Status::Working(strings::word("wall_applying").into()));
+                    let tx = self.work_tx.clone();
+                    let control = self.control.0 as isize;
+                    let _ = thread::Builder::new()
+                        .name("set-wallpaper".into())
+                        .spawn(move || {
+                            // SAFETY: COM for this worker thread only.
+                            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                            let ok = match norbanner_shell::wallpaper::set(&path) {
+                                Ok(()) => true,
+                                Err(error) => {
+                                    norbanner_shell::log::line(&format!(
+                                        "could not set the wallpaper: {error}"
+                                    ));
+                                    false
+                                }
+                            };
+                            let _ = tx.send(Work::WallpaperSet(path, ok));
+                            wake(control);
+                        });
                 }
             }
             Action::SetVariant(variant) => {
                 self.save_config(|c| c.theme.variant = variant);
                 self.recompute_theme();
                 self.launcher.refresh(&self.state.apps, &self.config);
+                self.launcher
+                    .set_status(crate::modules::launcher::Status::Done(
+                        strings::word("cmd_done").into(),
+                    ));
             }
             Action::SetMode(dark) => {
                 self.save_config(|c| c.theme.mode = if dark { Mode::Dark } else { Mode::Light });
                 self.recompute_theme();
+                self.launcher
+                    .set_status(crate::modules::launcher::Status::Done(
+                        strings::word("cmd_done").into(),
+                    ));
             }
             Action::CopyText(text) => {
                 copy_to_clipboard(self.control, &text);
@@ -3711,8 +3754,12 @@ impl App {
                         self.perform(Action::LauncherListScroll(-step));
                     }
                     Some(Action::LauncherSelect(_)) => {
-                        self.launcher
-                            .scroll(-step, self.config.launcher.max_shown as usize);
+                        let shown = self.config.launcher.max_shown as usize;
+                        if self.launcher.slider {
+                            self.launcher.move_selection(-step, shown);
+                        } else {
+                            self.launcher.scroll(-step, shown);
+                        }
                         self.mark_all_dirty();
                     }
                     _ => {}
@@ -3782,9 +3829,10 @@ impl App {
                 // desktop's widgets redraw on their own while music plays).
                 if let Some(spectrum) = &self.spectrum {
                     self.state.spectrum = spectrum.frame();
-                    if self.config.appearance.neon_frame {
+                    // Not behind a full-screen app, where it doesn't show.
+                    if self.config.appearance.neon() || self.bar_music() {
                         for screen in &mut self.screens {
-                            screen.dirty = true;
+                            screen.dirty |= !screen.is_fullscreen;
                         }
                     }
                 }
@@ -3807,6 +3855,16 @@ impl App {
                     for screen in &mut self.screens {
                         screen.dirty |= screen.bluetooth.wanted;
                     }
+                }
+                // The wallpaper slider gliding, a command's status, and
+                // the slider's pictures, read as they come into view.
+                if self.launcher.animating(Instant::now()) {
+                    for screen in &mut self.screens {
+                        screen.dirty |= screen.launcher.wanted;
+                    }
+                }
+                if self.screens.iter().any(|s| s.launcher.wanted) {
+                    self.request_wall_thumbs();
                 }
                 // The launcher's Settings button breathes until it is used.
                 if !self.config.launcher.settings_seen {
@@ -3959,6 +4017,8 @@ impl App {
                 }
                 VK_ESCAPE => self.close_keyboard_drawers(),
                 VK_RETURN => self.perform(Action::LauncherRun(self.launcher.selected)),
+                VK_LEFT if self.launcher.slider => self.launcher.move_selection(-1, shown),
+                VK_RIGHT if self.launcher.slider => self.launcher.move_selection(1, shown),
                 VK_UP if self.launcher.home => self.launcher.move_grid(0, -1),
                 VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
                 VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
@@ -4096,6 +4156,23 @@ impl App {
                     self.mark_desks_dirty();
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
+                Work::WallThumb(path, image) => {
+                    self.launcher.thumbs.insert(path, image.map(Arc::new));
+                    self.mark_all_dirty();
+                }
+                Work::WallpaperSet(path, ok) => {
+                    use crate::modules::launcher::Status;
+                    if ok {
+                        self.launcher.current_wall = Some(path);
+                        self.launcher
+                            .set_status(Status::Done(strings::word("wall_applied").into()));
+                        self.wallpaper_changed(true);
+                    } else {
+                        self.launcher
+                            .set_status(Status::Failed(strings::word("wall_failed").into()));
+                    }
+                    self.mark_all_dirty();
+                }
                 Work::Claude(usage) => {
                     if self.state.claude.as_ref() != Some(&usage) {
                         self.state.claude = Some(usage);
@@ -4290,11 +4367,43 @@ impl App {
     }
 
     /// Once a second: the clock, battery, resources and the config file.
+    /// Reads the pictures of the wallpapers near the slider's selection,
+    /// on a worker.
+    fn request_wall_thumbs(&mut self) {
+        let wanted = self.launcher.thumbs_wanted();
+        if wanted.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("wallpaper-thumbs".into())
+            .spawn(move || {
+                // SAFETY: COM for this worker thread only.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                for path in wanted {
+                    let image = norbanner_shell::wallpaper::thumbnail(&path, 560);
+                    let _ = tx.send(Work::WallThumb(path, image));
+                    wake(control);
+                }
+            });
+    }
+
+    /// Whether the bar shows the music item.
+    fn bar_music(&self) -> bool {
+        self.config
+            .bar
+            .entries
+            .iter()
+            .any(|e| e.enabled && e.id == "music")
+    }
+
     /// Starts the sound's analysis while a song plays and an audio
     /// visualizer or the neon frame shows it; stops it otherwise.
     fn keep_spectrum(&mut self) {
         let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
-        let shown = self.config.appearance.neon_frame
+        let shown = self.config.appearance.neon()
+            || (self.bar_music() && self.config.appearance.glass())
             || self
                 .config
                 .desktop
@@ -4421,7 +4530,7 @@ impl App {
         let now = Instant::now();
         for screen in &mut self.screens {
             let fullscreen = tracker::foreground_is_fullscreen(screen.rect);
-            screen.set_fullscreen(fullscreen, self.config.appearance.anim_scale, now);
+            screen.set_fullscreen(fullscreen, self.config.appearance.anim(), now);
         }
     }
 
@@ -4459,7 +4568,7 @@ impl App {
     /// Opens and closes the drawers that follow the pointer.
     fn hover(&mut self, now: Instant) {
         let config = &self.config;
-        let scale = config.appearance.anim_scale;
+        let scale = config.appearance.anim();
         let rounding = config.border.rounding;
         let mut wanted_previews: Option<Vec<isize>> = None;
         let mut wanted_tray = false;
@@ -4704,7 +4813,7 @@ impl App {
         // The island shows on the bare desktop only (no app in front, so it
         // never sits over work), and gives way to the dashboard, which
         // opens over the same spot.
-        let anim_scale = self.config.appearance.anim_scale;
+        let anim_scale = self.config.appearance.anim();
         let on_desktop = self.state.active.is_none();
         let line_moving = self
             .state
@@ -4771,6 +4880,15 @@ impl App {
                         Some(self.control),
                         TIMER_WAVE,
                         crate::modules::lyrics::frame(&self.config.dashboard.lyrics_animation)
+                            .max(
+                                if self.config.appearance.performance()
+                                    == norbanner_config::Performance::Max
+                                {
+                                    Duration::from_millis(100)
+                                } else {
+                                    Duration::ZERO
+                                },
+                            )
                             .as_millis() as u32,
                         None,
                     );

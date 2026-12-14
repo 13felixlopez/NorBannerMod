@@ -39,6 +39,7 @@ export interface Config {
     startupAnimation: boolean;
     shutdownAnimation: boolean;
     neonFrame?: boolean;
+    performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };
   theme: { source: SchemeSource; sourceColor: string; mode: Mode; variant: string };
@@ -53,6 +54,8 @@ export interface Config {
   bar: {
     /** The screen edge the bar sits on. */
     side: "left" | "right" | "top" | "bottom";
+    /** Items gathered in the middle on a glass island. */
+    centered?: boolean;
     persistent: boolean;
     /** Image file for the logo; empty uses Norbanner's. */
     logo: string;

@@ -538,7 +538,7 @@ impl Screen {
                 Curve::Emphasized
             };
             self.bar_width
-                .set(bar_target, curve, config.appearance.anim_scale, now);
+                .set(bar_target, curve, config.appearance.anim(), now);
         }
         let bar_w = self.bar_width.value(now).max(border);
         let inner = match config.bar.side {
@@ -953,7 +953,11 @@ impl Screen {
             shadow_size: 14.0 * s,
             shadow_alpha: 0.55 * (1.0 - fs),
             // Frosted glass: the blurred wallpaper under the theme's surface.
-            glass: state.backdrop.clone(),
+            glass: if config.appearance.glass() {
+                state.backdrop.clone()
+            } else {
+                None
+            },
             tint: 0.6,
             // A dark surface melts into dark windows and wallpapers: its edge
             // gets a thin line (light themes stand out on their own).
