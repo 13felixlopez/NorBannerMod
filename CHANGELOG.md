@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.75]
+
+### English
+
+- Fixed: the **Neon frame** switch in the desktop's right-click menu (and the `>neon` command) did nothing. The change was never saved, so the next read of the settings undid it at once. It now turns the neon frame on and off and is remembered.
+
+### Español
+
+- Arreglado: el interruptor **Marco neón** del menú del clic derecho del escritorio (y el comando `>neon`) no hacía nada. El cambio no se guardaba, así que la siguiente lectura de los ajustes lo deshacía al instante. Ahora enciende y apaga el marco neón y se recuerda.
+
 ## [0.1.74]
 
 ### English

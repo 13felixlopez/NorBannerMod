@@ -1772,6 +1772,8 @@ impl App {
             saved.dashboard.lyrics = config.dashboard.lyrics;
             saved.bar.pins.clone_from(&config.bar.pins);
             saved.launcher.settings_seen = config.launcher.settings_seen;
+            // The neon frame's switch (the desktop's menu, `>neon`).
+            saved.appearance.neon_frame = config.appearance.neon_frame;
             // The desktop is the shell's to keep (widgets, icon places).
             saved.desktop.widgets.clone_from(&config.desktop.widgets);
             saved.desktop.icons = config.desktop.icons;
@@ -1813,6 +1815,7 @@ impl App {
                 self.config.dashboard.lyrics = saved.dashboard.lyrics;
                 self.config.bar.pins = saved.bar.pins;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
+                self.config.appearance.neon_frame = saved.appearance.neon_frame;
             }
             Err(error) => {
                 norbanner_shell::log::line(&format!("could not save the configuration: {error}"));
@@ -1820,6 +1823,7 @@ impl App {
                 self.config.dashboard.lyrics = config.dashboard.lyrics;
                 self.config.bar.pins = config.bar.pins;
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
+                self.config.appearance.neon_frame = config.appearance.neon_frame;
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
                 self.config.desktop.icon_cells = config.desktop.icon_cells;
