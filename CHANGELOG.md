@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.67]
+
+### English
+
+- **Wallpaper Engine has priority.** While it runs, Norbanner's desktop no longer paints its own wallpaper (or a still preview of Wallpaper Engine's) over it, so the moving wallpaper shows. Norbanner notices within a few seconds when Wallpaper Engine starts, closes or starts again, without a restart, and its own wallpaper comes back when Wallpaper Engine closes. The shell's colours follow whichever wallpaper shows.
+- **Tilt both ways**: besides the horizontal tilt, widgets can tilt vertically (top or bottom closer), and both combine. The desktop editor and the widget menu offer both, shown live on the widget.
+- **Reset theme colour**: the desktop editor has a button that puts a widget back in the theme's colour, and Settings → Appearance has one that brings back the theme's default colours (source and variant) without touching anything else.
+- **Charger animation**: plugging the charger in or out makes the bar's battery glow for about three seconds (light running up the liquid and the bolt beating in, or the bolt shrinking away), and a small notice in the lower right corner says "Charging · 45 %", "Connected" or "Unplugged". It only happens on a real change.
+
+### Español
+
+- **Wallpaper Engine tiene prioridad.** Mientras se ejecuta, el escritorio de Norbanner ya no pinta su propio fondo (ni una vista previa fija del de Wallpaper Engine) encima, así que se ve el fondo animado. Norbanner nota en pocos segundos cuándo Wallpaper Engine se inicia, se cierra o vuelve a iniciarse, sin reiniciar, y su propio fondo vuelve cuando Wallpaper Engine se cierra. Los colores del shell siguen al fondo que se ve.
+- **Inclinación en los dos ejes**: además de la inclinación horizontal, los widgets pueden inclinarse en vertical (arriba o abajo más cerca), y ambas se combinan. El editor de escritorio y el menú del widget ofrecen las dos, con vista previa en el propio widget.
+- **Restablecer color del tema**: el editor de escritorio tiene un botón que devuelve un widget al color del tema, y Ajustes → Apariencia tiene otro que recupera los colores predeterminados del tema (origen y variante) sin tocar nada más.
+- **Animación del cargador**: al conectar o desconectar el cargador, la batería de la barra se ilumina unos tres segundos (luz que sube por el líquido y el rayo que late, o el rayo que se encoge) y un pequeño aviso en la esquina inferior derecha dice «Cargando · 45 %», «Conectado» o «Desconectado». Solo ocurre con un cambio real.
+
 ## [0.1.66]
 
 ### English
