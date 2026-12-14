@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.83]
+
+### English
+
+- **Wallpaper gallery in the launcher**: the `>wallpaper` command now shows a gallery of previews, with keyboard navigation, cached decoding and animated selection. Gallery style and animation can be configured in Settings.
+- **More reliable weather location**: automatic location lookup now falls back to ipinfo.io when ipapi.co cannot provide a location, and repeated lookup errors are logged only once.
+- **Safer Settings launch**: debug builds now open the development Settings app only when that exact executable is already running.
+- **Weather stays visible in tight bars**: the weather item remains visible while optional bar content is reduced.
+
+### Español
+
+- **Galería de fondos en el lanzador**: el comando `>wallpaper` ahora muestra una galería de vistas previas, con navegación por teclado, decodificación en caché y selección animada. El estilo y la animación de la galería se pueden configurar en Ajustes.
+- **Ubicación del tiempo más fiable**: la ubicación automática ahora usa ipinfo.io cuando ipapi.co no puede proporcionar una ubicación, y los errores repetidos se registran una sola vez.
+- **Apertura más segura de Ajustes**: las compilaciones de depuración ahora abren la aplicación de Ajustes de desarrollo solo cuando ese ejecutable exacto ya está en ejecución.
+- **El tiempo sigue visible en barras estrechas**: el elemento del tiempo permanece visible mientras se reduce el contenido opcional de la barra.
+
 ## [0.1.82]
 
 ### English
