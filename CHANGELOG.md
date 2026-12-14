@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.77]
+
+### English
+
+- Fixed: since 0.1.76, windows went under the bar and the frame, in any bar position. Announcing the new work area made Explorer (with its taskbar hidden) recompute it at once as the whole screen. Norbanner then spent its time putting it back. The reservation is now set without announcing it, so it stays.
+- Fixed: windows that were already maximized now fit inside the frame as soon as the space is reserved, without having to maximize them again. When the space is given back, they grow back to the whole screen.
+
+### Español
+
+- Arreglado: desde la 0.1.76 las ventanas se metían debajo de la barra y del marco, con la barra en cualquier posición. Al anunciar la nueva área de trabajo, Explorer (con su barra de tareas oculta) la recalculaba al instante como la pantalla entera. Norbanner se pasaba el tiempo volviendo a ponerla. Ahora la reserva se aplica sin anunciarla y se mantiene.
+- Arreglado: las ventanas que ya estaban maximizadas se ajustan dentro del marco en cuanto se reserva el espacio, sin tener que volver a maximizarlas. Al liberar el espacio vuelven a ocupar toda la pantalla.
+
 ## [0.1.76]
 
 ### English
