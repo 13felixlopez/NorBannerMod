@@ -596,20 +596,40 @@ impl App {
         let palette = self.theme.palette;
         let other = self.theme_other.palette;
         let dark = self.theme.dark;
+        // Only the layers drawn now need their items laid out (this runs on
+        // every frame of anything, the bar's included).
+        let drawn: Vec<bool> = self
+            .desks
+            .iter()
+            .map(|desk| desk.dirty && (!desk.covered || desk.raised()))
+            .collect();
+        if !drawn.contains(&true) {
+            return;
+        }
         let icon_sets: Vec<(Vec<DeskIcon>, Vec<widgets::Fence>)> = self
             .desks
             .iter()
             .enumerate()
             .map(|(i, desk)| {
-                if numbers[i] == 0 {
+                if drawn[i] && numbers[i] == 0 {
                     self.icon_layout(desk)
                 } else {
                     (Vec::new(), Vec::new())
                 }
             })
             .collect();
-        let bands: Vec<Option<Rect>> = (0..self.desks.len()).map(|i| self.band_on(i)).collect();
-        let places: Vec<_> = (0..self.desks.len()).map(|i| self.drop_places(i)).collect();
+        let bands: Vec<Option<Rect>> = (0..self.desks.len())
+            .map(|i| if drawn[i] { self.band_on(i) } else { None })
+            .collect();
+        let places: Vec<_> = (0..self.desks.len())
+            .map(|i| {
+                if drawn[i] {
+                    self.drop_places(i)
+                } else {
+                    (Vec::new(), Vec::new(), None, 0.0)
+                }
+            })
+            .collect();
         let fade = |since: &Instant| {
             (now.duration_since(*since).as_secs_f32() / widgets::HOVER_TIME.as_secs_f32())
                 .clamp(0.0, 1.0)
@@ -624,7 +644,7 @@ impl App {
             .map(|(id, since)| (id.clone(), 1.0 - fade(since)));
         let dragged_icon = self.desk_icon_drag.clone().filter(|d| d.moved);
         for (i, desk) in self.desks.iter_mut().enumerate() {
-            if !desk.dirty || (desk.covered && !desk.raised()) {
+            if !drawn[i] {
                 continue;
             }
             let (icons, fences) = &icon_sets[i];

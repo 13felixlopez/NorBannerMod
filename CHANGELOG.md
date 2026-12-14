@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.73]
+
+### English
+
+- **Smoother desktop editing.** Three things made the editor stutter, and all are fixed:
+  - Its grid was thousands of dots drawn one by one on every frame. It is now drawn once into a picture, at the screen's real pixels.
+  - Each tilted widget made a new offscreen picture on the GPU on every frame. Those pictures are now kept and reused.
+  - Every frame of anything (the bar's too) laid out the desktop's icons and drop places for every screen. Now only the screens being redrawn are laid out.
+
+### Español
+
+- **Editar el escritorio va más fluido.** Tres cosas hacían ir a tirones el editor, y las tres están arregladas:
+  - Su rejilla eran miles de puntos dibujados uno a uno en cada fotograma. Ahora se dibuja una sola vez en una imagen, con los píxeles reales de la pantalla.
+  - Cada widget inclinado creaba una imagen nueva en la GPU en cada fotograma. Ahora esas imágenes se guardan y se reutilizan.
+  - Cada fotograma de cualquier cosa (también de la barra) recolocaba los iconos y las zonas de soltar de todas las pantallas. Ahora solo se recolocan las pantallas que se redibujan.
+
 ## [0.1.72]
 
 ### English

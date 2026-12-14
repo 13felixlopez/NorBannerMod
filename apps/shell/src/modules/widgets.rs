@@ -3542,16 +3542,76 @@ fn system(ui: &mut Ui, widget: &Widget, r: Rect) {
 // ---- edit mode -----------------------------------------------------------
 
 fn grid(ui: &mut Ui, bounds: Rect) {
+    // Thousands of dots each frame made editing stutter: they are drawn
+    // once into a picture (at the screen's real pixels) and that is shown.
     let dot = ui.pal.on_surface.with_alpha(0.12);
-    let step = GRID * 4.0;
-    let mut y = bounds.y + step;
-    while y < bounds.bottom() {
-        let mut x = bounds.x + step;
-        while x < bounds.right() {
-            ui.p.circle(x, y, 1.2, dot);
+    let scale = ui.p.dpi_scale();
+    let (w, h) = (
+        (bounds.w * scale).ceil() as u32,
+        (bounds.h * scale).ceil() as u32,
+    );
+    let name = format!("edit-grid:{w}x{h}:{}:{scale}", dot.hex());
+    let image = GRID_PICTURE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        match cell.as_ref() {
+            Some((made, image)) if *made == name => image.clone(),
+            _ => {
+                let image = std::sync::Arc::new(grid_picture(w, h, scale, dot));
+                *cell = Some((name.clone(), image.clone()));
+                image
+            }
+        }
+    });
+    ui.p.image(state::image_key(&name), &image, bounds, 0.0);
+}
+
+thread_local! {
+    /// The editor's grid as a picture, and what it was made for.
+    static GRID_PICTURE: std::cell::RefCell<Option<(String, std::sync::Arc<norbanner_shell::icons::IconImage>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The editor's dots, `w`×`h` pixels at `scale`, in `dot`'s colour.
+fn grid_picture(w: u32, h: u32, scale: f32, dot: Color) -> norbanner_shell::icons::IconImage {
+    let mut bgra = vec![0u8; w as usize * h as usize * 4];
+    let step = GRID * 4.0 * scale;
+    let radius = 1.2 * scale;
+    let mut y = step;
+    while y < h as f32 {
+        let mut x = step;
+        while x < w as f32 {
+            let (x0, x1) = (
+                (x - radius - 1.0).max(0.0) as u32,
+                ((x + radius + 1.0) as u32).min(w),
+            );
+            let (y0, y1) = (
+                (y - radius - 1.0).max(0.0) as u32,
+                ((y + radius + 1.0) as u32).min(h),
+            );
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let d = ((px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2)).sqrt();
+                    let cover = (radius + 0.5 - d).clamp(0.0, 1.0);
+                    if cover <= 0.0 {
+                        continue;
+                    }
+                    let a = dot.a * cover;
+                    let o = (py as usize * w as usize + px as usize) * 4;
+                    // Premultiplied.
+                    bgra[o] = (dot.b * a * 255.0) as u8;
+                    bgra[o + 1] = (dot.g * a * 255.0) as u8;
+                    bgra[o + 2] = (dot.r * a * 255.0) as u8;
+                    bgra[o + 3] = (a * 255.0) as u8;
+                }
+            }
             x += step;
         }
         y += step;
+    }
+    norbanner_shell::icons::IconImage {
+        width: w,
+        height: h,
+        bgra,
     }
 }
 
