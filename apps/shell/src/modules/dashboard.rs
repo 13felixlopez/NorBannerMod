@@ -9,7 +9,10 @@
 //! └────────┴────────────────┴────────────┴─────────┘
 //! ```
 
-use std::time::Instant;
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 use norbanner_core::{calendar, geom::Rect};
 use norbanner_shell::sysinfo::format_bytes;
@@ -108,6 +111,16 @@ mod theme {
     pub const TAB_WIDTH_EM: f32 = 7.5;
     pub const TAB_HEIGHT_EM: f32 = 2.6;
     pub const TAB_SLIDE_SECONDS: f32 = 0.28;
+    pub const CALENDAR_SLIDE_SECONDS: f32 = 0.26;
+    pub const UPTIME_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+    pub const PROFILE_AVATAR_HEIGHT: f32 = 64.0;
+    pub const CALENDAR_WEEKDAY_WIDTH: f32 = 0.72;
+    pub const CALENDAR_MUTED_ALPHA: f32 = 0.46;
+    pub const CALENDAR_MONTH_HEADER_EM: f32 = 2.0;
+    pub const CALENDAR_BUTTON_EM: f32 = 0.9;
+    pub const CALENDAR_WEEKDAY_ROW_EM: f32 = 0.8;
+    pub const CALENDAR_ROWS: f32 = 6.0;
+    pub const TODAY_MARKER_DIAMETER: f32 = 0.92;
     pub const WINDOW_WIDTH: [f32; 5] = [1.0, 0.92, 0.90, 0.90, 0.94];
     pub const WINDOW_HEIGHT: [f32; 5] = [1.0, 0.96, 0.95, 0.98, 0.96];
 }
@@ -120,6 +133,9 @@ pub struct DashState {
     pub page: Page,
     previous_page: Option<Page>,
     page_changed: Option<Instant>,
+    calendar_offset_seen: std::cell::Cell<i32>,
+    calendar_changed: std::cell::Cell<Option<Instant>>,
+    calendar_direction: std::cell::Cell<f32>,
 }
 
 impl DashState {
@@ -133,10 +149,12 @@ impl DashState {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        self.page_changed.is_some_and(|changed| {
+        let page = self.page_changed.is_some_and(|changed| {
             now.saturating_duration_since(changed)
                 < std::time::Duration::from_secs_f32(theme::TAB_SLIDE_SECONDS)
-        })
+        });
+        let (progress, _) = self.calendar_transition(now);
+        page || progress < 1.0
     }
 
     fn transition(&self, now: Instant) -> (f32, f32) {
@@ -152,6 +170,26 @@ impl DashState {
         let direction = (self.page.index() as i32 - from).signum() as f32;
         (eased, direction)
     }
+
+    fn calendar_transition(&self, now: Instant) -> (f32, f32) {
+        let previous = self.calendar_offset_seen.get();
+        if previous != self.month_offset {
+            self.calendar_offset_seen.set(self.month_offset);
+            self.calendar_direction
+                .set((self.month_offset - previous).signum() as f32);
+            self.calendar_changed.set(Some(now));
+        }
+        let Some(changed) = self.calendar_changed.get() else {
+            return (1.0, 0.0);
+        };
+        let progress = (now.saturating_duration_since(changed).as_secs_f32()
+            / theme::CALENDAR_SLIDE_SECONDS)
+            .clamp(0.0, 1.0);
+        (
+            1.0 - (1.0 - progress).powi(3),
+            self.calendar_direction.get(),
+        )
+    }
 }
 
 struct Layout {
@@ -166,6 +204,18 @@ struct Layout {
 fn layout(ui: &Ctx) -> Layout {
     let t = ui.t;
     let cell = t.font.normal * 2.2;
+    // Base the compact clock column on the widest abbreviated weekday in
+    // the user's locale, so even long native abbreviations fit cleanly.
+    static WEEKDAY_ABBREVIATION_CHARS: OnceLock<usize> = OnceLock::new();
+    let weekday_chars = *WEEKDAY_ABBREVIATION_CHARS.get_or_init(|| {
+        (0..7)
+            .map(|day| format_date(2023, 1, day + 1, "ddd").chars().count())
+            .max()
+            .unwrap_or(2)
+    }) as f32;
+    let date_w = t
+        .dash_date_width
+        .max(weekday_chars * t.font.normal * theme::CALENDAR_WEEKDAY_WIDTH + t.padding.large * 2.0);
     // The cover style wants room: the song takes more width and the
     // meters slim down to make it.
     let front = ui.config.dashboard.media_style != "classic";
@@ -175,9 +225,9 @@ fn layout(ui: &Ctx) -> Layout {
         (t.font.small * 2.8, t.dash_media_width)
     };
     Layout {
-        user_h: 64.0 + t.padding.large * 2.0,
+        user_h: theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0,
         row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
-        date_w: t.dash_date_width,
+        date_w,
         calendar_w: cell * 7.0 + t.padding.large * 2.0,
         resources_w: 3.0 * meter + t.padding.large * 2.0,
         media_w: media,
@@ -478,14 +528,18 @@ fn user_card(ui: &mut Ui, rect: Rect) {
     let x = avatar.right() + t.spacing.large;
     let w = rect.right() - x - t.padding.large * 2.0;
     let name = ui.state.user_name.clone();
+    let name_h = t.font.large * 1.5;
+    let uptime_h = t.font.normal * 1.5;
+    let group_h = name_h + t.spacing.small + uptime_h;
+    let group_y = rect.y + (rect.h - group_h) / 2.0;
     ui.p.text(
         &name,
-        Rect::new(x, rect.y + t.padding.large, w, side * 0.55),
+        Rect::new(x, group_y, w, name_h),
         TextStyle::new(t.font.large).weight(500.0),
         pal.on_surface,
     );
-    let uptime = format_uptime(norbanner_shell::sysinfo::uptime());
-    let line = Rect::new(x, rect.y + t.padding.large + side * 0.55, w, side * 0.45);
+    let uptime = format_uptime(cached_uptime(ui.now));
+    let line = Rect::new(x, group_y + name_h + t.spacing.small, w, uptime_h);
     ui.p.icon(
         icons::SCHEDULE,
         line.x + t.icon.small / 2.0,
@@ -499,12 +553,28 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         Rect::new(
             line.x + t.icon.small + t.spacing.small,
             line.y,
-            line.w - t.icon.small,
+            line.w - t.icon.small - t.spacing.small,
             line.h,
         ),
         TextStyle::new(t.font.normal),
         pal.on_surface_variant,
     );
+}
+
+fn cached_uptime(now: Instant) -> Duration {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Duration)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let Ok(mut cached) = cache.lock() else {
+        return norbanner_shell::sysinfo::uptime();
+    };
+    if let Some((sampled, uptime)) = *cached
+        && now.saturating_duration_since(sampled) < theme::UPTIME_REFRESH
+    {
+        return uptime;
+    }
+    let uptime = norbanner_shell::sysinfo::uptime();
+    *cached = Some((now, uptime));
+    uptime
 }
 
 fn format_uptime(uptime: std::time::Duration) -> String {
@@ -562,12 +632,16 @@ fn date_card(ui: &mut Ui, rect: Rect) {
         pal.secondary,
     );
     y += line + t.spacing.small;
-    let weekday = format_date(clock.year, clock.month, clock.day, "dddd");
+    let weekday = format_date(clock.year, clock.month, clock.day, "ddd");
     let day = format_date(clock.year, clock.month, clock.day, "d MMM");
+    let weekday_font = t.font.normal.min(
+        (rect.w / (weekday.chars().count().max(1) as f32 * theme::CALENDAR_WEEKDAY_WIDTH))
+            .max(t.font.small),
+    );
     ui.p.text(
         &weekday,
         Rect::new(rect.x, y, rect.w, t.font.normal * 1.6),
-        TextStyle::new(t.font.normal).weight(500.0).center(),
+        TextStyle::new(weekday_font).weight(500.0).center(),
         pal.tertiary,
     );
     y += t.font.normal * 1.6;
@@ -587,11 +661,12 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let (year, month) = calendar::add_months(today.year, today.month, dash.month_offset);
     let area = rect.inset(t.padding.large);
     ui.scroll(rect, Action::CalendarMonth(0));
+    let (month_progress, month_direction) = dash.calendar_transition(ui.now);
 
     // Header: month name between previous/next buttons.
-    let header_h = t.font.large * 2.0;
+    let header_h = t.font.large * theme::CALENDAR_MONTH_HEADER_EM;
     let title = format_date(year, month, 1, "MMMM yyyy");
-    let button = header_h * 0.9;
+    let button = header_h * theme::CALENDAR_BUTTON_EM;
     ui.icon_button(
         Rect::new(area.x, area.y + (header_h - button) / 2.0, button, button),
         icons::CHEVRON_LEFT,
@@ -616,10 +691,27 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         Action::CalendarMonth(1),
     );
     let title_rect = Rect::new(area.x + button, area.y, area.w - button * 2.0, header_h);
-    ui.click(title_rect, Action::CalendarMonth(-dash.month_offset));
+    let month_slide = month_direction * (1.0 - month_progress) * t.spacing.large_increased;
+    ui.p.clip(area);
+    let opacity = ui.p.opacity;
+    ui.p.opacity *= month_progress;
+    ui.click(
+        Rect::new(
+            title_rect.x + month_slide,
+            title_rect.y,
+            title_rect.w,
+            title_rect.h,
+        ),
+        Action::CalendarMonth(-dash.month_offset),
+    );
     ui.p.text(
         &title,
-        title_rect,
+        Rect::new(
+            title_rect.x + month_slide,
+            title_rect.y,
+            title_rect.w,
+            title_rect.h,
+        ),
         TextStyle::new(t.font.normal).weight(500.0).center(),
         pal.primary,
     );
@@ -632,7 +724,11 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let wd = (first + i) % 7;
         // 2023-01-01 was a Sunday: day 1 + wd is that weekday.
         let name = format_date(2023, 1, 1 + wd, "ddd");
-        let short: String = name.chars().take(2).collect();
+        let short = name;
+        let weekday_font = t.font.smaller.min(
+            (cell / (short.chars().count().max(1) as f32 * theme::CALENDAR_WEEKDAY_WIDTH))
+                .max(t.font.small),
+        );
         let c = if wd == 0 || wd == 6 {
             pal.secondary
         } else {
@@ -640,25 +736,36 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         };
         ui.p.text(
             &short,
-            Rect::new(area.x + cell * i as f32, y, cell, cell * 0.8),
-            TextStyle::new(t.font.smaller).weight(500.0).center(),
+            Rect::new(
+                area.x + cell * i as f32 + month_slide,
+                y,
+                cell,
+                cell * theme::CALENDAR_WEEKDAY_ROW_EM,
+            ),
+            TextStyle::new(weekday_font).weight(500.0).center(),
             c,
         );
     }
-    y += cell * 0.8;
-    let rows = (area.bottom() - y) / 6.0;
+    y += cell * theme::CALENDAR_WEEKDAY_ROW_EM;
+    let rows = (area.bottom() - y) / theme::CALENDAR_ROWS;
     for (i, day) in calendar::grid(year, month, first).iter().enumerate() {
         let col = (i % 7) as f32;
         let row = (i / 7) as f32;
-        let cell_rect = Rect::new(area.x + col * cell, y + row * rows, cell, rows);
+        let cell_rect = Rect::new(
+            area.x + col * cell + month_slide,
+            y + row * rows,
+            cell,
+            rows,
+        );
         let is_today = day.in_month && dash.month_offset == 0 && day.day == today.day;
         let mut colour = if day.in_month {
             pal.on_surface
         } else {
-            pal.outline
+            pal.on_surface_variant
+                .with_alpha(theme::CALENDAR_MUTED_ALPHA)
         };
         if is_today {
-            let side = cell.min(rows) * 0.92;
+            let side = cell.min(rows) * theme::TODAY_MARKER_DIAMETER;
             let (cx, cy) = cell_rect.center();
             ui.p.circle(cx, cy, side / 2.0, pal.primary);
             colour = pal.on_primary;
@@ -669,6 +776,8 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
                 .weight(if is_today { 600.0 } else { 400.0 });
         ui.p.text(&day.day.to_string(), cell_rect, style, colour);
     }
+    ui.p.opacity = opacity;
+    ui.p.unclip();
 }
 
 fn resources_card(ui: &mut Ui, rect: Rect) {
@@ -992,5 +1101,24 @@ mod tests {
         assert_eq!(dash.page, Page::Media);
         assert!(dash.animating(now));
         assert!(!dash.animating(now + std::time::Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn calendar_month_changes_slide_and_finish() {
+        let now = Instant::now();
+        let dash = DashState {
+            month_offset: 1,
+            ..DashState::default()
+        };
+
+        assert!(dash.animating(now));
+        let (progress, direction) = dash.calendar_transition(now);
+        assert_eq!(direction, 1.0);
+        assert!(progress < 1.0);
+
+        let later = now + Duration::from_millis(300);
+        let (progress, _) = dash.calendar_transition(later);
+        assert_eq!(progress, 1.0);
+        assert!(!dash.animating(later));
     }
 }
