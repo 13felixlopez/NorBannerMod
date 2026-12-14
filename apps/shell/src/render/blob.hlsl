@@ -12,6 +12,8 @@ cbuffer Scene : register(b0)
     float4 glass;        // x: wallpaper behind (0/1), y: tint over it
     float4 cover;        // wallpaper uv = pixel * xy + zw
     float4 outlineColor; // straight rgb, a = strength (0: none)
+    float4 neonColor;    // straight rgb, a = strength (0: none)
+    float4 neonParams;   // x: tube width (px), y: glow reach (px)
     float4 blobs[24];    // x, y, w, h
     float4 blobRadii[24];// radius in x
 };
@@ -74,5 +76,16 @@ float4 ps(VsOut i) : SV_Target
     surface = float4(outlineColor.rgb * ring, ring) + surface * (1.0 - ring);
     float fall = saturate(d / max(params.z, 1.0));
     float shadow = params.w * (1.0 - fall) * (1.0 - fall) * step(0.0, d);
-    return surface * inside + float4(shadowColor.rgb * shadow, shadow) * (1.0 - inside);
+    float4 result = surface * inside + float4(shadowColor.rgb * shadow, shadow) * (1.0 - inside);
+    // The neon frame: a lit tube along the whole edge (the frame and every
+    // bubble merged with it), its glow falling off into the windows' area.
+    if (neonColor.a > 0.0)
+    {
+        float tube = saturate(1.0 - abs(d) / max(neonParams.x, 0.5));
+        float halo = exp(-max(d, 0.0) / max(neonParams.y, 1.0)) * step(-0.5, d);
+        float n = saturate(tube + halo * 0.45) * neonColor.a;
+        float3 lit = lerp(neonColor.rgb, float3(1.0, 1.0, 1.0), tube * 0.35);
+        result = float4(lit * n, n) + result * (1.0 - n);
+    }
+    return result;
 }

@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.74]
+
+### English
+
+- **The neon frame follows the bubbles**: it now runs along the whole edge of the shell's surface, around every bubble that grows out of the frame (the hidden icons, the volume, Wi-Fi…) instead of cutting across them, and its glow falls off softly into the windows' area. The surface's own shader draws it, so it costs almost nothing.
+
+### Español
+
+- **El marco neón sigue las burbujas**: ahora recorre todo el borde de la superficie del shell, rodeando cada burbuja que sale del marco (iconos ocultos, volumen, Wi-Fi…) en vez de cruzarlas, y su resplandor se difumina suavemente hacia el área de ventanas. Lo dibuja el propio shader de la superficie, así que apenas cuesta rendimiento.
+
 ## [0.1.73]
 
 ### English

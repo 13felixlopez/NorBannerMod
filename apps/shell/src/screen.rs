@@ -967,13 +967,25 @@ impl Screen {
                 palette.outline_variant.with_alpha(0.0)
             },
             outline_width: (1.5 * s).max(1.0),
+            neon: norbanner_theme::Color::rgba(0.0, 0.0, 0.0, 0.0),
+            neon_width: 0.0,
+            neon_reach: 0.0,
         };
+        // The neon frame along the whole edge, bubbles included; not where
+        // there is no frame around the windows.
+        let mut blob_scene = blob_scene;
+        if let Some((colour, reach)) = crate::modules::neon::light(config, state)
+            && self.scene.inner.w > 0.0
+        {
+            blob_scene.neon = colour;
+            blob_scene.neon_width = (1.6 * s).max(1.0);
+            blob_scene.neon_reach = reach * s;
+        }
         let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.
         let primary = self.rect.left == 0 && self.rect.top == 0;
         // The area inside the frame, in logical pixels.
         let scene_inner = self.scene.inner;
-        let inner_radius = self.scene.inner_radius;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
@@ -1025,12 +1037,6 @@ impl Screen {
                 ui.p.opacity = before;
                 ui.p.unclip();
             }
-            crate::modules::neon::draw(
-                &mut ui,
-                scene_inner,
-                inner_radius,
-                Rect::new(0.0, 0.0, w, h),
-            );
             drawer(&mut ui, &placements.lyrics, lyrics::draw);
             drawer(&mut ui, &placements.dashboard, |ui, r| {
                 // Drawn with the dashboard's own size.
