@@ -860,6 +860,10 @@ pub struct App {
     /// When a lost work-area reservation was last put back (at most every
     /// few seconds, so Windows and the shell never fight over it).
     reservation_repaired: Option<Instant>,
+    /// When the reservation was put back lately, and until when putting it
+    /// back is paused after a fight.
+    reservation_repairs: Vec<Instant>,
+    reservation_paused: Option<Instant>,
     /// Receives the notification area's icons while the shell replaces the
     /// taskbar, so the background apps bubble can press them.
     tray_host: Option<crate::tray_host::TrayHost>,
@@ -1018,6 +1022,8 @@ impl App {
             update_check: UpdateCheck::load(&update_check_path(&config_path)),
             update_done: None,
             reservation_repaired: None,
+            reservation_repairs: Vec::new(),
+            reservation_paused: None,
             tray_host: None,
             keyboard: None,
             media_progress: false,
@@ -1365,7 +1371,7 @@ impl App {
         self.reserve_space_with(false);
     }
 
-    /// Reserves the bar and frame along every monitor's edges (AppBars), or
+    /// Reserves the bar and frame along every monitor's edges (its work area), or
     /// releases them when `general.reserveSpace` is off.
     fn reserve_space_with(&mut self, force: bool) {
         let enabled = self.config.general.reserve_space;
@@ -1404,10 +1410,15 @@ impl App {
     /// Puts the bar's and frame's reservation back on screens where Windows
     /// dropped it, and lays the desktop out again inside it.
     fn repair_reservation(&mut self) {
+        // Setting the work area is cheap, so it goes back almost at once;
+        // but a program that keeps resetting it gets its way for a minute
+        // rather than a fight.
+        let now = Instant::now();
         if !self.config.general.reserve_space
             || self
                 .reservation_repaired
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+            || self.reservation_paused.is_some_and(|until| now < until)
         {
             return;
         }
@@ -1421,7 +1432,18 @@ impl App {
             "Windows dropped the space reserved for the bar on {} screen(s); reserving it again",
             lost.len()
         ));
-        self.reservation_repaired = Some(Instant::now());
+        self.reservation_repaired = Some(now);
+        self.reservation_repairs
+            .retain(|at| now.duration_since(*at) < Duration::from_secs(30));
+        self.reservation_repairs.push(now);
+        if self.reservation_repairs.len() > 6 {
+            norbanner_shell::log::line(
+                "another program keeps resetting the work area; leaving it for a minute",
+            );
+            self.reservation_repairs.clear();
+            self.reservation_paused = Some(now + Duration::from_secs(60));
+            return;
+        }
         self.reserve_space_with(true);
         for desk in &mut self.desks {
             desk.dirty = true;

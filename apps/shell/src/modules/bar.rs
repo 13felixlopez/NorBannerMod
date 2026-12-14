@@ -16,7 +16,14 @@ use norbanner_core::{
 use norbanner_shell::status::Network;
 use norbanner_theme::Color;
 
-use crate::{actions::Action, icons, render::paint::TextStyle, state::image_key, ui::Ui};
+use crate::{
+    actions::Action,
+    icons,
+    layout::{self, Item, Justify},
+    render::paint::TextStyle,
+    state::image_key,
+    ui::Ui,
+};
 
 /// Per-screen bar state that outlives a frame.
 pub struct BarState {
@@ -150,38 +157,13 @@ fn accents(ui: &Ui) -> (Color, Color) {
 
 /// The bar's long axis: vertical on the left and right edges, horizontal on
 /// the top and bottom ones.
-#[derive(Clone, Copy, PartialEq)]
-enum Along {
-    Vertical,
-    Horizontal,
-}
-
-impl Along {
-    fn of(bar: Rect) -> Self {
-        if bar.w > bar.h {
-            Along::Horizontal
-        } else {
-            Along::Vertical
-        }
-    }
-
-    /// Where the bar starts and how long it is on this axis.
-    fn span(self, bar: Rect) -> (f32, f32) {
-        match self {
-            Along::Vertical => (bar.y, bar.h),
-            Along::Horizontal => (bar.x, bar.w),
-        }
-    }
-}
+use layout::Axis as Along;
 
 pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     let t = *ui.t;
     let inner = t.bar_inner;
     let along = Along::of(bar);
-    let (cross_start, cross_len) = match along {
-        Along::Vertical => (bar.x, bar.w),
-        Along::Horizontal => (bar.y, bar.h),
-    };
+    let (cross_start, cross_len) = along.cross(bar);
     let cross = cross_start + (cross_len - inner) / 2.0;
     let entries: Vec<Entry> = ui
         .config
@@ -234,10 +216,19 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             })
             .collect()
     };
-    let fixed_for = |heights: &[Option<f32>]| {
-        let shown = heights.iter().filter(|h| h.is_none_or(|h| h > 0.0)).count();
-        heights.iter().flatten().sum::<f32>() + spacing * shown.saturating_sub(1) as f32
+    // Each entry as a flex item: a fixed length, or a share of the rest.
+    let items_for = |heights: &[Option<f32>], active_h: f32| -> Vec<Item> {
+        entries
+            .iter()
+            .zip(heights)
+            .map(|(entry, height)| match (entry, height) {
+                (_, Some(h)) => Item::fixed(*h),
+                (Entry::ActiveWindow, None) => Item::fixed(active_h),
+                _ => Item::grow(1.0),
+            })
+            .collect()
     };
+    let fixed_for = |heights: &[Option<f32>]| layout::needed(&items_for(heights, 0.0), spacing);
     // The app's name counts when choosing what to leave out (up to a
     // reasonable length), so it is not the first thing squeezed.
     let wanted_name = if has_active {
@@ -263,16 +254,18 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     } else {
         0.0
     };
-    let spacers = entries
-        .iter()
-        .filter(|e| matches!(e, Entry::Spacer))
-        .count()
-        .max(1) as f32;
-    let free = if centered {
-        0.0
-    } else {
-        ((left - active_h) / spacers).max(0.0)
-    };
+    let items = items_for(&heights, active_h);
+    let slots = layout::flex(
+        &items,
+        along.span(bar).0 + v_padding,
+        available,
+        spacing,
+        if centered {
+            Justify::Center
+        } else {
+            Justify::Start
+        },
+    );
 
     // Scrolling: workspaces over the workspace island, volume over the
     // first half, brightness over the second.
@@ -299,41 +292,19 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.bluetooth = None;
     state.battery = None;
     state.power = None;
-    let mut along_pos = along.span(bar).0 + v_padding;
-    if centered {
+    if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
         // The items in the middle, on a soft glass island.
-        let used = fixed + active_h;
-        along_pos += ((available - used) / 2.0).max(0.0);
+        let used = layout::needed(&items, spacing);
         let pad = t.padding.large;
-        let island = match along {
-            Along::Vertical => Rect::new(
-                cross - pad * 0.5,
-                along_pos - pad,
-                inner + pad,
-                used + pad * 2.0,
-            ),
-            Along::Horizontal => Rect::new(
-                along_pos - pad,
-                cross - pad * 0.5,
-                used + pad * 2.0,
-                inner + pad,
-            ),
-        };
+        let island = along.rect(
+            (first.0 - pad, used + pad * 2.0),
+            (cross - pad * 0.5, inner + pad),
+        );
         glass_island(ui, island);
     }
-    for (entry, height) in entries.iter().zip(&heights) {
-        if height.is_some_and(|h| h <= 0.0) {
-            continue;
-        }
-        let h = height.unwrap_or(if matches!(entry, Entry::ActiveWindow) {
-            active_h
-        } else {
-            free
-        });
-        let rect = match along {
-            Along::Vertical => Rect::new(cross, along_pos, inner, h),
-            Along::Horizontal => Rect::new(along_pos, cross, h, inner),
-        };
+    for (entry, slot) in entries.iter().zip(&slots) {
+        let Some(slot) = *slot else { continue };
+        let rect = along.rect(slot, (cross, inner));
         match entry {
             Entry::Logo => logo(ui, rect),
             Entry::Workspaces => workspaces(ui, rect, state, fit, along),
@@ -352,7 +323,6 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             }
             Entry::Music => music(ui, rect, along),
         }
-        along_pos += h + spacing;
     }
 }
 

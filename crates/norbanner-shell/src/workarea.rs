@@ -8,7 +8,12 @@
 //! *before* giving the taskbar back: Explorer then reserves the taskbar's
 //! strip itself.
 
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock, mpsc},
+    thread,
+};
 
 use windows::Win32::{
     Foundation::{POINT, RECT},
@@ -73,7 +78,7 @@ fn saved() -> Vec<(RECT, RECT)> {
         .unwrap_or_default()
 }
 
-fn set(mut area: RECT) {
+fn apply(mut area: RECT) {
     // SAFETY: `area` is a valid RECT for the duration of the call. The
     // change is broadcast so maximized windows resize into the new area.
     unsafe {
@@ -83,6 +88,32 @@ fn set(mut area: RECT) {
             Some(std::ptr::from_mut(&mut area).cast()),
             SPIF_SENDCHANGE,
         );
+    }
+}
+
+/// Sets a work area on a worker thread, in order: the change is announced
+/// to every window, and one that hangs must not freeze the shell.
+fn set(area: RECT) {
+    static WORKER: OnceLock<Mutex<Option<mpsc::Sender<RECT>>>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<RECT>();
+        let started = thread::Builder::new()
+            .name("work-area".into())
+            .spawn(move || {
+                for area in rx {
+                    apply(area);
+                }
+            })
+            .is_ok();
+        Mutex::new(started.then_some(tx))
+    });
+    let sent = worker
+        .lock()
+        .ok()
+        .and_then(|tx| tx.as_ref().map(|tx| tx.send(area).is_ok()))
+        .unwrap_or(false);
+    if !sent {
+        apply(area);
     }
 }
 
@@ -140,13 +171,33 @@ pub fn reserve(monitor: RECT, reserve: Reserve) {
     set(area);
 }
 
+/// Puts back the work area of the monitor whose rectangle is `monitor`,
+/// if [`reserve`] changed it, and forgets it.
+pub fn release(monitor: RECT) {
+    let mut originals = saved();
+    let Some(at) = originals.iter().position(|(m, _)| *m == monitor) else {
+        return;
+    };
+    let (_, work) = originals.remove(at);
+    if current(monitor).is_some() {
+        set(work);
+    }
+    if originals.is_empty() {
+        let _ = fs::remove_file(state_file());
+    } else {
+        let text: Vec<String> = originals.iter().map(|(m, w)| encode(*m, *w)).collect();
+        let _ = fs::write(state_file(), text.join("\n"));
+    }
+}
+
 /// Puts back every work area changed by [`reserve`]. Does nothing if none
-/// was changed.
+/// was changed. Waits for it (it runs as the shell exits, or from the
+/// watchdog).
 pub fn restore_all() {
     let originals = saved();
     for (monitor, work) in &originals {
         if current(*monitor).is_some() {
-            set(*work);
+            apply(*work);
         }
     }
     let _ = fs::remove_file(state_file());
