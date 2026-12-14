@@ -158,6 +158,7 @@ fn run() -> Result<()> {
         if app.quit {
             break;
         }
+        app.keep_polling();
         if app.wants_frame() {
             app.render();
         } else {

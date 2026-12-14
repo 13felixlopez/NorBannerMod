@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.71]
+
+### English
+
+- **An idle shell now really sleeps.** Until now a 33 ms timer woke Norbanner 30 times a second, all the time, to look where the pointer was (and another one 25 times a second for the avatar's beat). The mouse is now followed through raw input: Windows says when it moves (no hook, so the mouse never slows down), and the quick timers run only while something needs them: right after the mouse moves, while something on screen moves on its own (the launcher, a spinner, the charger animation, the neon frame or the music while a song plays) and the avatar's beat only while it shows. With nothing going on, Norbanner waits in its message loop and wakes once a second for the clock.
+
+### Español
+
+- **El shell en reposo ahora duerme de verdad.** Hasta ahora un temporizador de 33 ms despertaba a Norbanner 30 veces por segundo, siempre, para mirar dónde estaba el puntero (y otro, 25 veces por segundo, para el latido del avatar). Ahora el ratón se sigue con raw input: Windows avisa cuando se mueve (sin hook, así que el ratón nunca se ralentiza), y los temporizadores rápidos solo funcionan mientras algo los necesita: justo después de mover el ratón, mientras algo en pantalla se mueve solo (el lanzador, un indicador de carga, la animación del cargador, el marco neón o la música mientras suena una canción) y el latido del avatar solo mientras se ve. Si no pasa nada, Norbanner espera en su bucle de mensajes y despierta una vez por segundo para el reloj.
+
 ## [0.1.70]
 
 ### English

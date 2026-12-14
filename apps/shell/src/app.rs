@@ -116,6 +116,19 @@ const TIMER_WAVE: usize = 7;
 pub(crate) const TIMER_DESK_ANIM: usize = 8;
 /// Makes the user's picture in the bar beat like a heart.
 const TIMER_AVATAR: usize = 9;
+/// A look at the pointer, a moment after a burst of mouse movement.
+const TIMER_POINTER: usize = 10;
+/// How often the pointer is looked at, at most, while the mouse moves.
+const POINTER_EVERY: Duration = Duration::from_millis(8);
+/// How long the poll keeps running after the mouse last moved (hover
+/// delays and drawers settling).
+const POINTER_LINGER: Duration = Duration::from_millis(1500);
+
+/// A mouse movement is waiting to be looked at (set by `WM_INPUT`, cleared
+/// when handled), so a burst of them makes one event.
+static POINTER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Raw mouse input could not be had: the pointer poll always runs.
+static NO_RAW_MOUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Lines show this much early, so their slide is under way as they are
 /// sung (the word sweep itself follows the exact position).
 const LYRICS_LEAD: Duration = Duration::from_millis(80);
@@ -197,6 +210,14 @@ unsafe extern "system" fn control_proc(
             LRESULT(isize::from(known))
         }
         HEALTH_CHECK => LRESULT(1),
+        // The mouse moved, anywhere (raw input, see `listen_to_mouse`).
+        windows::Win32::UI::WindowsAndMessaging::WM_INPUT => {
+            if !POINTER_PENDING.swap(true, Ordering::AcqRel) {
+                events::push(Event::PointerMoved);
+            }
+            // SAFETY: Default handling frees the raw input.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_TIMER => {
             events::push(Event::Timer(wparam.0));
             LRESULT(0)
@@ -810,6 +831,14 @@ pub struct App {
     engine_checked: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
+    /// When the mouse last moved, when the pointer was last looked at, and
+    /// whether a look is due shortly.
+    pointer_seen: Instant,
+    pointer_polled: Option<Instant>,
+    pointer_timer: bool,
+    /// Whether the pointer poll and the avatar's beat run now.
+    poll_running: bool,
+    avatar_running: bool,
     /// The next wallpaper read must not be skipped as unchanged.
     wallpaper_forced: bool,
     /// The wallpaper the colours and the glass were last made from: its
@@ -971,6 +1000,11 @@ impl App {
             engine_wallpaper: None,
             engine_checked: Instant::now(),
             spectrum: None,
+            pointer_seen: Instant::now(),
+            pointer_polled: None,
+            pointer_timer: false,
+            poll_running: false,
+            avatar_running: false,
             wallpaper_forced: false,
             wallpaper_stamp: wallpaper_stamp(),
             window_desktops: WindowDesktops::new(),
@@ -1023,12 +1057,12 @@ impl App {
         app.refresh_all();
         app.start_workers();
         app.recompute_theme();
-        // SAFETY: Timers on our own window.
+        // SAFETY: Timers on our own window. The quick ones (the poll, the
+        // avatar's beat) run only while needed: see `keep_polling`.
         unsafe {
-            SetTimer(Some(control), TIMER_POLL, 33, None);
             SetTimer(Some(control), TIMER_SECOND, 1000, None);
-            SetTimer(Some(control), TIMER_AVATAR, 40, None);
         }
+        listen_to_mouse(control);
         app.reserve_space();
         // The liquid the drip widget left last time is still there.
         app.state.drip.levels = crate::modules::drip::load();
@@ -3838,8 +3872,45 @@ impl App {
                 self.reserve_space();
                 self.mark_all_dirty();
             }
+            Event::PointerMoved => {
+                POINTER_PENDING.store(false, Ordering::Release);
+                let now = Instant::now();
+                self.pointer_seen = now;
+                if self
+                    .pointer_polled
+                    .is_some_and(|at| now.duration_since(at) < POINTER_EVERY)
+                {
+                    // Looked a moment ago: once more shortly, for where it
+                    // ends up.
+                    if !self.pointer_timer {
+                        self.pointer_timer = true;
+                        // SAFETY: One-shot timer on our window.
+                        unsafe {
+                            SetTimer(
+                                Some(self.control),
+                                TIMER_POINTER,
+                                POINTER_EVERY.as_millis() as u32,
+                                None,
+                            );
+                        }
+                    }
+                } else {
+                    self.pointer_polled = Some(now);
+                    self.poll_pointer();
+                    self.desk_poll();
+                }
+            }
+            Event::Timer(TIMER_POINTER) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_POINTER);
+                }
+                self.pointer_timer = false;
+                self.pointer_polled = Some(Instant::now());
+                self.poll_pointer();
+                self.desk_poll();
+            }
             Event::Timer(TIMER_POLL) => {
-                self.mixer_tick();
                 // The sound, for the visualizers and the neon frame (the
                 // desktop's widgets redraw on their own while music plays).
                 if let Some(spectrum) = &self.spectrum {
@@ -4449,6 +4520,8 @@ impl App {
 
     fn second(&mut self) {
         self.keep_spectrum();
+        // The volume mixer's list, kept fresh (it paces itself).
+        self.mixer_tick();
         // The open Wi-Fi panel looks again now and then.
         let wifi_open = self.screens.iter().any(|s| s.wifi.wanted);
         if wifi_open
@@ -4985,6 +5058,50 @@ impl App {
         animating
     }
 
+    /// Runs the quick timers only while something needs them, so an idle
+    /// shell sleeps in its message loop until something happens: the
+    /// pointer poll while the mouse has just moved or something on the
+    /// screens moves on its own, the avatar's beat while it shows.
+    pub fn keep_polling(&mut self) {
+        let now = Instant::now();
+        let launcher = self.screens.iter().any(|s| s.launcher.wanted);
+        let poll = NO_RAW_MOUSE.load(Ordering::Relaxed)
+            || now.duration_since(self.pointer_seen) < POINTER_LINGER
+            || self.spectrum.is_some()
+            || self.state.plug.is_some_and(|(_, at)| {
+                at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
+            })
+            || self.state.wifi.scanning
+            || self.state.wifi.joining.is_some()
+            || self.state.bt_panel.searching
+            || self.state.bt_panel.busy.is_some()
+            || launcher
+            || self
+                .screens
+                .iter()
+                .any(|s| s.drag.is_some() || s.pressed.is_some())
+            || self.desks.iter().any(|d| d.drag.is_some());
+        let avatar =
+            self.state.avatar.is_some() && self.screens.iter().any(|s| s.bar_state.power.is_some());
+        for (timer, want, running, every) in [
+            (TIMER_POLL, poll, &mut self.poll_running, 33),
+            (TIMER_AVATAR, avatar, &mut self.avatar_running, 40),
+        ] {
+            if want == *running {
+                continue;
+            }
+            *running = want;
+            // SAFETY: Starts or stops a timer on our own window.
+            unsafe {
+                if want {
+                    SetTimer(Some(self.control), timer, every, None);
+                } else {
+                    let _ = KillTimer(Some(self.control), timer);
+                }
+            }
+        }
+    }
+
     pub fn wants_frame(&self) -> bool {
         let now = Instant::now();
         self.screens.iter().any(|s| s.dirty || s.animating(now)) || self.desk_wants_frame()
@@ -5014,6 +5131,27 @@ impl Drop for App {
 }
 
 /// Wakes the main loop from a worker that sent its work.
+/// Asks Windows to tell the control window of every mouse movement, even
+/// while another app has the focus (raw input, no hook: nothing slows the
+/// mouse down). The pointer is looked at only when it moves.
+fn listen_to_mouse(control: HWND) {
+    use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    let device = RAWINPUTDEVICE {
+        usUsagePage: 0x01, // Generic desktop
+        usUsage: 0x02,     // Mouse
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: control,
+    };
+    // SAFETY: One valid device description for the call.
+    let registered =
+        unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) };
+    if let Err(error) = registered {
+        // Without it the pointer poll would never run: keep it always on.
+        norbanner_shell::log::line(&format!("raw mouse input: {error}"));
+        NO_RAW_MOUSE.store(true, Ordering::Relaxed);
+    }
+}
+
 fn wake(control: isize) {
     // SAFETY: Posting to a possibly destroyed window is harmless.
     unsafe {

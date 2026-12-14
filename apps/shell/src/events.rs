@@ -59,6 +59,9 @@ pub enum Event {
     VolumeKey(i32),
     Hotkey(i32),
     Foreground,
+    /// The mouse moved somewhere on the screen (raw input): time to look
+    /// where the pointer is.
+    PointerMoved,
     WindowsChanged,
     TaskbarCreated,
     Quit,
