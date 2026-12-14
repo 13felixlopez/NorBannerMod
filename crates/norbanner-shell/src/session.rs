@@ -265,6 +265,14 @@ mod tests {
             true
         });
 
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code() == ERROR_NOT_ALL_ASSIGNED.to_hresult())
+        {
+            eprintln!("skipping: this Windows token does not have SeShutdownPrivilege");
+            return;
+        }
+
         assert!(result.is_ok(), "sleep setup failed: {result:?}");
         assert_eq!(arguments, Some((false, false, false)));
     }
