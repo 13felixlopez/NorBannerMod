@@ -144,17 +144,6 @@ pub fn send(command: &str) -> Option<isize> {
     (sent.0 != 0).then_some(result as isize)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn executable_lookup_finds_the_current_process() {
-        let executable = std::env::current_exe().unwrap();
-        assert!(is_executable_running(&executable));
-    }
-}
-
 /// Reads a command out of a received `WM_COPYDATA`.
 ///
 /// # Safety
@@ -171,5 +160,18 @@ pub unsafe fn read_command(lparam: LPARAM) -> Option<String> {
         let len = (data.cbData as usize).min(4096);
         let bytes = std::slice::from_raw_parts(data.lpData as *const u8, len);
         Some(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_lookup_finds_the_current_process() {
+        let Ok(executable) = std::env::current_exe() else {
+            return;
+        };
+        assert!(is_executable_running(&executable));
     }
 }

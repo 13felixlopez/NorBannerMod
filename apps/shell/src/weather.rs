@@ -436,12 +436,14 @@ mod tests {
 
     #[test]
     fn fallback_location_parses_ipinfo_coordinates() {
-        let location = ipinfo_location(serde_json::json!({
+        let location = match ipinfo_location(serde_json::json!({
             "city": "Tashkent",
             "country": "UZ",
             "loc": "41.3111,69.2797"
-        }))
-        .unwrap();
+        })) {
+            Ok(location) => location,
+            Err(error) => panic!("ipinfo location should parse: {error}"),
+        };
         assert_eq!(location.name, "Tashkent, UZ");
         assert_eq!(location.latitude, 41.3111);
         assert_eq!(location.longitude, 69.2797);

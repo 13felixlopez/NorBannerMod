@@ -2016,66 +2016,6 @@ fn settings_pulse(now: std::time::Instant) -> f32 {
     0.5 - 0.5 * (t * std::f32::consts::TAU / 1.6).cos()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn wallpaper_item(path: PathBuf) -> Item {
-        Item {
-            kind: Kind::Run(Action::SetWallpaper(path)),
-            title: "wall".into(),
-            subtitle: String::new(),
-            glyph: icons::IMAGE,
-            preview: None,
-        }
-    }
-
-    #[test]
-    fn wallpaper_preview_requests_are_deduplicated() {
-        let path = PathBuf::from("wall.jpg");
-        let mut launcher = LauncherState::default();
-        launcher.items.push(wallpaper_item(path.clone()));
-
-        assert_eq!(launcher.wallpaper_preview_paths(), vec![path.clone()]);
-        assert!(launcher.wallpaper_preview_paths().is_empty());
-
-        launcher.wallpaper_preview_failed(path.clone());
-        assert_eq!(launcher.wallpaper_preview_paths(), vec![path]);
-    }
-
-    #[test]
-    fn gallery_navigation_keeps_the_selected_card_visible() {
-        let mut launcher = LauncherState::default();
-        launcher.items = (0..6)
-            .map(|i| wallpaper_item(PathBuf::from(format!("wall-{i}.jpg"))))
-            .collect();
-
-        launcher.move_gallery(4);
-
-        assert_eq!(launcher.selected, 4);
-        assert_eq!(launcher.first, 1);
-    }
-
-    #[test]
-    fn wallpaper_preview_arrival_updates_the_visible_item() {
-        let path = PathBuf::from("wall.jpg");
-        let mut launcher = LauncherState::default();
-        launcher.items.push(wallpaper_item(path.clone()));
-        launcher.wallpaper_preview_paths();
-
-        launcher.wallpaper_preview_arrived(
-            path,
-            norbanner_shell::icons::IconImage {
-                width: 1,
-                height: 1,
-                bgra: vec![0, 0, 0, 255],
-            },
-        );
-
-        assert!(launcher.items[0].preview.is_some());
-    }
-}
-
 /// The account on the left; tools, files, settings and power on the right.
 fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
     let t = *ui.t;
@@ -2170,5 +2110,67 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
             );
         }
         x += side + gap;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wallpaper_item(path: PathBuf) -> Item {
+        Item {
+            kind: Kind::Run(Action::SetWallpaper(path)),
+            title: "wall".into(),
+            subtitle: String::new(),
+            glyph: icons::IMAGE,
+            preview: None,
+        }
+    }
+
+    #[test]
+    fn wallpaper_preview_requests_are_deduplicated() {
+        let path = PathBuf::from("wall.jpg");
+        let mut launcher = LauncherState::default();
+        launcher.items.push(wallpaper_item(path.clone()));
+
+        assert_eq!(launcher.wallpaper_preview_paths(), vec![path.clone()]);
+        assert!(launcher.wallpaper_preview_paths().is_empty());
+
+        launcher.wallpaper_preview_failed(path.clone());
+        assert_eq!(launcher.wallpaper_preview_paths(), vec![path]);
+    }
+
+    #[test]
+    fn gallery_navigation_keeps_the_selected_card_visible() {
+        let mut launcher = LauncherState {
+            items: (0..6)
+                .map(|i| wallpaper_item(PathBuf::from(format!("wall-{i}.jpg"))))
+                .collect(),
+            ..Default::default()
+        };
+
+        launcher.move_gallery(4);
+
+        assert_eq!(launcher.selected, 4);
+        assert_eq!(launcher.first, 1);
+    }
+
+    #[test]
+    fn wallpaper_preview_arrival_updates_the_visible_item() {
+        let path = PathBuf::from("wall.jpg");
+        let mut launcher = LauncherState::default();
+        launcher.items.push(wallpaper_item(path.clone()));
+        launcher.wallpaper_preview_paths();
+
+        launcher.wallpaper_preview_arrived(
+            path,
+            norbanner_shell::icons::IconImage {
+                width: 1,
+                height: 1,
+                bgra: vec![0, 0, 0, 255],
+            },
+        );
+
+        assert!(launcher.items[0].preview.is_some());
     }
 }
