@@ -2704,6 +2704,9 @@ impl App {
         screen.dashboard_pinned = open;
         screen.dirty = true;
         if open {
+            if screen.dash_state.page == crate::modules::dashboard::Page::Dashboard {
+                self.state.usage = self.sampler.sample();
+            }
             // Never both: asking for the dashboard puts the launcher away.
             if launcher_open {
                 self.close_keyboard_drawers();
@@ -2924,7 +2927,13 @@ impl App {
                 let now = Instant::now();
                 let visible = self.screens[i].dashboard.wanted;
                 self.screens[i].dash_state.select(page, now);
-                if visible && page == crate::modules::dashboard::Page::Performance {
+                if visible
+                    && matches!(
+                        page,
+                        crate::modules::dashboard::Page::Dashboard
+                            | crate::modules::dashboard::Page::Performance
+                    )
+                {
                     self.state.usage = self.sampler.sample();
                 }
                 self.screens[i].dirty = true;
@@ -4689,7 +4698,11 @@ impl App {
         let now = Instant::now();
         let media_visible = self.screens.iter().any(|screen| {
             screen.dashboard.wanted
-                && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                && matches!(
+                    screen.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Media
+                )
         });
         let media_advancing = media_visible
             && self
@@ -4765,17 +4778,25 @@ impl App {
             self.state.battery = battery;
             self.mark_all_dirty();
         }
-        let performance_visible = self.screens.iter().any(|screen| {
+        let resources_visible = self.screens.iter().any(|screen| {
             screen.dashboard.wanted
-                && screen.dash_state.page == crate::modules::dashboard::Page::Performance
+                && matches!(
+                    screen.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Performance
+                )
         });
-        if performance_visible {
+        if resources_visible {
             let usage = self.sampler.sample();
             if usage != self.state.usage {
                 self.state.usage = usage;
                 for screen in &mut self.screens {
                     if screen.dashboard.wanted
-                        && screen.dash_state.page == crate::modules::dashboard::Page::Performance
+                        && matches!(
+                            screen.dash_state.page,
+                            crate::modules::dashboard::Page::Dashboard
+                                | crate::modules::dashboard::Page::Performance
+                        )
                     {
                         screen.dirty = true;
                     }
@@ -5088,7 +5109,12 @@ impl App {
     pub fn render(&mut self) -> bool {
         let now = Instant::now();
         let media_dashboard_visible = self.screens.iter().any(|s| {
-            s.dashboard.wanted && s.dash_state.page == crate::modules::dashboard::Page::Media
+            s.dashboard.wanted
+                && matches!(
+                    s.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Media
+                )
         });
         // The lyrics follow the song's position too.
         let lyrics_on = self.config.dashboard.lyrics && self.state.media.is_some();
