@@ -552,6 +552,9 @@ impl UpdateCheck {
     }
 }
 
+/// How often Norbanner looks whether Wallpaper Engine started or closed.
+const ENGINE_CHECK: Duration = Duration::from_secs(3);
+
 /// How long "Later" puts the update bubble off.
 const UPDATE_SNOOZE: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long the "updated" bubble stays.
@@ -794,6 +797,8 @@ pub struct App {
     /// Wallpaper Engine's folder, while it runs: its wallpaper decides the
     /// colours, and it changes without Windows' wallpaper changing.
     engine_watch: Option<FileWatch>,
+    /// When Wallpaper Engine's running was last looked at.
+    engine_checked: Instant,
     /// The next wallpaper read must not be skipped as unchanged.
     wallpaper_forced: bool,
     /// The wallpaper the colours and the glass were last made from: its
@@ -951,9 +956,8 @@ impl App {
                 control.0 as isize,
                 WM_WALLPAPER,
             ),
-            engine_watch: norbanner_shell::wallpaper::engine_folder().and_then(|folder| {
-                FileWatch::new(&folder, control.0 as isize, WM_ENGINE_WALLPAPER)
-            }),
+            engine_watch: None,
+            engine_checked: Instant::now(),
             wallpaper_forced: false,
             wallpaper_stamp: wallpaper_stamp(),
             window_desktops: WindowDesktops::new(),
@@ -1019,6 +1023,11 @@ impl App {
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
         app.resume_update();
+        // Wallpaper Engine, if it already runs, has the desktop's wallpaper.
+        let engine = norbanner_shell::wallpaper::engine_folder();
+        if engine.is_some() {
+            app.engine_changed(engine);
+        }
         // The intro covers the screens while everything else settles.
         if app.config.appearance.startup_animation {
             app.state.overlay = Some(crate::modules::overlay::Overlay::Intro(Instant::now()));
@@ -2661,6 +2670,25 @@ impl App {
         self.remind_update();
     }
 
+    /// Wallpaper Engine started (`folder`: its folder) or closed. While it
+    /// runs its wallpaper has priority: Norbanner's desktop stops drawing
+    /// its own over it, so the moving wallpaper shows, and the shell's
+    /// colours follow it (its config file is watched). Once it closes,
+    /// Norbanner's wallpaper comes back.
+    fn engine_changed(&mut self, folder: Option<PathBuf>) {
+        self.state.engine = folder.is_some();
+        self.engine_watch = folder.and_then(|folder| {
+            FileWatch::new(&folder, self.control.0 as isize, WM_ENGINE_WALLPAPER)
+        });
+        self.wallpaper_forced = true;
+        // SAFETY: One-shot timer on our window: the colours are read again.
+        unsafe {
+            SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
+        }
+        self.mark_desks_dirty();
+        self.mark_all_dirty();
+    }
+
     /// At start: a pending version that is now the running one was just
     /// installed, and the bubble says so; one still waiting comes back.
     fn resume_update(&mut self) {
@@ -3297,7 +3325,7 @@ impl App {
                 }
             }
             Action::SetWallpaper(path) => {
-                if norbanner_shell::wallpaper::engine_running() {
+                if self.state.engine {
                     // Wallpaper Engine owns the visible wallpaper.
                     norbanner_shell::log::line("wallpaper: Wallpaper Engine is managing it");
                 } else {
@@ -3721,6 +3749,14 @@ impl App {
             }
             Event::Timer(TIMER_POLL) => {
                 self.mixer_tick();
+                // The charger's animation and notice run for a moment.
+                if self.state.plug.is_some_and(|(_, at)| {
+                    at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
+                }) {
+                    for screen in &mut self.screens {
+                        screen.dirty = true;
+                    }
+                }
                 // The Wi-Fi and Bluetooth panels' spinners turn while they
                 // work.
                 if self.state.wifi.scanning || self.state.wifi.joining.is_some() {
@@ -3744,13 +3780,14 @@ impl App {
             }
             Event::Timer(TIMER_SECOND) => {
                 self.second();
-                // Wallpaper Engine may start after us: its file is watched
-                // from then on, so its wallpaper changes recolour the shell.
-                if self.engine_watch.is_none()
-                    && let Some(folder) = norbanner_shell::wallpaper::engine_folder()
-                {
-                    self.engine_watch =
-                        FileWatch::new(&folder, self.control.0 as isize, WM_ENGINE_WALLPAPER);
+                // Wallpaper Engine starting or closing, while Norbanner runs:
+                // a look at the process list every few seconds (cheap).
+                if self.engine_checked.elapsed() >= ENGINE_CHECK {
+                    self.engine_checked = Instant::now();
+                    let folder = norbanner_shell::wallpaper::engine_folder();
+                    if folder.is_some() != self.state.engine {
+                        self.engine_changed(folder);
+                    }
                 }
             }
             Event::Timer(TIMER_WINDOWS) => {
@@ -4261,6 +4298,11 @@ impl App {
         self.desk_second(minute_changed);
         let battery = system::battery();
         if battery != self.state.battery {
+            if let (Some(before), Some(after)) = (self.state.battery, battery)
+                && before.charging != after.charging
+            {
+                self.state.plug = Some((after.charging, Instant::now()));
+            }
             self.state.battery = battery;
             self.mark_all_dirty();
         }

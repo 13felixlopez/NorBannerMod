@@ -15,6 +15,7 @@
   "sourceAccent": "Cor de destaque do Windows",
   "sourceCustom": "Personalizada",
   "customColour": "Cor",
+  "resetThemeColour": "Restaurar cor do tema",
   "mode": "Modo",
   "modeDark": "Escuro",
   "modeLight": "Claro",

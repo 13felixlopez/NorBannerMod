@@ -39,6 +39,15 @@ const WIDGET_GLYPHS: [char; 7] = [
     crate::icons::TERMINAL,
 ];
 
+/// Vertical tilt presets of the widget menu: degrees and their words.
+const PITCHES: [(f32, &str); 5] = [
+    (0.0, "tilt_none"),
+    (12.0, "tilt_top"),
+    (22.0, "tilt_top_strong"),
+    (-12.0, "tilt_bottom"),
+    (-22.0, "tilt_bottom_strong"),
+];
+
 /// Tilt presets of the widget menu: degrees and their words.
 const TILTS: [(f32, &str); 5] = [
     (0.0, "tilt_none"),
@@ -1115,6 +1124,21 @@ impl App {
                 })
                 .collect(),
         ));
+        entries.push(Entry::SubIcon(
+            word("menu_tilt_y").into(),
+            crate::icons::DEPLOYED_CODE,
+            PITCHES
+                .iter()
+                .enumerate()
+                .map(|(n, (deg, key))| {
+                    Entry::Check(
+                        800 + n as u32,
+                        word(key).into(),
+                        (widget.tilt_y - deg).abs() < 0.5,
+                    )
+                })
+                .collect(),
+        ));
         entries.push(Entry::Separator);
         entries.push(Entry::Icon(
             1,
@@ -1176,6 +1200,11 @@ impl App {
                     5 => {
                         if let Some((deg, _)) = TILTS.get(k) {
                             w.tilt = *deg;
+                        }
+                    }
+                    8 => {
+                        if let Some((deg, _)) = PITCHES.get(k) {
+                            w.tilt_y = *deg;
                         }
                     }
                     7 => {
@@ -1508,6 +1537,12 @@ impl App {
             Desk::SetTilt(index, degrees) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
                     w.tilt = degrees as f32;
+                    self.save_desktop();
+                }
+            }
+            Desk::SetTiltY(index, degrees) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.tilt_y = degrees as f32;
                     self.save_desktop();
                 }
             }

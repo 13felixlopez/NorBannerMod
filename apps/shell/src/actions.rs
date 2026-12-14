@@ -171,6 +171,8 @@ pub enum Desk {
     SetBackground(usize, String),
     /// Degrees of tilt.
     SetTilt(usize, i32),
+    /// Degrees of vertical tilt (around the horizontal axis).
+    SetTiltY(usize, i32),
     SetFont(usize, String),
     TogglePart(usize, String),
     /// Back to the style's designed size.

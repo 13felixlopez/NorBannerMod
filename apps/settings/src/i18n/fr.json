@@ -15,6 +15,7 @@
   "sourceAccent": "Couleur d'accent de Windows",
   "sourceCustom": "Personnalisée",
   "customColour": "Couleur",
+  "resetThemeColour": "Rétablir la couleur du thème",
   "mode": "Mode",
   "modeDark": "Sombre",
   "modeLight": "Clair",

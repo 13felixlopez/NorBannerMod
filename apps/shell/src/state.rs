@@ -144,6 +144,9 @@ pub struct SystemState {
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,
     pub battery: Option<Battery>,
+    /// The charger was just plugged in (`true`) or out, and when: the
+    /// battery's short animation and notice. Only real changes set it.
+    pub plug: Option<(bool, Instant)>,
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,
@@ -200,6 +203,9 @@ pub struct SystemState {
     /// A newer Norbanner on GitHub (its version), until the user opens
     /// Settings to install it or closes the bubble.
     pub update: Option<String>,
+    /// Wallpaper Engine runs: its (moving) wallpaper has priority and shows
+    /// through Norbanner's desktop.
+    pub engine: bool,
     /// How that update is going.
     pub update_status: crate::modules::update::UpdateStatus,
 }

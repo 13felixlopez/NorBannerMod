@@ -232,6 +232,12 @@ export function App() {
           <ColourInput label={t.customColour} value={config.theme.sourceColor}
             onChange={(sourceColor) => change({ theme: { sourceColor } })} />
         </SubRow>
+        <Row label={t.resetThemeColour}>
+          <button type="button" className="tonal-button"
+            onClick={() => void defaultConfig().then((d) => change({
+              theme: { source: d.theme.source, sourceColor: d.theme.sourceColor, variant: d.theme.variant },
+            }))}>{t.resetThemeColour}</button>
+        </Row>
         <Row label={t.mode}>
           <Segmented label={t.mode} value={config.theme.mode}
             options={[

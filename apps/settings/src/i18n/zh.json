@@ -15,6 +15,7 @@
   "sourceAccent": "Windows 强调色",
   "sourceCustom": "自定义",
   "customColour": "颜色",
+  "resetThemeColour": "恢复主题颜色",
   "mode": "模式",
   "modeDark": "深色",
   "modeLight": "浅色",

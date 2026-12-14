@@ -1209,9 +1209,10 @@ impl<'a> Painter<'a> {
     }
 
     /// Starts drawing what falls inside `r` into its own bitmap, to be
-    /// turned in depth by `end_tilt`. `None` (draw as usual) when flat.
-    pub fn begin_tilt(&mut self, r: Rect, degrees: f32) -> Option<Tilt> {
-        if degrees.abs() < 0.5 || self.clips > 0 || r.w < 1.0 || r.h < 1.0 {
+    /// turned in depth by `end_tilt`: `degrees` around the vertical axis,
+    /// `pitch` around the horizontal one. `None` (draw as usual) when flat.
+    pub fn begin_tilt(&mut self, r: Rect, degrees: f32, pitch: f32) -> Option<Tilt> {
+        if (degrees.abs() < 0.5 && pitch.abs() < 0.5) || self.clips > 0 || r.w < 1.0 || r.h < 1.0 {
             return None;
         }
         let dc = self.gpu.dc.clone();
@@ -1247,19 +1248,21 @@ impl<'a> Painter<'a> {
                 previous,
                 rect: r,
                 degrees,
+                pitch,
             })
         }
     }
 
-    /// Draws what was drawn since `begin_tilt`, turned in depth around the
-    /// vertical axis: positive degrees bring the left side closer and send
-    /// the right side back, in perspective.
+    /// Draws what was drawn since `begin_tilt`, turned in depth, in
+    /// perspective: positive degrees bring the left side closer and send the
+    /// right side back; positive pitch brings the top closer.
     pub fn end_tilt(&mut self, tilt: Option<Tilt>) {
         let Some(Tilt {
             bitmap,
             previous,
             rect: r,
             degrees,
+            pitch,
         }) = tilt
         else {
             return;
@@ -1276,6 +1279,7 @@ impl<'a> Painter<'a> {
             let (cx, cy) = (r.w / 2.0, r.h / 2.0);
             let turn = windows_numerics::Matrix4x4::translation(-cx, -cy, 0.0)
                 * windows_numerics::Matrix4x4::rotation_y(degrees)
+                * rotation_x(pitch)
                 * windows_numerics::Matrix4x4::perspective_projection(r.w.max(r.h) * 1.6)
                 * windows_numerics::Matrix4x4::translation(cx, cy, 0.0);
             dc.DrawBitmap(
@@ -1368,4 +1372,29 @@ pub struct Tilt {
     previous: windows::Win32::Graphics::Direct2D::ID2D1Image,
     rect: Rect,
     degrees: f32,
+    pitch: f32,
+}
+
+/// A turn of `degrees` around the horizontal axis (row vectors, as
+/// Direct2D's): positive brings the top closer.
+fn rotation_x(degrees: f32) -> windows_numerics::Matrix4x4 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    windows_numerics::Matrix4x4 {
+        M11: 1.0,
+        M12: 0.0,
+        M13: 0.0,
+        M14: 0.0,
+        M21: 0.0,
+        M22: cos,
+        M23: -sin,
+        M24: 0.0,
+        M31: 0.0,
+        M32: sin,
+        M33: cos,
+        M34: 0.0,
+        M41: 0.0,
+        M42: 0.0,
+        M43: 0.0,
+        M44: 1.0,
+    }
 }

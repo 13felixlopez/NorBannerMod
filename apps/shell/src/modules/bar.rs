@@ -820,12 +820,45 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool) {
     ui.p.rect(body, body_w * 0.3, pal.surface_container_highest);
     let inner = body.inset(2.5);
     let level = inner.h * f32::from(percent.min(100)) / 100.0;
+    // The charger just plugged in or out: a few seconds of animation.
+    let plug = crate::modules::battery::plug_phase(ui.state, ui.now);
+    if let Some((plugged, t)) = plug {
+        let fade = (1.0 - t).powf(0.6);
+        let colour = if plugged { a } else { pal.outline };
+        ui.p.glow(
+            body,
+            body_w * 0.3,
+            colour.with_alpha(0.55 * fade),
+            6.0 + 4.0 * fade,
+        );
+    }
     if level > 0.5 {
         let liquid = Rect::new(inner.x, inner.bottom() - level, inner.w, level);
         ui.p.rect_gradient(liquid, (inner.w * 0.3).min(level / 2.0), from, to);
+        // Plugged in: light runs up the liquid, twice.
+        if let Some((true, t)) = plug {
+            let band = inner.h * 0.35;
+            let run = (t * 2.0).fract();
+            let top = inner.bottom() - run * (inner.h + band);
+            ui.p.clip(liquid);
+            ui.p.rect_vgradient(
+                Rect::new(inner.x, top, inner.w, band),
+                0.0,
+                Color::rgba(1.0, 1.0, 1.0, 0.0),
+                Color::rgba(1.0, 1.0, 1.0, 0.55 * (1.0 - t)),
+            );
+            ui.p.unclip();
+        }
     }
-    if charging {
+    // The bolt: beats in when plugged in, shrinks away when plugged out.
+    let bolt = match plug {
+        Some((true, t)) => Some(1.0 + 0.3 * (-((t - 0.08) * 14.0).powi(2)).exp()),
+        Some((false, t)) => Some((1.0 - t * 3.0).max(0.0)),
+        None => charging.then_some(1.0),
+    };
+    if let Some(scale) = bolt.filter(|s| *s > 0.01) {
         let (lx, ly) = body.center();
+        ui.p.push_scale(scale, lx, ly);
         ui.p.icon(
             icons::BATTERY_CHARGING_FULL,
             lx,
@@ -834,6 +867,7 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool) {
             1.0,
             pal.on_surface,
         );
+        ui.p.pop_transform();
     }
     let label = Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3);
     ui.p.text(

@@ -391,6 +391,10 @@ section!(
         /// Turned in depth, in degrees: positive brings its left side
         /// closer and sends the right side back; 0 is flat.
         tilt: f32 = 0.0,
+        /// Turned in depth around the horizontal axis, in degrees: positive
+        /// brings its top closer and sends the bottom back. Combines with
+        /// `tilt`.
+        tilt_y: f32 = 0.0,
         /// How fast a `drip` music widget drips and fills the desktop:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),

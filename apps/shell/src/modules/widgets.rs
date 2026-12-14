@@ -198,7 +198,9 @@ pub fn draw(
     extras: DeskExtras,
 ) -> Vec<(usize, Rect)> {
     let mut placed = Vec::new();
-    if ui.config.desktop.wallpaper {
+    // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
+    // drawn over it (its moving picture shows through).
+    if ui.config.desktop.wallpaper && !ui.state.engine {
         wallpaper(ui, bounds);
     }
     let dragging = extras.dragged.is_some();
@@ -317,7 +319,7 @@ pub fn draw(
             layer: ui.layer,
         };
         // Turned in depth, while editing too: what is seen is what it is.
-        let tilt = w_ui.p.begin_tilt(r, widget.tilt);
+        let tilt = w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y);
         // Paper notes are their own card.
         let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
             // The drip card is its own melting shape.
@@ -3654,7 +3656,37 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
             ui.click(r, Action::Desk(Desk::SetColor(index, key)));
             cx += dot + 7.0;
         }
-        y += dot + 18.0;
+        y += dot + 12.0;
+        // Back to the theme's own colour, whatever was picked.
+        let reset = Rect::new(x + pad, y, inner_w, 32.0);
+        let themed = widget.color == "primary";
+        ui.p.rect(
+            reset,
+            16.0,
+            p.secondary_container
+                .with_alpha(if themed { 0.5 } else { 1.0 }),
+        );
+        ui.button(
+            reset,
+            16.0,
+            p.on_secondary_container,
+            Action::Desk(Desk::SetColor(index, "primary".into())),
+        );
+        ui.p.icon(
+            icons::PALETTE,
+            reset.x + 20.0,
+            reset.y + 16.0,
+            18.0,
+            0.0,
+            p.on_secondary_container,
+        );
+        ui.p.text(
+            word("color_reset"),
+            Rect::new(reset.x + 38.0, reset.y, reset.w - 46.0, reset.h),
+            TextStyle::new(13.0).weight(600.0),
+            p.on_secondary_container,
+        );
+        y += 32.0 + 18.0;
         // Background.
         y = section(ui, x + pad, y, word("menu_background"));
         let items = ["glass", "liquid", "solid", "none"]
@@ -3669,8 +3701,8 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
             })
             .collect();
         y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        // Tilt, shown on the widget as it is chosen.
-        y = section(ui, x + pad, y, word("menu_tilt"));
+        // Tilt, both ways and together, shown on the widget as chosen.
+        y = section(ui, x + pad, y, word("menu_tilt_x"));
         let items = [-26, -14, 0, 14, 26]
             .iter()
             .map(|d| {
@@ -3678,6 +3710,19 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
                     format!("{d}°"),
                     (widget.tilt - *d as f32).abs() < 0.5,
                     Action::Desk(Desk::SetTilt(index, *d)),
+                    String::new(),
+                )
+            })
+            .collect();
+        y = chips(ui, x + pad, y, inner_w, items) + 14.0;
+        y = section(ui, x + pad, y, word("menu_tilt_y"));
+        let items = [-22, -12, 0, 12, 22]
+            .iter()
+            .map(|d| {
+                (
+                    format!("{d}°"),
+                    (widget.tilt_y - *d as f32).abs() < 0.5,
+                    Action::Desk(Desk::SetTiltY(index, *d)),
                     String::new(),
                 )
             })

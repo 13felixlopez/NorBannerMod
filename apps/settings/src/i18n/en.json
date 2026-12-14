@@ -15,6 +15,7 @@
   "sourceAccent": "Windows accent",
   "sourceCustom": "Custom",
   "customColour": "Colour",
+  "resetThemeColour": "Reset theme colour",
   "mode": "Mode",
   "modeDark": "Dark",
   "modeLight": "Light",

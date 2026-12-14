@@ -1068,6 +1068,71 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("lcd", ["Retro LCD", "LCD retro", "LCD rétro", "LCD retrô"]),
     ("outline", ["Outline", "Contorno", "Contour", "Contorno"]),
     (
+        "plug_charging",
+        ["Charging", "Cargando", "En charge", "Carregando"],
+    ),
+    (
+        "plug_connected",
+        ["Connected", "Conectado", "Branché", "Conectado"],
+    ),
+    (
+        "plug_unplugged",
+        ["Unplugged", "Desconectado", "Débranché", "Desconectado"],
+    ),
+    (
+        "menu_tilt_x",
+        [
+            "Horizontal tilt",
+            "Inclinación horizontal",
+            "Inclinaison horizontale",
+            "Inclinação horizontal",
+        ],
+    ),
+    (
+        "menu_tilt_y",
+        [
+            "Vertical tilt",
+            "Inclinación vertical",
+            "Inclinaison verticale",
+            "Inclinação vertical",
+        ],
+    ),
+    (
+        "tilt_top",
+        ["Top closer", "Arriba cerca", "Haut proche", "Topo perto"],
+    ),
+    (
+        "tilt_top_strong",
+        [
+            "Top closer (strong)",
+            "Arriba cerca (fuerte)",
+            "Haut proche (fort)",
+            "Topo perto (forte)",
+        ],
+    ),
+    (
+        "tilt_bottom",
+        ["Bottom closer", "Abajo cerca", "Bas proche", "Base perto"],
+    ),
+    (
+        "tilt_bottom_strong",
+        [
+            "Bottom closer (strong)",
+            "Abajo cerca (fuerte)",
+            "Bas proche (fort)",
+            "Base perto (forte)",
+        ],
+    ),
+    (
+        "color_reset",
+        [
+            "Reset theme colour",
+            "Restablecer color del tema",
+            "Rétablir la couleur du thème",
+            "Restaurar cor do tema",
+        ],
+    ),
+    (
         "update_now",
         [
             "Update now",

@@ -965,6 +965,10 @@ impl Screen {
             outline_width: (1.5 * s).max(1.0),
         };
         let placements = self.placements;
+        // The main monitor sits at the virtual screen's origin.
+        let primary = self.rect.left == 0 && self.rect.top == 0;
+        // The area inside the frame, in logical pixels.
+        let scene_inner = self.scene.inner;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
@@ -1055,6 +1059,11 @@ impl Screen {
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app);
             });
+            // The charger's notice, in the lower right corner of the main
+            // screen.
+            if primary {
+                battery::plug_notice(&mut ui, scene_inner, now);
+            }
             // The intro or the Game Over, over everything.
             if let Some(overlay) = state.overlay {
                 let (w, h) = placements.size;
