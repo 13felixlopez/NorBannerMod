@@ -337,10 +337,14 @@ mod tests {
     #[test]
     fn keeps_windows_arrow_chords_for_windows() {
         for key in ["left", "right", "up", "down"] {
-            let chord = parse(&format!("win+{key}")).unwrap();
+            let Some(chord) = parse(&format!("win+{key}")) else {
+                panic!("known Windows navigation chord should parse: win+{key}");
+            };
             assert!(is_windows_navigation(chord.0, chord.1));
         }
-        let plain = parse("ctrl+alt+end").unwrap();
+        let Some(plain) = parse("ctrl+alt+end") else {
+            panic!("known shortcut should parse: ctrl+alt+end");
+        };
         assert!(!is_windows_navigation(plain.0, plain.1));
     }
 }
