@@ -617,16 +617,29 @@ fn choose(manager: &Manager, following: Option<&Session>) -> Option<Session> {
     playing.or(windows)
 }
 
-fn run(
-    window: &AtomicIsize,
+struct Worker<'a> {
+    window: &'a AtomicIsize,
     message: u32,
-    state: &Mutex<Option<Track>>,
-    events: &Events,
-    inbox: &Receiver<()>,
-    requests: &Receiver<(u64, Control)>,
-    progress: &AtomicBool,
-    seek: &Mutex<Option<(u64, u64)>>,
-) {
+    state: &'a Mutex<Option<Track>>,
+    events: &'a Events,
+    inbox: &'a Receiver<()>,
+    requests: &'a Receiver<(u64, Control)>,
+    progress: &'a AtomicBool,
+    seek: &'a Mutex<Option<(u64, u64)>>,
+}
+
+impl Worker<'_> {
+    fn run(self) {
+        let Self {
+            window,
+            message,
+            state,
+            events,
+            inbox,
+            requests,
+            progress,
+            seek,
+        } = self;
     let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
         return;
     };
@@ -731,6 +744,7 @@ fn run(
     }
     if let Some(token) = current_event {
         let _ = manager.RemoveCurrentSessionChanged(token);
+    }
     }
 }
 
