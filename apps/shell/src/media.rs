@@ -720,8 +720,12 @@ impl Worker<'_> {
                         // SAFETY: Posts a notification by value to the bar. The
                         // message holds no reference to the worker or its data.
                         unsafe {
-                            let _ =
-                                PostMessageW(Some(HWND(hwnd as *mut _)), message, WPARAM(0), LPARAM(0));
+                            let _ = PostMessageW(
+                                Some(HWND(hwnd as *mut _)),
+                                message,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
                         }
                     }
                 }
