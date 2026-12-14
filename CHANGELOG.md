@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.66]
+
+### English
+
+- Fixed: **Enter or Space opened Windows' Start menu.** Windows' hidden taskbar could keep the keyboard focus with its Start button selected (after a click on the desktop, Win+D, or closing the window in front); those two keys no longer reach it. Every Windows shortcut keeps working.
+- **Notes are kept apart from their widgets**, in `%APPDATA%\Norbanner\notes\notes.json`, and saved as you type: removing a notes widget no longer loses its note. Under each note, a strip of the other kept notes scrolls sideways (mouse wheel): click one to open and edit it there, × deletes it for good, and + starts a new note. The widget's menu has "Open notes folder".
+- Fixed: dragging the music widget sometimes opened the player instead of moving it. A press on a widget now moves it as soon as the pointer moves; a click still opens the player and the controls still work.
+- The **update bubble** has two choices: **Update now** downloads and installs in the background while the bubble shows the download, the installation and any error (with Try again); **Later** puts it off for a few hours without forgetting the update. After updating, the bubble says so.
+
+### Español
+
+- Arreglado: **Enter o Espacio abrían el menú Inicio de Windows.** La barra de tareas oculta de Windows podía quedarse con el foco del teclado y su botón Inicio seleccionado (tras un clic en el escritorio, Win+D o cerrar la ventana de delante); esas dos teclas ya no le llegan. Todos los atajos de Windows siguen funcionando.
+- **Las notas se guardan aparte de sus widgets**, en `%APPDATA%\Norbanner\notes\notes.json`, y se guardan mientras escribes: quitar un widget de notas ya no pierde su nota. Bajo cada nota, una franja con las demás notas guardadas se desplaza de lado (rueda del ratón): un clic abre una para editarla ahí, × la borra para siempre y + empieza una nota nueva. El menú del widget tiene "Abrir carpeta de notas".
+- Arreglado: al arrastrar el widget de música a veces se abría el reproductor en vez de moverse. Ahora, al pulsar sobre un widget, se mueve en cuanto el puntero se desplaza; un clic sigue abriendo el reproductor y los controles siguen funcionando.
+- La **burbuja de actualización** tiene dos opciones: **Actualizar ahora** descarga e instala en segundo plano mientras la burbuja muestra la descarga, la instalación y cualquier error (con Reintentar); **Más tarde** la pospone unas horas sin olvidar la actualización. Tras actualizar, la burbuja lo indica.
+
 ## [0.1.65]
 
 ### English
