@@ -30,6 +30,76 @@ pub fn decode_large(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImag
     decode_sized(bytes, side, max_pixels)
 }
 
+/// Decode a bounded animation (or a still image as one frame) for UI use.
+/// Frames are scaled to the same maximum side and capped to keep user assets
+/// from consuming unbounded memory. The caller initializes COM.
+#[must_use]
+pub fn decode_frames(
+    bytes: &[u8],
+    side: u32,
+    max_pixels: u64,
+    max_frames: u32,
+) -> Option<Vec<IconImage>> {
+    if !(1..=512).contains(&side) || bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    // SAFETY: All WIC objects and the input stream stay alive while frames
+    // are copied; output dimensions and frame count are bounded above.
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .ok()?;
+        let count = decoder.GetFrameCount().ok()?;
+        let count = count.min(max_frames.max(1));
+        let mut images = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let frame = decoder.GetFrame(index).ok()?;
+            let (mut width, mut height) = (0, 0);
+            frame.GetSize(&mut width, &mut height).ok()?;
+            if width == 0 || height == 0 || u64::from(width) * u64::from(height) > max_pixels {
+                return None;
+            }
+            let divisor = width.max(height).max(side);
+            width = ((u64::from(width) * u64::from(side)) / u64::from(divisor)).max(1) as u32;
+            height = ((u64::from(height) * u64::from(side)) / u64::from(divisor)).max(1) as u32;
+            let scaler = factory.CreateBitmapScaler().ok()?;
+            scaler
+                .Initialize(&frame, width, height, WICBitmapInterpolationModeFant)
+                .ok()?;
+            let converter = factory.CreateFormatConverter().ok()?;
+            converter
+                .Initialize(
+                    &scaler,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .ok()?;
+            let mut bgra = vec![0; (width * height * 4) as usize];
+            converter
+                .CopyPixels(std::ptr::null(), width * 4, &mut bgra)
+                .ok()?;
+            images.push(IconImage {
+                width,
+                height,
+                bgra,
+            });
+        }
+        if images
+            .iter()
+            .any(|image| (image.width, image.height) != (images[0].width, images[0].height))
+        {
+            images.truncate(1);
+        }
+        (!images.is_empty()).then_some(images)
+    }
+}
+
 fn decode_sized(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
     if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
         return None;

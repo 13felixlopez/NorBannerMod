@@ -24,10 +24,11 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     UI::{
         Input::KeyboardAndMouse::{
-            HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-            KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_LWIN,
-            VK_NUMLOCK, VK_RETURN, VK_RWIN, VK_SPACE, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+            GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
+            KEYBDINPUT, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_DOWN, VK_LEFT,
+            VK_LWIN, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
+            VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
@@ -121,6 +122,19 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         let message = wparam.0 as u32;
         let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+        // Windows owns Win+Arrow (Snap) and Ctrl+Win+Arrow (virtual
+        // desktops). Let those chords pass before any of our shortcut
+        // bookkeeping so they cannot be swallowed by stale hook state.
+        let win_down = WIN_DOWN.load(Ordering::Relaxed)
+            // Recover if another low-level hook consumed the Win key-up before
+            // our hook saw it; otherwise Win+Arrow handling becomes stateful.
+            || unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0 }
+            || unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0 };
+        if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && win_down {
+            WIN_ALONE.store(false, Ordering::Relaxed);
+            // SAFETY: The system chord is forwarded unchanged.
+            return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+        }
         // Injected ones too: many keyboards' media keys arrive that way
         // (translated by a driver or Windows' HID service, scan code 0).
         // The shell never injects volume keys itself.
@@ -206,6 +220,10 @@ fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "insert" | "ins" => key = Some(0x2D),
             "escape" | "esc" => key = Some(0x1B),
             "tab" => key = Some(0x09),
+            "left" => key = Some(VK_LEFT.0 as u32),
+            "right" => key = Some(VK_RIGHT.0 as u32),
+            "up" => key = Some(VK_UP.0 as u32),
+            "down" => key = Some(VK_DOWN.0 as u32),
             f if f.len() >= 2
                 && f.starts_with('f')
                 && f[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) =>
@@ -222,6 +240,16 @@ fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
         }
     }
     key.map(|key| (modifiers, key))
+}
+
+/// Windows' own window and desktop navigation must not be claimed by a
+/// user-configured Norbanner shortcut.
+fn is_windows_navigation(modifiers: HOT_KEY_MODIFIERS, key: u32) -> bool {
+    modifiers.0 & MOD_WIN.0 != 0
+        && matches!(
+            VIRTUAL_KEY(key as u16),
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN
+        )
 }
 
 impl Hooks {
@@ -254,6 +282,11 @@ impl Hooks {
                 continue;
             }
             match parse(spec) {
+                Some((modifiers, key)) if is_windows_navigation(modifiers, key) => {
+                    norbanner_shell::log::line(&format!(
+                        "shortcut `{spec}` is reserved for Windows window and desktop navigation"
+                    ));
+                }
                 // SAFETY: Registers a hotkey for this window.
                 Some((modifiers, key)) => unsafe {
                     if RegisterHotKey(Some(self.hwnd), id, modifiers, key).is_ok() {
@@ -299,5 +332,15 @@ mod tests {
             Some((MOD_NOREPEAT | MOD_CONTROL, u32::from(b'X')))
         );
         assert_eq!(parse("ctrl+banana"), None);
+    }
+
+    #[test]
+    fn keeps_windows_arrow_chords_for_windows() {
+        for key in ["left", "right", "up", "down"] {
+            let chord = parse(&format!("win+{key}")).unwrap();
+            assert!(is_windows_navigation(chord.0, chord.1));
+        }
+        let plain = parse("ctrl+alt+end").unwrap();
+        assert!(!is_windows_navigation(plain.0, plain.1));
     }
 }

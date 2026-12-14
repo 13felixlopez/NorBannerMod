@@ -129,6 +129,7 @@ pub struct Track {
     pub previous: bool,
     pub toggle: bool,
     pub next: bool,
+    pub can_seek: bool,
     pub artwork: Option<Arc<IconImage>>,
     pub timeline: Option<Timeline>,
     /// Shuffle and repeat, when the player lets them change.
@@ -180,6 +181,9 @@ pub struct Watch {
     state: Arc<Mutex<Option<Track>>>,
     events: Events,
     commands: SyncSender<(u64, Control)>,
+    /// Seeks are coalesced while the pointer moves so slow player sessions
+    /// receive only the newest position instead of a backlog.
+    seek: Arc<Mutex<Option<(u64, u64)>>>,
     progress: Arc<AtomicBool>,
 }
 
@@ -188,6 +192,7 @@ impl Watch {
         let window = Arc::new(AtomicIsize::new(hwnd.0 as isize));
         let state = Arc::new(Mutex::new(None));
         let progress = Arc::new(AtomicBool::new(false));
+        let seek = Arc::new(Mutex::new(None));
         let (wake, inbox) = mpsc::sync_channel(1);
         let (commands, requests) = mpsc::sync_channel(4);
         let events = Events {
@@ -195,7 +200,8 @@ impl Watch {
             dirty: Arc::new(AtomicU8::new(0)),
         };
         {
-            let (window, state, events) = (window.clone(), state.clone(), events.clone());
+            let (window, state, events, seek) =
+                (window.clone(), state.clone(), events.clone(), seek.clone());
             let progress = progress.clone();
             thread::Builder::new()
                 .name("norbanner-media".into())
@@ -204,7 +210,7 @@ impl Watch {
                     // until all of the worker's WinRT objects have been dropped.
                     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
                         run(
-                            &window, message, &state, &events, &inbox, &requests, &progress,
+                            &window, message, &state, &events, &inbox, &requests, &progress, &seek,
                         );
                         unsafe { RoUninitialize() };
                     }
@@ -216,6 +222,7 @@ impl Watch {
             state,
             events,
             commands,
+            seek,
             progress,
         })
     }
@@ -236,6 +243,22 @@ impl Watch {
         if self.commands.try_send((track.generation, control)).is_ok() {
             self.events.mark(0);
         }
+    }
+
+    /// Requests a seek to a fraction of the current track. Repeated pointer
+    /// updates replace the pending request and wake the MTA worker once.
+    pub fn seek(&self, track: &Track, fraction: f32) {
+        let Some(timeline) = track.timeline.filter(|_| track.can_seek) else {
+            return;
+        };
+        let ticks =
+            (timeline.duration.as_secs_f64() * f64::from(fraction.clamp(0.0, 1.0)) * 10_000_000.0)
+                .round()
+                .min(i64::MAX as f64) as u64;
+        if let Ok(mut pending) = self.seek.lock() {
+            *pending = Some((track.generation, ticks));
+        }
+        self.events.mark(0);
     }
 }
 
@@ -437,6 +460,7 @@ impl Current {
             timeline,
             previous: controls.IsPreviousEnabled().unwrap_or(false),
             next: controls.IsNextEnabled().unwrap_or(false),
+            can_seek: controls.IsPlaybackPositionEnabled().unwrap_or(false),
             shuffle: controls.IsShuffleEnabled().unwrap_or(false).then(|| {
                 info.IsShuffleActive()
                     .ok()
@@ -520,6 +544,15 @@ impl Current {
             let _ = complete(operation);
         }
     }
+
+    fn seek(&self, ticks: u64) {
+        let ticks = ticks.min(i64::MAX as u64) as i64;
+        let _ = self
+            .session
+            .TryChangePlaybackPositionAsync(ticks)
+            .ok()
+            .and_then(complete);
+    }
 }
 
 impl Drop for Current {
@@ -592,6 +625,7 @@ fn run(
     inbox: &Receiver<()>,
     requests: &Receiver<(u64, Control)>,
     progress: &AtomicBool,
+    seek: &Mutex<Option<(u64, u64)>>,
 ) {
     let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
         return;
@@ -670,6 +704,13 @@ fn run(
                     }
                 }
             }
+        }
+        let pending = seek.lock().ok().and_then(|mut pending| pending.take());
+        if let Some((target, ticks)) = pending
+            && target == generation
+            && let Some(active) = &current
+        {
+            active.seek(ticks);
         }
         for (target, control) in requests.try_iter().take(4) {
             if window.load(Ordering::Acquire) == 0 {
@@ -798,6 +839,7 @@ mod native_probe {
                 dirty: Arc::new(AtomicU8::new(0)),
             },
             commands,
+            seek: Arc::new(Mutex::new(None)),
             progress: Arc::new(AtomicBool::new(false)),
         };
         watch.show_progress(false);

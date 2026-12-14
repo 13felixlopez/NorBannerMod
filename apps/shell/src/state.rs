@@ -184,6 +184,10 @@ pub struct SystemState {
     pub user_name: String,
     pub avatar: Option<Arc<IconImage>>,
     pub logo: Option<Arc<IconImage>>,
+    /// The currently selected dashboard mascot animation, bounded to a few
+    /// dozen decoded frames and shared across screens.
+    pub dashboard_mascot: Vec<Arc<IconImage>>,
+    pub dashboard_mascot_version: u64,
     /// The wallpaper, small and blurred, for frosted panels; the number
     /// changes with each new one (the image cache key).
     pub backdrop: Option<(u32, Arc<IconImage>)>,

@@ -97,14 +97,39 @@ pub fn fetch(configured: &str) -> Result<Report, String> {
 }
 
 fn auto_location() -> Result<Location, String> {
-    let primary_error = match get_json("ipapi.co", "/json/").and_then(ipapi_location) {
-        Ok(location) => return Ok(location),
-        Err(error) => format!("ipapi.co: {error}"),
-    };
-    let fallback = get_json("ipinfo.io", "/json/")
-        .and_then(ipinfo_location)
-        .map_err(|error| format!("ipinfo.io: {error}"));
-    fallback.map_err(|error| format!("automatic location unavailable ({primary_error}; {error})"))
+    // Ask both IP geolocation services together. Waiting on a failed provider
+    // before starting its fallback made the first weather view needlessly slow.
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (host, lookup) in [
+        (
+            "ipapi.co",
+            ipapi_location as fn(Value) -> Result<Location, String>,
+        ),
+        (
+            "ipinfo.io",
+            ipinfo_location as fn(Value) -> Result<Location, String>,
+        ),
+    ] {
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("weather-location-{host}"))
+            .spawn(move || {
+                let result = get_json(host, "/json/").and_then(lookup);
+                let _ = tx.send((host, result));
+            });
+    }
+    drop(tx);
+    let mut errors = Vec::new();
+    for (host, result) in rx {
+        match result {
+            Ok(location) => return Ok(location),
+            Err(error) => errors.push(format!("{host}: {error}")),
+        }
+    }
+    Err(format!(
+        "automatic location unavailable ({})",
+        errors.join("; ")
+    ))
 }
 
 fn ipapi_location(json: Value) -> Result<Location, String> {
@@ -324,7 +349,7 @@ fn hourly(json: &Value, now: &str) -> Vec<Hour> {
 }
 
 fn get_json(host: &str, path: &str) -> Result<Value, String> {
-    let bytes = crate::lyrics::get(host, path)
+    let bytes = crate::lyrics::get_with_timeout(host, path, 5000)
         .map_err(|_| format!("could not reach {host}"))?
         .ok_or_else(|| format!("{host} returned no weather data"))?;
     serde_json::from_slice(&bytes).map_err(|error| format!("invalid weather response: {error}"))

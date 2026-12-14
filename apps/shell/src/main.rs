@@ -46,7 +46,10 @@ mod tray_host;
 mod ui;
 mod weather;
 
-use std::env;
+use std::{
+    env,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use anyhow::{Context, Result, bail};
 use norbanner_shell::{autostart, shell_link, taskbar, workarea};
@@ -55,22 +58,44 @@ use windows::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, PHANDLER_ROUTINE, SetConsoleCtrlHandler},
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
             Threading::CreateMutexW,
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             WindowsAndMessaging::{
-                DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
-                WaitMessage,
+                DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, PostThreadMessageW,
+                TranslateMessage, WM_QUIT, WaitMessage,
             },
         },
     },
-    core::{Owned, w},
+    core::{BOOL, Owned, w},
 };
 
 /// Passed by the watchdog when it restarts the shell after a failure.
 pub const RECOVERED_FLAG: &str = "--recovered";
+
+static SHELL_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "system" fn console_control(ctrl_type: u32) -> BOOL {
+    if !matches!(ctrl_type, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        return BOOL(0);
+    }
+    let thread_id = SHELL_THREAD_ID.load(Ordering::Relaxed);
+    if thread_id == 0 {
+        return BOOL(0);
+    }
+    // SAFETY: The main thread created its message queue before installing this
+    // handler. Posting WM_QUIT makes it run the normal App::drop cleanup path.
+    if unsafe { PostThreadMessageW(thread_id, WM_QUIT, Default::default(), Default::default()) }
+        .is_ok()
+    {
+        BOOL(1)
+    } else {
+        BOOL(0)
+    }
+}
 
 fn main() -> Result<()> {
     // Suppress system modal error dialogs from third-party shell extensions.
@@ -138,8 +163,20 @@ fn run() -> Result<()> {
         .map_err(|error| norbanner_shell::log::line(&format!("no watchdog: {error:#}")))
         .ok();
     norbanner_shell::log::line("shell starting");
-    let mut app = app::App::new()?;
     let mut message = MSG::default();
+    // Ensure the UI thread has a message queue before a console control event
+    // can post WM_QUIT to it.
+    unsafe {
+        let _ = PeekMessageW(&mut message, None, 0, 0, PM_REMOVE);
+    }
+    SHELL_THREAD_ID.store(
+        unsafe { windows::Win32::System::Threading::GetCurrentThreadId() },
+        Ordering::Relaxed,
+    );
+    // GUI launches without a console simply keep running if registration fails.
+    let console_handler: PHANDLER_ROUTINE = Some(console_control);
+    let handler_registered = unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok();
+    let mut app = app::App::new()?;
     loop {
         // Handle everything pending (input included) before each frame.
         // SAFETY: Standard message pump on this thread.
@@ -169,6 +206,11 @@ fn run() -> Result<()> {
             }
         }
     }
+    if handler_registered {
+        // SAFETY: Removes the process handler registered above.
+        let _ = unsafe { SetConsoleCtrlHandler(console_handler, false) };
+    }
+    SHELL_THREAD_ID.store(0, Ordering::Relaxed);
     drop(app);
     norbanner_shell::log::flush();
     Ok(())

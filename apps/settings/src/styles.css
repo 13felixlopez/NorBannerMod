@@ -153,6 +153,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .row-sub[data-open="true"] { grid-template-rows: 1fr; }
 .row-sub-clip { overflow: hidden; }
 .row-sub .row { padding-left: 36px; }
+.dashboard-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 0 18px; }
+.dashboard-sections .row { min-width: 0; padding: 10px 4px; }
+.dashboard-sections .row-label { overflow-wrap: anywhere; }
 
 /* Switch */
 .toggle {
@@ -246,6 +249,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   padding: 9px 12px; width: 220px; user-select: text;
 }
 .text-input.wide { width: 100%; }
+.mascot-source { width: 100%; display: grid; gap: 10px; }
+.mascot-source-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .text-input:focus { outline: none; border-bottom-color: var(--m3-primary); }
 .colour-input { display: inline-flex; align-items: center; gap: 10px; font-family: "Cascadia Code", monospace; }
 .colour-input input { width: 40px; height: 40px; border: 0; padding: 0; border-radius: 12px; background: none; cursor: pointer; }
