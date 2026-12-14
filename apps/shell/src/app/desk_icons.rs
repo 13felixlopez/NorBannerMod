@@ -74,7 +74,7 @@ impl App {
         if self.grouped() {
             return self.fence_layout(desk, &selected);
         }
-        let work = desk.work_area();
+        let work = self.icon_area(desk);
         let cols = (work.w / CELL.0).floor().max(1.0) as u32;
         let rows = (work.h / CELL.1).floor().max(1.0) as u32;
         let blocked = self.widget_cells(desk, work, cols, rows);
@@ -115,15 +115,15 @@ impl App {
         desk: &DesktopLayer,
         selected: &dyn Fn(&str) -> bool,
     ) -> (Vec<DeskIcon>, Vec<Fence>) {
-        let work = desk.work_area();
-        let bounds = desk.bounds();
+        let work = self.icon_area(desk);
+        let (bounds, safe) = self.widget_space(desk);
         let mut taken: Vec<Rect> = self
             .config
             .desktop
             .widgets
             .iter()
             .filter(|w| w.screen == 0)
-            .map(|w| widgets::rect_of(w, bounds))
+            .map(|w| widgets::rect_of(w, bounds, safe))
             .collect();
         // Each group's members and box size.
         struct Group<'a> {
@@ -359,7 +359,7 @@ impl App {
                 .map(|(key, _)| key.clone());
             return (Vec::new(), Vec::new(), fence, fade);
         }
-        let work = self.desks[i].work_area();
+        let work = self.icon_area(&self.desks[i]);
         let cols = (work.w / CELL.0).floor().max(1.0) as u32;
         let rows = (work.h / CELL.1).floor().max(1.0) as u32;
         let mut free: Vec<bool> = self
@@ -572,7 +572,7 @@ impl App {
             }
             return;
         }
-        let work = self.desks[i].work_area();
+        let work = self.icon_area(&self.desks[i]);
         let cols = (work.w / CELL.0).floor().max(1.0) as u32;
         let rows = (work.h / CELL.1).floor().max(1.0) as u32;
         let cell_of = |r: &Rect| {
@@ -691,7 +691,7 @@ impl App {
         let Some(main) = (0..self.desks.len()).find(|&i| self.desk_number(i) == 0) else {
             return;
         };
-        let work = self.desks[main].work_area();
+        let work = self.icon_area(&self.desks[main]);
         let cols = (work.w / CELL.0).floor().max(1.0) as u32;
         let rows = (work.h / CELL.1).floor().max(1.0) as u32;
         let blocked = self.widget_cells(&self.desks[main], work, cols, rows);

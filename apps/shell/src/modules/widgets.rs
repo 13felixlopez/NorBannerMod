@@ -9,7 +9,7 @@
 use std::f32::consts::{PI, TAU};
 use std::time::Instant;
 
-use norbanner_config::{WIDGET_STYLES, Widget};
+use norbanner_config::{Config, Side, WIDGET_STYLES, Widget};
 use norbanner_core::{calendar, geom::Rect};
 use norbanner_shell::sysinfo::format_bytes;
 use norbanner_theme::{Color, Palette};
@@ -156,7 +156,7 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
         w.screen = target as u32;
         let bounds = Rect::new(0.0, 0.0, tw, th);
-        let want = rect_of(&w, bounds);
+        let want = rect_of(&w, bounds, bounds);
         let spot = free_spot(want, bounds, &placed[target]).unwrap_or(want);
         w.x = spot.x / tw;
         w.y = spot.y / th;
@@ -167,12 +167,38 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
 }
 
 /// Where a widget sits on a screen of `bounds`.
-pub fn rect_of(widget: &Widget, bounds: Rect) -> Rect {
-    let w = widget.width.min(bounds.w);
-    let h = widget.height.min(bounds.h);
-    let x = (bounds.x + widget.x * bounds.w).clamp(bounds.x, bounds.right() - w);
-    let y = (bounds.y + widget.y * bounds.h).clamp(bounds.y, bounds.bottom() - h);
+/// Where a widget goes: its place is kept as a fraction of the whole
+/// screen (`bounds`), and it is kept inside `safe`, the part of the screen
+/// the bar and the frame leave free.
+pub fn rect_of(widget: &Widget, bounds: Rect, safe: Rect) -> Rect {
+    let w = widget.width.min(safe.w);
+    let h = widget.height.min(safe.h);
+    let x = (bounds.x + widget.x * bounds.w).clamp(safe.x, (safe.right() - w).max(safe.x));
+    let y = (bounds.y + widget.y * bounds.h).clamp(safe.y, (safe.bottom() - h).max(safe.y));
     Rect::new(x, y, w, h)
+}
+
+/// The part of the screen `bounds` where widgets can go: without the bar,
+/// on whichever edge it is, and the frame on the other edges, with a
+/// little room to breathe. Worked out from the settings, so it holds
+/// whether or not Windows keeps the reserved work area.
+pub fn safe_area(config: &Config, t: &crate::tokens::Tokens, bounds: Rect) -> Rect {
+    let border = config.border.thickness;
+    let bar = if config.bar.persistent {
+        super::bar::width(t.bar_inner, border, t.padding.small)
+    } else {
+        border
+    };
+    let edge = |side: Side| if config.bar.side == side { bar } else { border };
+    let gap = t.padding.small;
+    let (left, top) = (edge(Side::Left) + gap, edge(Side::Top) + gap);
+    let (right, bottom) = (edge(Side::Right) + gap, edge(Side::Bottom) + gap);
+    Rect::new(
+        bounds.x + left,
+        bounds.y + top,
+        (bounds.w - left - right).max(1.0),
+        (bounds.h - top - bottom).max(1.0),
+    )
 }
 
 /// The theme colour a widget is drawn in, and the one on top of it.
@@ -205,6 +231,7 @@ pub fn draw(
     extras: DeskExtras,
 ) -> Vec<(usize, Rect)> {
     let mut placed = Vec::new();
+    let safe = safe_area(ui.config, ui.t, bounds);
     // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
     // drawn over it (its moving picture shows through).
     if ui.config.desktop.wallpaper && !ui.state.engine {
@@ -298,7 +325,7 @@ pub fn draw(
     let sources: Vec<(Rect, &Widget)> = widgets
         .iter()
         .filter(|w| w.screen == view.screen && w.kind == "music" && w.style == "drip")
-        .map(|w| (rect_of(w, bounds), w))
+        .map(|w| (rect_of(w, bounds, safe), w))
         .collect();
     crate::modules::drip::pool(ui, bounds, view.screen, &sources);
     if view.editing {
@@ -309,7 +336,7 @@ pub fn draw(
         if widget.screen != view.screen {
             continue;
         }
-        let r = rect_of(widget, bounds);
+        let r = rect_of(widget, bounds, safe);
         placed.push((i, r));
         // Each widget in the palette that reads over what is behind it.
         let palette = palette_for(ui, widget, bounds, r, extras.palettes);
@@ -360,7 +387,7 @@ pub fn draw(
         if let Some(focus) = view.focus
             && let Some(widget) = widgets.get(focus).filter(|w| w.screen == view.screen)
         {
-            inspector(ui, bounds, focus, widget, rect_of(widget, bounds));
+            inspector(ui, bounds, focus, widget, rect_of(widget, bounds, safe));
         }
     }
     placed
@@ -4331,7 +4358,7 @@ mod tests {
         ];
         let fitted = fit_layout(&widgets, &from, &to);
         let bounds = Rect::new(0.0, 0.0, 1280.0, 720.0);
-        let rects: Vec<Rect> = fitted.iter().map(|w| rect_of(w, bounds)).collect();
+        let rects: Vec<Rect> = fitted.iter().map(|w| rect_of(w, bounds, bounds)).collect();
         for (i, (w, r)) in fitted.iter().zip(&rects).enumerate() {
             // All on the one screen, inside it, smaller than before.
             assert_eq!(w.screen, 0);
@@ -4377,8 +4404,42 @@ mod tests {
             height: 200.0,
             ..Widget::default()
         };
-        let r = rect_of(&widget, bounds);
+        let r = rect_of(&widget, bounds, bounds);
         assert!(r.right() <= 1000.0 && r.bottom() <= 600.0);
         assert_eq!((r.w, r.h), (300.0, 200.0));
+    }
+
+    #[test]
+    fn widgets_stay_clear_of_the_bar_on_any_edge() {
+        let bounds = Rect::new(0.0, 0.0, 1366.0, 768.0);
+        // Placed hard against every corner.
+        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            let mut config = Config::default();
+            config.bar.side = side;
+            config.bar.persistent = true;
+            let t = crate::tokens::Tokens::for_scale(&config, 1.0);
+            let safe = safe_area(&config, &t, bounds);
+            let bar =
+                crate::modules::bar::width(t.bar_inner, config.border.thickness, t.padding.small);
+            for (x, y) in corners {
+                let widget = Widget {
+                    x,
+                    y,
+                    width: 200.0,
+                    height: 120.0,
+                    ..Widget::default()
+                };
+                let r = rect_of(&widget, bounds, safe);
+                match side {
+                    Side::Left => assert!(r.x >= bar),
+                    Side::Right => assert!(r.right() <= bounds.w - bar),
+                    Side::Top => assert!(r.y >= bar),
+                    Side::Bottom => assert!(r.bottom() <= bounds.h - bar),
+                }
+                assert!(r.x >= safe.x && r.right() <= safe.right());
+                assert!(r.y >= safe.y && r.bottom() <= safe.bottom());
+            }
+        }
     }
 }

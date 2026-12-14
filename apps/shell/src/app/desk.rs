@@ -242,6 +242,26 @@ impl App {
     }
 
     /// Which cells of the main screen's icon grid widgets cover.
+    /// A screen's whole area, and the part of it widgets can use (without
+    /// the bar and the frame).
+    pub(super) fn widget_space(&self, desk: &DesktopLayer) -> (Rect, Rect) {
+        let bounds = desk.bounds();
+        let tokens = Tokens::for_scale(&self.config, desk.scale);
+        (bounds, widgets::safe_area(&self.config, &tokens, bounds))
+    }
+
+    /// Where desktop icons go: Windows' work area, but never under the bar
+    /// or the frame even when Windows has just dropped the reservation.
+    pub(super) fn icon_area(&self, desk: &DesktopLayer) -> Rect {
+        let work = desk.work_area();
+        let (_, safe) = self.widget_space(desk);
+        let left = work.x.max(safe.x);
+        let top = work.y.max(safe.y);
+        let right = work.right().min(safe.right()).max(left + 1.0);
+        let bottom = work.bottom().min(safe.bottom()).max(top + 1.0);
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
     pub(super) fn widget_cells(
         &self,
         desk: &DesktopLayer,
@@ -249,14 +269,14 @@ impl App {
         cols: u32,
         rows: u32,
     ) -> Vec<bool> {
-        let bounds = desk.bounds();
+        let (bounds, safe) = self.widget_space(desk);
         let rects: Vec<Rect> = self
             .config
             .desktop
             .widgets
             .iter()
             .filter(|w| w.screen == 0)
-            .map(|w| widgets::rect_of(w, bounds))
+            .map(|w| widgets::rect_of(w, bounds, safe))
             .collect();
         widgets::blocked_cells((work.x, work.y), cols, rows, &rects)
     }
@@ -830,7 +850,7 @@ impl App {
                 self.desks[i].dirty = true;
             }
         }
-        let bounds = self.desks[i].bounds();
+        let (bounds, safe) = self.widget_space(&self.desks[i]);
         let Some(widget) = self.config.desktop.widgets.get_mut(drag.widget) else {
             return;
         };
@@ -838,15 +858,20 @@ impl App {
         let snap = |v: f32| (v / GRID).round() * GRID;
         match drag.grab {
             Grab::Move => {
-                let x = snap(drag.start.x + dx).clamp(0.0, (bounds.w - drag.start.w).max(0.0));
-                let y = snap(drag.start.y + dy).clamp(0.0, (bounds.h - drag.start.h).max(0.0));
+                // Never under the bar or the frame, on any edge.
+                let x = snap(drag.start.x + dx)
+                    .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
+                let y = snap(drag.start.y + dy)
+                    .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
                 widget.x = x / bounds.w;
                 widget.y = y / bounds.h;
             }
             Grab::Resize => {
                 let (min_w, min_h) = widget_min_size(&widget.kind, &widget.style);
-                widget.width = snap(drag.start.w + dx).clamp(min_w, bounds.w - drag.start.x);
-                widget.height = snap(drag.start.h + dy).clamp(min_h, bounds.h - drag.start.y);
+                widget.width =
+                    snap(drag.start.w + dx).clamp(min_w, (safe.right() - drag.start.x).max(min_w));
+                widget.height =
+                    snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
         }
         self.desks[i].dirty = true;
@@ -1398,13 +1423,10 @@ impl App {
     /// A widget that grew (a new style needs more room) and now touches
     /// another moves to the nearest free place.
     fn settle_after_resize(&mut self, i: usize, index: usize) {
-        let Some(r) = self
-            .config
-            .desktop
-            .widgets
-            .get(index)
-            .map(|w| widgets::rect_of(w, self.desks[i].bounds()))
-        else {
+        let Some(r) = self.config.desktop.widgets.get(index).map(|w| {
+            let (bounds, safe) = self.widget_space(&self.desks[i]);
+            widgets::rect_of(w, bounds, safe)
+        }) else {
             return;
         };
         self.settle_widget(
@@ -1422,7 +1444,7 @@ impl App {
     /// After a move or resize: a widget that ended up on another moves to
     /// the nearest free place (or, resized, goes back to its size).
     fn settle_widget(&mut self, i: usize, drag: Drag) {
-        let bounds = self.desks[i].bounds();
+        let (bounds, safe) = self.widget_space(&self.desks[i]);
         let number = self.desk_number(i);
         let others: Vec<Rect> = self
             .config
@@ -1431,18 +1453,18 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(n, w)| *n != drag.widget && w.screen == number)
-            .map(|(_, w)| widgets::rect_of(w, bounds))
+            .map(|(_, w)| widgets::rect_of(w, bounds, safe))
             .collect();
         let Some(widget) = self.config.desktop.widgets.get_mut(drag.widget) else {
             return;
         };
-        let r = widgets::rect_of(widget, bounds);
+        let r = widgets::rect_of(widget, bounds, safe);
         if !widgets::overlaps(r, &others) {
             return;
         }
         match drag.grab {
             Grab::Move => {
-                let spot = widgets::free_spot(r, bounds, &others).unwrap_or(drag.start);
+                let spot = widgets::free_spot(r, safe, &others).unwrap_or(drag.start);
                 widget.x = spot.x / bounds.w;
                 widget.y = spot.y / bounds.h;
             }
@@ -1510,17 +1532,17 @@ impl App {
                 };
                 // Never on top of another widget.
                 if let Some(i) = (0..self.desks.len()).find(|&i| self.desk_number(i) == screen) {
-                    let bounds = self.desks[i].bounds();
+                    let (bounds, safe) = self.widget_space(&self.desks[i]);
                     let others: Vec<Rect> = self
                         .config
                         .desktop
                         .widgets
                         .iter()
                         .filter(|w| w.screen == screen)
-                        .map(|w| widgets::rect_of(w, bounds))
+                        .map(|w| widgets::rect_of(w, bounds, safe))
                         .collect();
                     if let Some(spot) =
-                        widgets::free_spot(widgets::rect_of(&widget, bounds), bounds, &others)
+                        widgets::free_spot(widgets::rect_of(&widget, bounds, safe), safe, &others)
                     {
                         widget.x = spot.x / bounds.w;
                         widget.y = spot.y / bounds.h;
