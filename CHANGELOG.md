@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.79]
+
+### English
+
+- **A cleaner Star Play**: the start screen is now pure black, like an arcade cabinet. Only the stars racing at you, the **STAR PLAY** title, the PLAY button and the countdown remain. The striped sun, the coloured sky, the grid floor, the scan lines and the Norbanner logo are gone.
+
+### Español
+
+- **Un Star Play más limpio**: la pantalla de entrada ahora es negra por completo, como una máquina arcade. Solo quedan las estrellas que vienen hacia ti, el título **STAR PLAY**, el botón PLAY y la cuenta atrás. Se quitaron el sol a rayas, el cielo de colores, el suelo cuadriculado, las líneas de escaneo y el logo de Norbanner.
+
 ## [0.1.78]
 
 ### English
