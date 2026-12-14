@@ -754,14 +754,14 @@ fn media_page(ui: &mut Ui, area: Rect) {
     let title_size = t.font.large * 1.18;
     let title_y = content.y + content.h * 0.17;
     ui.p.text(
-        &title,
+        title,
         Rect::new(content.x, title_y, content.w, title_size * 1.65),
         TextStyle::new(title_size).weight(700.0),
         pal.on_surface,
     );
     let metadata_y = title_y + title_size * 1.75;
     ui.p.text(
-        &artist,
+        artist,
         Rect::new(content.x, metadata_y, content.w, t.font.normal * 1.5),
         TextStyle::new(t.font.normal).weight(550.0),
         pal.on_surface,
@@ -1432,10 +1432,10 @@ fn dashboard_media(ui: &mut Ui, rect: Rect) {
     }
 }
 
-fn dashboard_cat_frame<'a>(
+fn dashboard_cat_frame(
     now: Instant,
-    selected: &'a [Arc<norbanner_shell::icons::IconImage>],
-) -> Option<(usize, &'a norbanner_shell::icons::IconImage)> {
+    selected: &[Arc<norbanner_shell::icons::IconImage>],
+) -> Option<(usize, &norbanner_shell::icons::IconImage)> {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     let epoch = *EPOCH.get_or_init(|| now);
     if !selected.is_empty() {
@@ -2036,19 +2036,19 @@ fn resources_tiles(ui: &mut Ui, rect: Rect, dash: &DashState) {
             t.dash_progress,
         );
         ui.p.rect(bar, bar.h / 2.0, pal.on_surface.with_alpha(0.14));
-        if let Some(value) = values[index] {
-            if value > 0.0 {
-                ui.p.rect(
-                    Rect::new(
-                        bar.x,
-                        bar.y,
-                        (bar.w * value.clamp(0.0, 1.0)).max(bar.h),
-                        bar.h,
-                    ),
-                    bar.h / 2.0,
-                    accent,
-                );
-            }
+        if let Some(value) = values[index]
+            && value > 0.0
+        {
+            ui.p.rect(
+                Rect::new(
+                    bar.x,
+                    bar.y,
+                    (bar.w * value.clamp(0.0, 1.0)).max(bar.h),
+                    bar.h,
+                ),
+                bar.h / 2.0,
+                accent,
+            );
         }
     }
 }
