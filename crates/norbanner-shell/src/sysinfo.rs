@@ -8,9 +8,7 @@ use windows::{
     Win32::{
         Foundation::FILETIME,
         NetworkManagement::{
-            IpHelper::{
-                FreeMibTable, GetIfTable2, MIB_IF_TABLE2, MIB_IF_TYPE_LOOPBACK,
-            },
+            IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2, MIB_IF_TYPE_LOOPBACK},
             Ndis::IfOperStatusUp,
         },
         Storage::FileSystem::GetDiskFreeSpaceExW,
@@ -109,7 +107,7 @@ impl Sampler {
         // SAFETY: Out-pointers are valid u64s.
         if unsafe {
             GetDiskFreeSpaceExW(
-                &HSTRING::from(format!("{drive}\\")),
+                &HSTRING::from(format!("{drive}\\\\")),
                 None,
                 Some(&mut total),
                 Some(&mut free),
@@ -139,11 +137,7 @@ impl Sampler {
             }
             self.previous_network = Some((now, rx, tx));
         }
-        let peak = self
-            .network_history
-            .iter()
-            .copied()
-            .fold(1.0f32, f32::max);
+        let peak = self.network_history.iter().copied().fold(1.0f32, f32::max);
         usage.network_history = self
             .network_history
             .map(|sample| (sample / peak).clamp(0.0, 1.0));
@@ -194,7 +188,10 @@ fn network_totals() -> Option<(u64, u64)> {
         .iter()
         .filter(|row| row.OperStatus == IfOperStatusUp && row.Type != MIB_IF_TYPE_LOOPBACK)
         .fold((0u64, 0u64), |(rx, tx), row| {
-            (rx.saturating_add(row.InOctets), tx.saturating_add(row.OutOctets))
+            (
+                rx.saturating_add(row.InOctets),
+                tx.saturating_add(row.OutOctets),
+            )
         });
     // SAFETY: Frees the allocation returned by GetIfTable2 exactly once.
     unsafe { FreeMibTable(table.cast()) };
