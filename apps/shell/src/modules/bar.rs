@@ -211,7 +211,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 Entry::Tray => Some(if fit.no_tray { 0.0 } else { inner * 0.6 }),
                 Entry::Weather => Some(if fit.no_weather { 0.0 } else { weather_len }),
                 Entry::Clock => Some(clock_height(ui, fit)),
-                Entry::StatusIcons => Some(status_height(ui)),
+                Entry::StatusIcons => Some(status_height(ui, along)),
                 Entry::Power => Some(inner),
             })
             .collect()
@@ -937,16 +937,23 @@ fn statuses(ui: &Ui) -> Vec<Status> {
 }
 
 /// Height of one status row; the battery capsule is taller.
-fn status_row(t: &crate::tokens::Tokens, status: Status) -> f32 {
-    match status {
-        Status::Battery => t.icon.small * 1.1 + t.spacing.extra_small + t.font.small * 1.3,
+fn status_row(t: &crate::tokens::Tokens, status: Status, along: Along) -> f32 {
+    match (status, along) {
+        // Standing: the capsule with the percentage under it.
+        (Status::Battery, Along::Vertical) => {
+            t.icon.small * 1.1 + t.spacing.extra_small + t.font.small * 1.3
+        }
+        // Lying down: the capsule, its terminal, then the percentage.
+        (Status::Battery, Along::Horizontal) => {
+            t.icon.small * 1.1 + 3.0 + t.spacing.extra_small * 2.0 + t.font.small * 1.7
+        }
         _ => t.icon.small + t.spacing.small,
     }
 }
 
-fn status_height(ui: &Ui) -> f32 {
+fn status_height(ui: &Ui, along: Along) -> f32 {
     let t = ui.t;
-    let rows: f32 = statuses(ui).iter().map(|&s| status_row(t, s)).sum();
+    let rows: f32 = statuses(ui).iter().map(|&s| status_row(t, s, along)).sum();
     rows.max(t.icon.small) + t.padding.medium * 2.0
 }
 
@@ -978,30 +985,44 @@ pub fn volume_icon(percent: f32, muted: bool) -> char {
 
 /// The battery as a capsule filling with gradient liquid, its percentage
 /// underneath.
-fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool) {
+/// The battery as a capsule of liquid: standing on a vertical bar, with the
+/// percentage under it; lying down on a horizontal one, with the percentage
+/// beside it.
+fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, b) = accents(ui);
     let low = percent <= 15 && !charging;
     let (from, to) = if low { (pal.error, pal.error) } else { (b, a) };
-    let body_h = t.icon.small * 1.1;
-    let body_w = body_h * 0.52;
-    let (cx, _) = area.center();
-    let body = Rect::new(
-        cx - body_w / 2.0,
-        area.y + t.spacing.extra_small,
-        body_w,
-        body_h,
-    );
+    let long = t.icon.small * 1.1;
+    let thick = long * 0.52;
+    let standing = along == Along::Vertical;
+    let (cx, cy) = area.center();
+    let (body, nub) = if standing {
+        let body = Rect::new(
+            cx - thick / 2.0,
+            area.y + t.spacing.extra_small,
+            thick,
+            long,
+        );
+        let nub = Rect::new(cx - thick * 0.2, body.y - 2.5, thick * 0.4, 3.0);
+        (body, nub)
+    } else {
+        let body = Rect::new(
+            area.x + t.spacing.extra_small,
+            cy - thick / 2.0,
+            long,
+            thick,
+        );
+        let nub = Rect::new(body.right() - 0.5, cy - thick * 0.2, 3.0, thick * 0.4);
+        (body, nub)
+    };
     // Terminal nub, shell, then the liquid.
-    ui.p.rect(
-        Rect::new(cx - body_w * 0.2, body.y - 2.5, body_w * 0.4, 3.0),
-        1.5,
-        pal.outline,
-    );
-    ui.p.rect(body, body_w * 0.3, pal.surface_container_highest);
+    ui.p.rect(nub, 1.5, pal.outline);
+    ui.p.rect(body, thick * 0.3, pal.surface_container_highest);
     let inner = body.inset(2.5);
-    let level = inner.h * f32::from(percent.min(100)) / 100.0;
+    let fill = f32::from(percent.min(100)) / 100.0;
+    let level = if standing { inner.h } else { inner.w } * fill;
     // The charger just plugged in or out: a few seconds of animation.
     let plug = crate::modules::battery::plug_phase(ui.state, ui.now);
     if let Some((plugged, t)) = plug {
@@ -1009,26 +1030,35 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool) {
         let colour = if plugged { a } else { pal.outline };
         ui.p.glow(
             body,
-            body_w * 0.3,
+            thick * 0.3,
             colour.with_alpha(0.55 * fade),
             6.0 + 4.0 * fade,
         );
     }
     if level > 0.5 {
-        let liquid = Rect::new(inner.x, inner.bottom() - level, inner.w, level);
-        ui.p.rect_gradient(liquid, (inner.w * 0.3).min(level / 2.0), from, to);
-        // Plugged in: light runs up the liquid, twice.
+        // Filling up from the bottom, or from the left.
+        let liquid = if standing {
+            Rect::new(inner.x, inner.bottom() - level, inner.w, level)
+        } else {
+            Rect::new(inner.x, inner.y, level, inner.h)
+        };
+        let radius = (inner.w.min(inner.h) * 0.3).min(level / 2.0);
+        ui.p.rect_gradient(liquid, radius, from, to);
+        // Plugged in: light runs along the liquid, twice.
         if let Some((true, t)) = plug {
-            let band = inner.h * 0.35;
             let run = (t * 2.0).fract();
-            let top = inner.bottom() - run * (inner.h + band);
+            let clear = Color::rgba(1.0, 1.0, 1.0, 0.0);
+            let light = Color::rgba(1.0, 1.0, 1.0, 0.55 * (1.0 - t));
             ui.p.clip(liquid);
-            ui.p.rect_vgradient(
-                Rect::new(inner.x, top, inner.w, band),
-                0.0,
-                Color::rgba(1.0, 1.0, 1.0, 0.0),
-                Color::rgba(1.0, 1.0, 1.0, 0.55 * (1.0 - t)),
-            );
+            if standing {
+                let band = inner.h * 0.35;
+                let top = inner.bottom() - run * (inner.h + band);
+                ui.p.rect_vgradient(Rect::new(inner.x, top, inner.w, band), 0.0, clear, light);
+            } else {
+                let band = inner.w * 0.35;
+                let left = inner.x - band + run * (inner.w + band);
+                ui.p.rect_gradient(Rect::new(left, inner.y, band, inner.h), 0.0, clear, light);
+            }
             ui.p.unclip();
         }
     }
@@ -1045,13 +1075,18 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool) {
             icons::BATTERY_CHARGING_FULL,
             lx,
             ly,
-            body_h * 0.62,
+            long * 0.62,
             1.0,
             pal.on_surface,
         );
         ui.p.pop_transform();
     }
-    let label = Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3);
+    let label = if standing {
+        Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3)
+    } else {
+        let x = nub.right() + t.spacing.extra_small;
+        Rect::new(x, area.y, (area.right() - x).max(0.0), area.h)
+    };
     ui.p.text(
         &percent.to_string(),
         label,
@@ -1067,7 +1102,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     ui.p.rect(rect, t.full, ui.layer);
     let mut pos = along.span(rect).0 + t.padding.medium;
     for status in statuses(ui) {
-        let len = status_row(&t, status);
+        let len = status_row(&t, status, along);
         let (cell, cx, cy) = match along {
             Along::Vertical => (
                 Rect::new(rect.x, pos, rect.w, len),
@@ -1128,7 +1163,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
             }
             Status::Battery => {
                 if let Some(battery) = ui.state.battery {
-                    battery_capsule(ui, cell, battery.percent, battery.charging);
+                    battery_capsule(ui, cell, battery.percent, battery.charging, along);
                     state.battery = Some(cell);
                     ui.click(cell, Action::ToggleBattery);
                 }
