@@ -221,5 +221,7 @@
   "startupAnimation": "حركة البدء",
   "startupAnimationHint": "شهب من الضوء تسقط نحو الشعار أثناء بدء Norbanner.",
   "shutdownAnimation": "حركة الإيقاف",
-  "shutdownAnimationHint": "\"Game Over\" على الشاشة كلها قبل إيقاف تشغيل الحاسوب."
+  "shutdownAnimationHint": "\"Game Over\" على الشاشة كلها قبل إيقاف تشغيل الحاسوب.",
+  "neonFrame": "إطار نيون",
+  "neonFrameHint": "ضوء ناعم حول النوافذ بلون غلاف الأغنية الحالية، ينبض مع الموسيقى."
 }

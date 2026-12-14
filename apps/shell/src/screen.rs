@@ -969,6 +969,7 @@ impl Screen {
         let primary = self.rect.left == 0 && self.rect.top == 0;
         // The area inside the frame, in logical pixels.
         let scene_inner = self.scene.inner;
+        let inner_radius = self.scene.inner_radius;
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
         let pointer = self.pointer;
         let pressed = self.pressed.is_some() || self.drag.is_some();
@@ -1020,6 +1021,12 @@ impl Screen {
                 ui.p.opacity = before;
                 ui.p.unclip();
             }
+            crate::modules::neon::draw(
+                &mut ui,
+                scene_inner,
+                inner_radius,
+                Rect::new(0.0, 0.0, w, h),
+            );
             drawer(&mut ui, &placements.lyrics, lyrics::draw);
             drawer(&mut ui, &placements.dashboard, |ui, r| {
                 // Drawn with the dashboard's own size.

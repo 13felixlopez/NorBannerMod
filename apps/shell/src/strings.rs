@@ -605,6 +605,32 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "restarting",
+        [
+            "Restarting…",
+            "Reiniciando…",
+            "Redémarrage…",
+            "Reiniciando…",
+        ],
+    ),
+    (
+        "signing_out",
+        [
+            "Signing out…",
+            "Cerrando sesión…",
+            "Déconnexion…",
+            "Saindo…",
+        ],
+    ),
+    (
+        "star_press",
+        ["PRESS PLAY", "PULSA PLAY", "APPUIE SUR PLAY", "APERTE PLAY"],
+    ),
+    (
+        "star_auto",
+        ["STARTING IN", "EMPIEZA EN", "DEBUT DANS", "COMECA EM"],
+    ),
+    (
         "going_to_sleep",
         [
             "Going to sleep…",
@@ -1268,6 +1294,13 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("paper", ["Paper", "Papel", "Papier", "Papel"]),
     ("rings", ["Rings", "Anillos", "Anneaux", "Anéis"]),
     ("bars", ["Bars", "Barras", "Barres", "Barras"]),
+    ("circle", ["Circle", "Círculo", "Cercle", "Círculo"]),
+    ("fluid", ["Fluid", "Fluido", "Fluide", "Fluido"]),
+    ("pulse", ["Pulse", "Pulso", "Pulsation", "Pulso"]),
+    (
+        "visualizer",
+        ["Visualizer", "Visualizador", "Visualiseur", "Visualizador"],
+    ),
     ("date", ["Date", "Fecha", "Date", "Data"]),
     ("seconds", ["Seconds", "Segundos", "Secondes", "Segundos"]),
     ("title", ["Title", "Título", "Titre", "Título"]),

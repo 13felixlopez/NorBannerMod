@@ -19,6 +19,7 @@ pub const BLUETOOTH_DISABLED: char = '\u{e1a9}'; // bluetooth_disabled
 pub const BATTERY_CHARGING_FULL: char = '\u{e1a3}'; // battery_charging_full
 pub const POWER: char = '\u{e63c}'; // power
 pub const POWER_OFF: char = '\u{e646}'; // power_off
+pub const GRAPHIC_EQ: char = '\u{e1b8}'; // graphic_eq
 pub const KEYBOARD_CAPSLOCK: char = '\u{e318}'; // keyboard_capslock
 pub const VOLUME_UP: char = '\u{e050}'; // volume_up
 pub const VOLUME_DOWN: char = '\u{e04d}'; // volume_down

@@ -89,6 +89,8 @@ pub const WM_MEDIA: u32 = WM_APP + 13;
 pub const WM_DESKTOPS: u32 = WM_APP + 14;
 pub const WM_WORKER: u32 = WM_APP + 15;
 pub const WM_LOCK_KEYS: u32 = WM_APP + 17;
+/// Enter or Space while Star Play waits: PLAY.
+pub const WM_STAR_PLAY: u32 = WM_APP + 41;
 pub const WM_CONFIG: u32 = WM_APP + 18;
 /// The wallpaper's registry key changed.
 pub const WM_WALLPAPER: u32 = WM_APP + 19;
@@ -799,6 +801,8 @@ pub struct App {
     engine_watch: Option<FileWatch>,
     /// When Wallpaper Engine's running was last looked at.
     engine_checked: Instant,
+    /// The sound's analysis, while a song plays and something shows it.
+    spectrum: Option<norbanner_shell::spectrum::Spectrum>,
     /// The next wallpaper read must not be skipped as unchanged.
     wallpaper_forced: bool,
     /// The wallpaper the colours and the glass were last made from: its
@@ -958,6 +962,7 @@ impl App {
             ),
             engine_watch: None,
             engine_checked: Instant::now(),
+            spectrum: None,
             wallpaper_forced: false,
             wallpaper_stamp: wallpaper_stamp(),
             window_desktops: WindowDesktops::new(),
@@ -1030,7 +1035,8 @@ impl App {
         }
         // The intro covers the screens while everything else settles.
         if app.config.appearance.startup_animation {
-            app.state.overlay = Some(crate::modules::overlay::Overlay::Intro(Instant::now()));
+            app.state.overlay = Some(crate::modules::overlay::Overlay::star_play());
+            crate::hotkeys::set_star_play(true);
         }
         Ok(app)
     }
@@ -2880,20 +2886,24 @@ impl App {
             }
             Action::Session(action) => {
                 self.perform(Action::CloseDrawers);
-                // Shutting down or sleeping: Game Over first, then the action.
-                if matches!(
-                    action,
-                    shell_session::Action::Shutdown | shell_session::Action::Sleep
-                ) && self.config.appearance.shutdown_animation
+                // Ending the session: its Game Over screen first, then the
+                // action.
+                use crate::modules::overlay::{Farewell, Overlay};
+                let farewell = match action {
+                    shell_session::Action::Shutdown => Some(Farewell::Shutdown),
+                    shell_session::Action::Reboot => Some(Farewell::Restart),
+                    shell_session::Action::Logout => Some(Farewell::Logout),
+                    shell_session::Action::Sleep | shell_session::Action::Hibernate => {
+                        Some(Farewell::Sleep)
+                    }
+                    shell_session::Action::Lock => None,
+                };
+                if let Some(farewell) = farewell
+                    && self.config.appearance.shutdown_animation
                     && self.after_overlay.is_none()
                 {
                     self.after_overlay = Some(action);
-                    let now = Instant::now();
-                    self.state.overlay = Some(if action == shell_session::Action::Sleep {
-                        crate::modules::overlay::Overlay::Sleep(now)
-                    } else {
-                        crate::modules::overlay::Overlay::Outro(now)
-                    });
+                    self.state.overlay = Some(Overlay::Bye(Instant::now(), farewell));
                     self.mark_all_dirty();
                     return;
                 }
@@ -3279,6 +3289,25 @@ impl App {
                 match settings_exe() {
                     Some(path) => open_uri(&path.display().to_string()),
                     None => open_uri(&self.config_path.display().to_string()),
+                }
+            }
+            Action::StarPlay => {
+                // PLAY: going in starts now (once).
+                if let Some(crate::modules::overlay::Overlay::StarPlay {
+                    start,
+                    pressed: None,
+                }) = self.state.overlay
+                    && self
+                        .state
+                        .overlay
+                        .is_some_and(|o| o.waiting(Instant::now()))
+                {
+                    self.state.overlay = Some(crate::modules::overlay::Overlay::StarPlay {
+                        start,
+                        pressed: Some(Instant::now()),
+                    });
+                    crate::hotkeys::set_star_play(false);
+                    self.mark_all_dirty();
                 }
             }
             Action::InstallUpdate => {
@@ -3749,6 +3778,16 @@ impl App {
             }
             Event::Timer(TIMER_POLL) => {
                 self.mixer_tick();
+                // The sound, for the visualizers and the neon frame (the
+                // desktop's widgets redraw on their own while music plays).
+                if let Some(spectrum) = &self.spectrum {
+                    self.state.spectrum = spectrum.frame();
+                    if self.config.appearance.neon_frame {
+                        for screen in &mut self.screens {
+                            screen.dirty = true;
+                        }
+                    }
+                }
                 // The charger's animation and notice run for a moment.
                 if self.state.plug.is_some_and(|(_, at)| {
                     at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
@@ -4006,6 +4045,7 @@ impl App {
                 }
             }
             WM_LOCK_KEYS => self.refresh_lock_keys(),
+            WM_STAR_PLAY => self.perform(Action::StarPlay),
             WM_SYSTEM_OSD => {
                 // The brightness keys change it behind the shell's back:
                 // read it again (the volume has its own notification).
@@ -4250,7 +4290,33 @@ impl App {
     }
 
     /// Once a second: the clock, battery, resources and the config file.
+    /// Starts the sound's analysis while a song plays and an audio
+    /// visualizer or the neon frame shows it; stops it otherwise.
+    fn keep_spectrum(&mut self) {
+        let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
+        let shown = self.config.appearance.neon_frame
+            || self
+                .config
+                .desktop
+                .widgets
+                .iter()
+                .any(|w| w.kind == "visualizer");
+        let wanted = playing && shown;
+        if wanted == self.spectrum.is_some() {
+            return;
+        }
+        self.spectrum = wanted.then(norbanner_shell::spectrum::Spectrum::start);
+        if !wanted {
+            self.state.spectrum = norbanner_shell::spectrum::Frame::default();
+            for screen in &mut self.screens {
+                screen.dirty = true;
+            }
+            self.mark_desks_dirty();
+        }
+    }
+
     fn second(&mut self) {
+        self.keep_spectrum();
         // The open Wi-Fi panel looks again now and then.
         let wifi_open = self.screens.iter().any(|s| s.wifi.wanted);
         if wifi_open
@@ -4731,8 +4797,11 @@ impl App {
                     }
                     // A shutdown stays black briefly while Windows acts, or
                     // restores the screens if Windows refuses it.
-                    None if matches!(overlay, crate::modules::overlay::Overlay::Outro(_))
-                        && overlay.elapsed(now) < overlay.length() + 20.0 => {}
+                    None if matches!(
+                        overlay,
+                        crate::modules::overlay::Overlay::Bye(_, farewell)
+                            if farewell != crate::modules::overlay::Farewell::Sleep
+                    ) && overlay.elapsed(now) < overlay.length() + 20.0 => {}
                     None => self.state.overlay = None,
                 }
             }
@@ -4740,6 +4809,8 @@ impl App {
                 screen.covered = self.state.overlay.is_some();
                 screen.dirty = true;
             }
+            // Enter and Space press PLAY only while Star Play waits.
+            crate::hotkeys::set_star_play(self.state.overlay.is_some_and(|o| o.waiting(now)));
             animating |= self.state.overlay.is_some();
             if self.state.overlay.is_none() {
                 for screen in &mut self.screens {

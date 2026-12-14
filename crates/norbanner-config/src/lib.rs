@@ -171,11 +171,14 @@ section!(
         font: FontConfig = FontConfig::default(),
         /// Multiplies every animation duration; 0 turns animations off.
         anim_scale: f32 = 1.0,
-        /// Meteors of light falling into Norbanner's logo while the shell
-        /// starts.
+        /// Star Play, the arcade start screen, while the shell starts.
         startup_animation: bool = true,
-        /// "Game Over" on the whole screen before shutdown or sleep.
+        /// The "Game Over" screens before shutting down, restarting,
+        /// signing out or sleeping.
         shutdown_animation: bool = true,
+        /// A soft neon light around the windows' area, in the playing
+        /// song's cover colour, beating with the music.
+        neon_frame: bool = true,
         transparency: Transparency = Transparency::default(),
     }
 );
@@ -448,6 +451,10 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
     ("calendar", &["month"]),
     ("notes", &["paper", "list", "sticky", "terminal"]),
     ("system", &["rings", "bars"]),
+    (
+        "visualizer",
+        &["bars", "wave", "circle", "fluid", "minimal", "pulse"],
+    ),
 ];
 
 /// Pieces each widget kind can show or hide, and whether each shows by
@@ -542,6 +549,8 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("system", _) => (270.0, 130.0),
         ("claude", "chart") => (270.0, 200.0),
         ("claude", _) => (270.0, 160.0),
+        ("visualizer", "circle" | "pulse") => (150.0, 150.0),
+        ("visualizer", _) => (160.0, 70.0),
         _ => (120.0, 80.0),
     }
 }
@@ -583,6 +592,9 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("system", _) => (330.0, 150.0),
         ("claude", "chart") => (330.0, 230.0),
         ("claude", _) => (330.0, 180.0),
+        ("visualizer", "circle" | "pulse") => (240.0, 240.0),
+        ("visualizer", "minimal") => (220.0, 100.0),
+        ("visualizer", _) => (380.0, 160.0),
         _ => (240.0, 160.0),
     }
 }

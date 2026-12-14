@@ -221,5 +221,7 @@
   "startupAnimation": "启动动画",
   "startupAnimationHint": "Norbanner 启动时，光之流星坠向标志。",
   "shutdownAnimation": "关机动画",
-  "shutdownAnimationHint": "电脑关机前全屏显示 \"Game Over\"。"
+  "shutdownAnimationHint": "电脑关机前全屏显示 \"Game Over\"。",
+  "neonFrame": "霓虹边框",
+  "neonFrameHint": "窗口周围的柔和光晕，取自正在播放歌曲的封面颜色，随音乐节拍跳动。"
 }

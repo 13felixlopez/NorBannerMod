@@ -43,6 +43,13 @@ use crate::events::{self, Event};
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 static SUPER_TAP: AtomicBool = AtomicBool::new(false);
+/// Star Play waits for PLAY: Enter and Space press it.
+static STAR_PLAY: AtomicBool = AtomicBool::new(false);
+
+/// Whether Enter and Space press Star Play's PLAY.
+pub fn set_star_play(waiting: bool) {
+    STAR_PLAY.store(waiting, Ordering::Relaxed);
+}
 /// The volume keys change the volume through the shell (see the top).
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
@@ -123,6 +130,12 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             // Held down, the key repeats: one step per repeat.
             if down {
                 events::push(Event::VolumeKey(step));
+            }
+            return LRESULT(1);
+        }
+        if !injected && STAR_PLAY.load(Ordering::Relaxed) && (vk == VK_RETURN || vk == VK_SPACE) {
+            if down {
+                events::push(Event::Service(crate::app::WM_STAR_PLAY));
             }
             return LRESULT(1);
         }

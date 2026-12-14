@@ -42,6 +42,45 @@ pub fn ambient(image: &IconImage) -> IconImage {
     small
 }
 
+/// The cover's liveliest colour, from its wash (see `ambient`): its pixels
+/// averaged, the saturated and bright ones counting most, then brightened
+/// so it can glow. `None` for a grey cover.
+pub fn cover_color(wash: &IconImage) -> Option<norbanner_theme::Color> {
+    let mut sum = [0.0f32; 3];
+    let mut total = 0.0f32;
+    for px in wash.bgra.as_chunks::<4>().0 {
+        let (b, g, r) = (
+            f32::from(px[0]) / 255.0,
+            f32::from(px[1]) / 255.0,
+            f32::from(px[2]) / 255.0,
+        );
+        let most = r.max(g).max(b);
+        let least = r.min(g).min(b);
+        let saturation = if most > 0.0 {
+            (most - least) / most
+        } else {
+            0.0
+        };
+        let weight = saturation * saturation * most + 0.0005;
+        sum[0] += r * weight;
+        sum[1] += g * weight;
+        sum[2] += b * weight;
+        total += weight;
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    let (r, g, b) = (sum[0] / total, sum[1] / total, sum[2] / total);
+    let most = r.max(g).max(b);
+    let least = r.min(g).min(b);
+    if most < 0.02 || (most - least) / most < 0.12 {
+        return None;
+    }
+    // As bright as it goes, keeping its hue.
+    let k = 1.0 / most;
+    Some(norbanner_theme::Color::rgba(r * k, g * k, b * k, 1.0))
+}
+
 /// Blurs `image` in place with three box passes each way (close to a
 /// Gaussian of the same radius). Edges repeat their last pixel.
 pub fn blur(image: &mut IconImage, radius: usize) {

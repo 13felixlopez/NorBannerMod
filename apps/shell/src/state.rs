@@ -193,6 +193,12 @@ pub struct SystemState {
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,
+    /// The playing song's cover's liveliest colour: the drip, the audio
+    /// visualizer and the neon frame take it.
+    pub cover_color: Option<norbanner_theme::Color>,
+    /// The sound playing, analysed, while something shows it (an audio
+    /// visualizer or the neon frame).
+    pub spectrum: norbanner_shell::spectrum::Frame,
     /// Claude Code's tokens, for the desktop's Claude widget.
     pub claude: Option<norbanner_shell::claude_usage::Usage>,
     pub apps: Arc<Vec<App>>,

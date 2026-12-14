@@ -219,7 +219,9 @@
   "mainColours": "Couleur principale",
   "mainColoursHint": "Un choix rapide de la couleur de tout le système.",
   "startupAnimation": "Animation de démarrage",
-  "startupAnimationHint": "Des météores de lumière tombent vers le logo au démarrage de Norbanner.",
+  "startupAnimationHint": "Star Play : un écran de démarrage arcade avec un bouton PLAY et un compte à rebours de cinq secondes.",
   "shutdownAnimation": "Animation d'arrêt",
-  "shutdownAnimationHint": "« Game Over » sur tout l'écran avant l'arrêt de l'ordinateur."
+  "shutdownAnimationHint": "Écrans arcade avant l'arrêt (Game Over), le redémarrage, la déconnexion ou la mise en veille.",
+  "neonFrame": "Cadre néon",
+  "neonFrameHint": "Une lumière douce autour des fenêtres, aux couleurs de la pochette en cours, au rythme de la musique."
 }

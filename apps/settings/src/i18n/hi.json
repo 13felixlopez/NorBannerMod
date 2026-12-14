@@ -221,5 +221,7 @@
   "startupAnimation": "शुरुआती एनिमेशन",
   "startupAnimationHint": "Norbanner शुरू होते समय रोशनी के उल्कापिंड लोगो की ओर गिरते हैं।",
   "shutdownAnimation": "बंद होने का एनिमेशन",
-  "shutdownAnimationHint": "कंप्यूटर बंद होने से पहले पूरी स्क्रीन पर \"Game Over\"।"
+  "shutdownAnimationHint": "कंप्यूटर बंद होने से पहले पूरी स्क्रीन पर \"Game Over\"।",
+  "neonFrame": "नियॉन फ़्रेम",
+  "neonFrameHint": "चल रहे गाने के कवर के रंग में विंडो के चारों ओर हल्की रोशनी, संगीत की ताल पर।"
 }

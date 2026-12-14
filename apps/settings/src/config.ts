@@ -38,6 +38,7 @@ export interface Config {
     animScale: number;
     startupAnimation: boolean;
     shutdownAnimation: boolean;
+    neonFrame?: boolean;
     transparency: { enabled: boolean; base: number; layers: number };
   };
   theme: { source: SchemeSource; sourceColor: string; mode: Mode; variant: string };

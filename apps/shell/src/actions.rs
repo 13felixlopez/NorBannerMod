@@ -126,6 +126,8 @@ pub enum Action {
     TaskManager,
     /// Opens Settings, which installs the newer version, from its bubble.
     InstallUpdate,
+    /// PLAY on the Star Play start screen.
+    StarPlay,
     /// Puts the update bubble away until a newer version still.
     DismissUpdate,
     FocusWindow(isize),

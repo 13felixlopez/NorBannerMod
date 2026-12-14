@@ -12,6 +12,7 @@ pub mod launcher;
 pub mod lyric_fx;
 pub mod lyrics;
 pub mod mixer;
+pub mod neon;
 pub mod osd;
 pub mod overlay;
 pub mod session;

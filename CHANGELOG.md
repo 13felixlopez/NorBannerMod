@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.68]
+
+### English
+
+- **Star Play**, a new start screen in arcade style: pixel lettering, a sunset over a neon grid, a starfield and a big **PLAY** button. Press PLAY, Enter or Space to go in, or it goes in by itself after a five-second countdown that never starts over. Going in flashes and dissolves into the desktop. It shows over everything until then, and Settings → Appearance → Startup animation turns it off.
+- **Game Over screens** in the same style before shutting down (GAME OVER), restarting (NEW GAME), signing out (PLAYER OUT) and sleeping (PAUSE).
+- **Audio visualizer widget**: shows the sound playing on the PC, whatever app plays it, in six styles: bars, wave, circle, fluid, minimal and pulse (follows the beat). It takes the cover's colour unless you pick another colour, and breathes quietly in silence. The sound is only analysed while a song plays and something shows it.
+- **Neon frame**: a soft light around the windows' area in the playing song's cover colour, brighter on each beat. Settings → Appearance → Neon frame turns it off.
+- **Drip widget**: the liquid takes the colour of the song's cover, and the drips move more naturally: they stretch slowly, faster as they get heavier, let go, then spring back with a small wobble.
+
+### Español
+
+- **Star Play**, una nueva pantalla de inicio estilo arcade: letras pixeladas, un atardecer sobre una cuadrícula neón, un campo de estrellas y un gran botón **PLAY**. Pulsa PLAY, Enter o Espacio para entrar; si no, entra sola tras una cuenta regresiva de cinco segundos que nunca se reinicia. Al entrar hay un destello y se disuelve en el escritorio. Hasta entonces se muestra por encima de todo, y Ajustes → Apariencia → Animación de inicio la desactiva.
+- **Pantallas de Game Over** con el mismo estilo antes de apagar (GAME OVER), reiniciar (NEW GAME), cerrar sesión (PLAYER OUT) y suspender (PAUSE).
+- **Widget visualizador de audio**: muestra el sonido que suena en el PC, lo reproduzca la app que sea, en seis estilos: barras, onda, círculo, fluido, mínimo y pulso (sigue el ritmo). Toma el color de la portada salvo que elijas otro, y respira suavemente en silencio. El sonido solo se analiza mientras suena una canción y algo lo muestra.
+- **Marco neón**: una luz suave alrededor del área de ventanas con el color de la portada de la canción, más intensa en cada golpe. Ajustes → Apariencia → Marco neón lo desactiva.
+- **Widget de goteo**: el líquido toma el color de la portada de la canción y las gotas se mueven de forma más natural: se estiran despacio, más rápido a medida que pesan, se sueltan y vuelven con un pequeño rebote.
+
 ## [0.1.67]
 
 ### English

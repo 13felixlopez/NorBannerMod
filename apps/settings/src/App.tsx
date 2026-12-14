@@ -543,6 +543,10 @@ export function App() {
           <Toggle label={t.shutdownAnimation} checked={config.appearance.shutdownAnimation ?? true}
             onChange={(shutdownAnimation) => change({ appearance: { shutdownAnimation } })} />
         </Row>
+        <Row label={t.neonFrame} hint={t.neonFrameHint}>
+          <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
+            onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
+        </Row>
       </Card>
       <Card title={t.fonts}>
         <Row label={t.fontSans}>
