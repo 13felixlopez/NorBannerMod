@@ -648,7 +648,7 @@ impl Worker<'_> {
             progress,
             seek,
         } = self;
-let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
+        let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
             return;
         };
         let sessions = events.clone();
@@ -752,8 +752,7 @@ let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
         }
         if let Some(token) = current_event {
             let _ = manager.RemoveCurrentSessionChanged(token);
-    }
-}
+        }
     }
 }
 #[cfg(test)]
