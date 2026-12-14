@@ -1294,6 +1294,11 @@ impl App {
                 crate::icons::BRUSH,
             ),
             Entry::Check(5, word("show_icons").into(), self.config.desktop.icons),
+            Entry::Check(
+                11,
+                word("neon_frame").into(),
+                self.config.appearance.neon_frame,
+            ),
             self.organize_entry(),
             Entry::Separator,
             Entry::Icon(3, word("refresh").into(), crate::icons::CACHED),
@@ -1374,6 +1379,7 @@ impl App {
             8 => self.perform(Action::OpenSettings),
             9 => self.sync_layouts(),
             10 => self.perform(Action::CleanDrip(number)),
+            11 => self.perform(Action::ToggleNeon),
             _ => {}
         }
     }

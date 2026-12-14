@@ -3473,6 +3473,15 @@ impl App {
                 self.close_keyboard_drawers();
             }
             Action::Quit => self.quit = true,
+            Action::ToggleNeon => {
+                let on = !self.config.appearance.neon_frame;
+                self.save_config(|c| c.appearance.neon_frame = on);
+                self.keep_spectrum();
+                self.launcher
+                    .set_status(crate::modules::launcher::Status::Done(
+                        strings::word(if on { "neon_on" } else { "neon_off" }).into(),
+                    ));
+            }
         }
         self.mark_all_dirty();
     }

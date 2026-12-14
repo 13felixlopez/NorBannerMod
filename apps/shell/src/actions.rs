@@ -143,6 +143,8 @@ pub enum Action {
     SetMode(bool),
     CopyText(String),
     Quit,
+    /// Turns the neon frame around the windows on or off.
+    ToggleNeon,
 }
 
 /// What can be done to the desktop's widgets.

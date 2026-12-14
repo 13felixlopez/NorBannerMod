@@ -14,6 +14,7 @@ copia la sección de la versión que se publica a la release de GitHub.
   - Its grid was thousands of dots drawn one by one on every frame. It is now drawn once into a picture, at the screen's real pixels.
   - Each tilted widget made a new offscreen picture on the GPU on every frame. Those pictures are now kept and reused.
   - Every frame of anything (the bar's too) laid out the desktop's icons and drop places for every screen. Now only the screens being redrawn are laid out.
+- **Neon frame on or off at hand**: besides Settings → Appearance → Neon frame, the desktop's right-click menu has a "Neon frame" switch, and the launcher has the command `>neon`.
 
 ### Español
 
@@ -21,6 +22,7 @@ copia la sección de la versión que se publica a la release de GitHub.
   - Su rejilla eran miles de puntos dibujados uno a uno en cada fotograma. Ahora se dibuja una sola vez en una imagen, con los píxeles reales de la pantalla.
   - Cada widget inclinado creaba una imagen nueva en la GPU en cada fotograma. Ahora esas imágenes se guardan y se reutilizan.
   - Cada fotograma de cualquier cosa (también de la barra) recolocaba los iconos y las zonas de soltar de todas las pantallas. Ahora solo se recolocan las pantallas que se redibujan.
+- **Marco neón a mano**: además de Ajustes → Apariencia → Marco neón, el menú del clic derecho del escritorio tiene el interruptor «Marco neón», y el lanzador tiene el comando `>neon`.
 
 ## [0.1.72]
 

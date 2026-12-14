@@ -1295,6 +1295,46 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("rings", ["Rings", "Anillos", "Anneaux", "Anéis"]),
     ("bars", ["Bars", "Barras", "Barres", "Barras"]),
     ("circle", ["Circle", "Círculo", "Cercle", "Círculo"]),
+    (
+        "neon_frame",
+        ["Neon frame", "Marco neón", "Cadre néon", "Moldura neon"],
+    ),
+    (
+        "neon_turn_off",
+        [
+            "Turn off the neon light around the windows",
+            "Apagar la luz neón alrededor de las ventanas",
+            "Éteindre la lumière néon autour des fenêtres",
+            "Desligar a luz neon em volta das janelas",
+        ],
+    ),
+    (
+        "neon_turn_on",
+        [
+            "Turn on the neon light around the windows",
+            "Encender la luz neón alrededor de las ventanas",
+            "Allumer la lumière néon autour des fenêtres",
+            "Ligar a luz neon em volta das janelas",
+        ],
+    ),
+    (
+        "neon_on",
+        [
+            "Neon frame on",
+            "Marco neón activado",
+            "Cadre néon activé",
+            "Moldura neon ativada",
+        ],
+    ),
+    (
+        "neon_off",
+        [
+            "Neon frame off",
+            "Marco neón desactivado",
+            "Cadre néon désactivé",
+            "Moldura neon desativada",
+        ],
+    ),
     ("wall_apply", ["Apply", "Aplicar", "Appliquer", "Aplicar"]),
     ("wall_current", ["Current", "Actual", "Actuel", "Atual"]),
     (

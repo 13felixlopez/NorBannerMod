@@ -618,6 +618,16 @@ fn commands(rest: &str, config: &Config) -> Vec<Item> {
             Kind::Run(Action::SetMode(false)),
         ),
         command(
+            crate::strings::word("neon_frame"),
+            crate::strings::word(if config.appearance.neon_frame {
+                "neon_turn_off"
+            } else {
+                "neon_turn_on"
+            }),
+            icons::LIGHT_MODE,
+            Kind::Run(Action::ToggleNeon),
+        ),
+        command(
             s.action_lock,
             s.action_lock_desc,
             icons::LOCK,
@@ -668,6 +678,7 @@ fn commands(rest: &str, config: &Config) -> Vec<Item> {
         "widgets",
         "dark",
         "light",
+        "neon",
         "lock",
         "logout",
         "sleep",
