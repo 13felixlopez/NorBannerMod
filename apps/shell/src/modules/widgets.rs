@@ -2427,6 +2427,14 @@ fn transport(
     }
 }
 
+/// The shared player controls for the dashboard and the full Media page.
+/// Optional shuffle and repeat buttons appear when the active player
+/// exposes those capabilities.
+pub(crate) fn media_transport(ui: &mut Ui, row: Rect, main: Color) {
+    let track = ui.state.media.clone();
+    transport(ui, track.as_ref(), row, main, main, ui.pal.on_primary);
+}
+
 /// The song's cover as a soft wash of colour over the card (never its
 /// shapes or letters), then the theme's surface over it so text reads.
 fn ambient_wash(ui: &mut Ui, widget: &Widget, card: Rect, amount: f32) {

@@ -129,6 +129,7 @@ pub struct Track {
     pub previous: bool,
     pub toggle: bool,
     pub next: bool,
+    pub can_seek: bool,
     pub artwork: Option<Arc<IconImage>>,
     pub timeline: Option<Timeline>,
     /// Shuffle and repeat, when the player lets them change.
@@ -180,6 +181,9 @@ pub struct Watch {
     state: Arc<Mutex<Option<Track>>>,
     events: Events,
     commands: SyncSender<(u64, Control)>,
+    /// Seeks are coalesced while the pointer moves so slow player sessions
+    /// receive only the newest position instead of a backlog.
+    seek: Arc<Mutex<Option<(u64, u64)>>>,
     progress: Arc<AtomicBool>,
 }
 
@@ -188,6 +192,7 @@ impl Watch {
         let window = Arc::new(AtomicIsize::new(hwnd.0 as isize));
         let state = Arc::new(Mutex::new(None));
         let progress = Arc::new(AtomicBool::new(false));
+        let seek = Arc::new(Mutex::new(None));
         let (wake, inbox) = mpsc::sync_channel(1);
         let (commands, requests) = mpsc::sync_channel(4);
         let events = Events {
@@ -195,7 +200,8 @@ impl Watch {
             dirty: Arc::new(AtomicU8::new(0)),
         };
         {
-            let (window, state, events) = (window.clone(), state.clone(), events.clone());
+            let (window, state, events, seek) =
+                (window.clone(), state.clone(), events.clone(), seek.clone());
             let progress = progress.clone();
             thread::Builder::new()
                 .name("norbanner-media".into())
@@ -203,9 +209,17 @@ impl Watch {
                     // SAFETY: This is a new thread. The apartment is kept alive
                     // until all of the worker's WinRT objects have been dropped.
                     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
-                        run(
-                            &window, message, &state, &events, &inbox, &requests, &progress,
-                        );
+                        Worker {
+                            window: &window,
+                            message,
+                            state: &state,
+                            events: &events,
+                            inbox: &inbox,
+                            requests: &requests,
+                            progress: &progress,
+                            seek: &seek,
+                        }
+                        .run();
                         unsafe { RoUninitialize() };
                     }
                 })
@@ -216,6 +230,7 @@ impl Watch {
             state,
             events,
             commands,
+            seek,
             progress,
         })
     }
@@ -236,6 +251,22 @@ impl Watch {
         if self.commands.try_send((track.generation, control)).is_ok() {
             self.events.mark(0);
         }
+    }
+
+    /// Requests a seek to a fraction of the current track. Repeated pointer
+    /// updates replace the pending request and wake the MTA worker once.
+    pub fn seek(&self, track: &Track, fraction: f32) {
+        let Some(timeline) = track.timeline.filter(|_| track.can_seek) else {
+            return;
+        };
+        let ticks =
+            (timeline.duration.as_secs_f64() * f64::from(fraction.clamp(0.0, 1.0)) * 10_000_000.0)
+                .round()
+                .min(i64::MAX as f64) as u64;
+        if let Ok(mut pending) = self.seek.lock() {
+            *pending = Some((track.generation, ticks));
+        }
+        self.events.mark(0);
     }
 }
 
@@ -437,6 +468,7 @@ impl Current {
             timeline,
             previous: controls.IsPreviousEnabled().unwrap_or(false),
             next: controls.IsNextEnabled().unwrap_or(false),
+            can_seek: controls.IsPlaybackPositionEnabled().unwrap_or(false),
             shuffle: controls.IsShuffleEnabled().unwrap_or(false).then(|| {
                 info.IsShuffleActive()
                     .ok()
@@ -520,6 +552,15 @@ impl Current {
             let _ = complete(operation);
         }
     }
+
+    fn seek(&self, ticks: u64) {
+        let ticks = ticks.min(i64::MAX as u64) as i64;
+        let _ = self
+            .session
+            .TryChangePlaybackPositionAsync(ticks)
+            .ok()
+            .and_then(complete);
+    }
 }
 
 impl Drop for Current {
@@ -584,115 +625,140 @@ fn choose(manager: &Manager, following: Option<&Session>) -> Option<Session> {
     playing.or(windows)
 }
 
-fn run(
-    window: &AtomicIsize,
+struct Worker<'a> {
+    window: &'a AtomicIsize,
     message: u32,
-    state: &Mutex<Option<Track>>,
-    events: &Events,
-    inbox: &Receiver<()>,
-    requests: &Receiver<(u64, Control)>,
-    progress: &AtomicBool,
-) {
-    let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
-        return;
-    };
-    let sessions = events.clone();
-    let current_session = events.clone();
-    let sessions_event = manager
-        .SessionsChanged(&TypedEventHandler::new(move |_, _| {
-            sessions.mark(SESSION);
-            Ok(())
-        }))
-        .ok();
-    let current_event = manager
-        .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            current_session.mark(SESSION);
-            Ok(())
-        }))
-        .ok();
-    let mut current: Option<Current> = None;
-    let mut generation: u64 = 0;
-    // Every session's playback is watched, so one starting to play is
-    // followed even when Windows' pick does not change.
-    let mut watched: Vec<(Session, i64)> = Vec::new();
-    events.mark(SESSION);
-    while inbox.recv().is_ok() && window.load(Ordering::Acquire) != 0 {
-        let mut dirty = events.dirty.swap(0, Ordering::AcqRel);
-        if dirty & (SESSION | PLAYBACK) != 0 {
-            if dirty & SESSION != 0 {
-                for (session, token) in watched.drain(..) {
-                    let _ = session.RemovePlaybackInfoChanged(token);
-                }
-                for session in listed(&manager) {
-                    let others = events.clone();
-                    if let Ok(token) =
-                        session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-                            others.mark(PLAYBACK);
-                            Ok(())
-                        }))
-                    {
-                        watched.push((session, token));
-                    }
-                }
-            }
-            let session = choose(&manager, current.as_ref().map(|active| &active.session));
-            if session.as_ref() != current.as_ref().map(|active| &active.session) {
-                generation = generation.wrapping_add(1);
-                current = session.map(|session| Current::new(session, events));
-                dirty |= TRACK;
-            }
-        }
-        let progress = progress.load(Ordering::Acquire);
-        if let Some(active) = &mut current {
-            active.watch_timeline(progress, events);
-        }
-        if dirty != 0 {
-            if dirty & TRACK != 0
-                && let Some(current) = &mut current
-            {
-                current.update_track();
-            }
-            let latest = current
-                .as_mut()
-                .and_then(|current| current.snapshot(generation, progress));
-            if let Ok(mut snapshot) = state.lock()
-                && *snapshot != latest
-            {
-                *snapshot = latest;
-                drop(snapshot);
-                let hwnd = window.load(Ordering::Acquire);
-                if hwnd != 0 {
-                    // SAFETY: Posts a notification by value to the bar. The
-                    // message holds no reference to the worker or its data.
-                    unsafe {
-                        let _ =
-                            PostMessageW(Some(HWND(hwnd as *mut _)), message, WPARAM(0), LPARAM(0));
-                    }
-                }
-            }
-        }
-        for (target, control) in requests.try_iter().take(4) {
-            if window.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            if target == generation
-                && let Some(active) = &current
-            {
-                active.command(control);
-            }
-        }
-    }
-    for (session, token) in watched {
-        let _ = session.RemovePlaybackInfoChanged(token);
-    }
-    if let Some(token) = sessions_event {
-        let _ = manager.RemoveSessionsChanged(token);
-    }
-    if let Some(token) = current_event {
-        let _ = manager.RemoveCurrentSessionChanged(token);
-    }
+    state: &'a Mutex<Option<Track>>,
+    events: &'a Events,
+    inbox: &'a Receiver<()>,
+    requests: &'a Receiver<(u64, Control)>,
+    progress: &'a AtomicBool,
+    seek: &'a Mutex<Option<(u64, u64)>>,
 }
 
+impl Worker<'_> {
+    fn run(self) {
+        let Self {
+            window,
+            message,
+            state,
+            events,
+            inbox,
+            requests,
+            progress,
+            seek,
+        } = self;
+        let Some(manager) = Manager::RequestAsync().ok().and_then(complete) else {
+            return;
+        };
+        let sessions = events.clone();
+        let current_session = events.clone();
+        let sessions_event = manager
+            .SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                sessions.mark(SESSION);
+                Ok(())
+            }))
+            .ok();
+        let current_event = manager
+            .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                current_session.mark(SESSION);
+                Ok(())
+            }))
+            .ok();
+        let mut current: Option<Current> = None;
+        let mut generation: u64 = 0;
+        // Every session's playback is watched, so one starting to play is
+        // followed even when Windows' pick does not change.
+        let mut watched: Vec<(Session, i64)> = Vec::new();
+        events.mark(SESSION);
+        while inbox.recv().is_ok() && window.load(Ordering::Acquire) != 0 {
+            let mut dirty = events.dirty.swap(0, Ordering::AcqRel);
+            if dirty & (SESSION | PLAYBACK) != 0 {
+                if dirty & SESSION != 0 {
+                    for (session, token) in watched.drain(..) {
+                        let _ = session.RemovePlaybackInfoChanged(token);
+                    }
+                    for session in listed(&manager) {
+                        let others = events.clone();
+                        if let Ok(token) =
+                            session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                                others.mark(PLAYBACK);
+                                Ok(())
+                            }))
+                        {
+                            watched.push((session, token));
+                        }
+                    }
+                }
+                let session = choose(&manager, current.as_ref().map(|active| &active.session));
+                if session.as_ref() != current.as_ref().map(|active| &active.session) {
+                    generation = generation.wrapping_add(1);
+                    current = session.map(|session| Current::new(session, events));
+                    dirty |= TRACK;
+                }
+            }
+            let progress = progress.load(Ordering::Acquire);
+            if let Some(active) = &mut current {
+                active.watch_timeline(progress, events);
+            }
+            if dirty != 0 {
+                if dirty & TRACK != 0
+                    && let Some(current) = &mut current
+                {
+                    current.update_track();
+                }
+                let latest = current
+                    .as_mut()
+                    .and_then(|current| current.snapshot(generation, progress));
+                if let Ok(mut snapshot) = state.lock()
+                    && *snapshot != latest
+                {
+                    *snapshot = latest;
+                    drop(snapshot);
+                    let hwnd = window.load(Ordering::Acquire);
+                    if hwnd != 0 {
+                        // SAFETY: Posts a notification by value to the bar. The
+                        // message holds no reference to the worker or its data.
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(hwnd as *mut _)),
+                                message,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                }
+            }
+            let pending = seek.lock().ok().and_then(|mut pending| pending.take());
+            if let Some((target, ticks)) = pending
+                && target == generation
+                && let Some(active) = &current
+            {
+                active.seek(ticks);
+            }
+            for (target, control) in requests.try_iter().take(4) {
+                if window.load(Ordering::Acquire) == 0 {
+                    break;
+                }
+                if target == generation
+                    && let Some(active) = &current
+                {
+                    active.command(control);
+                }
+            }
+        }
+        for (session, token) in watched {
+            let _ = session.RemovePlaybackInfoChanged(token);
+        }
+        if let Some(token) = sessions_event {
+            let _ = manager.RemoveSessionsChanged(token);
+        }
+        if let Some(token) = current_event {
+            let _ = manager.RemoveCurrentSessionChanged(token);
+        }
+    }
+}
 #[cfg(test)]
 mod native_probe {
     use super::*;
@@ -798,6 +864,7 @@ mod native_probe {
                 dirty: Arc::new(AtomicU8::new(0)),
             },
             commands,
+            seek: Arc::new(Mutex::new(None)),
             progress: Arc::new(AtomicBool::new(false)),
         };
         watch.show_progress(false);

@@ -402,7 +402,16 @@ impl Drop for Handle {
 /// `Ok(None)` for any other answer (nothing there), `Err` when the service
 /// could not be reached or did not answer in time.
 pub(crate) fn get(host: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
-    match request(host, path) {
+    get_with_timeout(host, path, 8000)
+}
+
+/// A shorter timeout for small, latency-sensitive requests such as weather.
+pub(crate) fn get_with_timeout(
+    host: &str,
+    path: &str,
+    timeout_ms: i32,
+) -> Result<Option<Vec<u8>>, ()> {
+    match request(host, path, timeout_ms) {
         Some((200, body)) => Ok(Some(body)),
         Some(_) => Ok(None),
         None => Err(()),
@@ -410,7 +419,7 @@ pub(crate) fn get(host: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
 }
 
 /// The status and, for a 200, the body; `None` on a transport failure.
-fn request(host: &str, path: &str) -> Option<(u32, Vec<u8>)> {
+fn request(host: &str, path: &str, timeout_ms: i32) -> Option<(u32, Vec<u8>)> {
     // SAFETY: Plain WinHTTP calls on handles owned by this function; each
     // buffer outlives the call that fills it.
     unsafe {
@@ -422,7 +431,14 @@ fn request(host: &str, path: &str) -> Option<(u32, Vec<u8>)> {
             0,
         ))?;
         // The service can take several seconds to search.
-        WinHttpSetTimeouts(session.0, 8000, 8000, 8000, 15_000).ok()?;
+        WinHttpSetTimeouts(
+            session.0,
+            timeout_ms,
+            timeout_ms,
+            timeout_ms,
+            timeout_ms.saturating_mul(2),
+        )
+        .ok()?;
         let host = HSTRING::from(host);
         let connection = Handle::new(WinHttpConnect(
             session.0,

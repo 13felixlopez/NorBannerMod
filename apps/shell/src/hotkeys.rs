@@ -18,21 +18,31 @@
 //! to Windows: Windows would show its own indicator for a frame or two
 //! before the shell could hide it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    env,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     UI::{
         Input::KeyboardAndMouse::{
-            HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-            KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_LWIN,
-            VK_NUMLOCK, VK_RETURN, VK_RWIN, VK_SPACE, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+            GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
+            KEYBDINPUT, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_DOWN, VK_LEFT,
+            VK_LWIN, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
+            VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
-            CallNextHookEx, GetClassNameW, GetForegroundWindow, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
-            LLKHF_INJECTED, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
-            WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+            HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, SetWindowsHookExW,
+            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         },
     },
 };
@@ -53,6 +63,7 @@ pub fn set_star_play(waiting: bool) {
 /// The volume keys change the volume through the shell (see the top).
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
+static TRACE_ARROW_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 /// Workspace (1-based) asked for with Win+digit, switched to once Windows
 /// key is released (switching sends Ctrl+Win+arrows, which must not mix
@@ -112,7 +123,151 @@ fn taskbar_in_front() -> bool {
     name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd"
 }
 
+fn key_trace_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| env::var("NORBANNER_KEY_TRACE").is_ok_and(|value| value == "1"))
+}
+
+fn is_trace_key(vk: u16) -> bool {
+    matches!(vk, 0x5B | 0x5C | 0x25..=0x28 | 0x10..=0x12 | 0xA0..=0xA5)
+}
+
+/// Captures the foreground window and its monitor work area. Called only
+/// when key tracing is explicitly enabled.
+fn foreground_snapshot() -> String {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return "foreground=none".to_string();
+    }
+
+    let mut class = [0u16; 128];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    let mut title = [0u16; 512];
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
+    let mut rect = RECT::default();
+    let rect_text = if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+        format!("{},{},{},{}", rect.left, rect.top, rect.right, rect.bottom)
+    } else {
+        "unavailable".to_string()
+    };
+
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let work_text = if monitor.is_invalid() {
+        "unavailable".to_string()
+    } else {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            format!(
+                "{},{},{},{}",
+                info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom
+            )
+        } else {
+            "unavailable".to_string()
+        }
+    };
+
+    format!(
+        "hwnd={} class={:?} title={:?} rect={} work={}",
+        hwnd.0 as isize,
+        String::from_utf16_lossy(&class[..class_len]),
+        String::from_utf16_lossy(&title[..title_len]),
+        rect_text,
+        work_text
+    )
+}
+
+/// Tracing wraps the real callback so timing and decisions include every
+/// early-return path without changing the hook's input handling.
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if !key_trace_enabled() {
+        // SAFETY: Tracing is disabled; use the original callback directly.
+        return unsafe { keyboard_inner(code, wparam, lparam).0 };
+    }
+    let started = std::time::Instant::now();
+    let trace = if code == HC_ACTION as i32 {
+        // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
+        let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let vk = info.vkCode as u16;
+        is_trace_key(vk).then(|| {
+            let message = wparam.0 as u32;
+            let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+            let win_before = WIN_DOWN.load(Ordering::Relaxed);
+            let async_key = unsafe { GetAsyncKeyState(i32::from(vk)) };
+            let async_left = unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) };
+            let async_right = unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) };
+            let arrow_with_win =
+                matches!(vk, 0x25..=0x28) && (win_before || async_left < 0 || async_right < 0);
+            let snapshot = if matches!(vk, 0x25..=0x28) && up {
+                TRACE_ARROW_DOWN.store(false, Ordering::Relaxed);
+                None
+            } else if arrow_with_win && down && !TRACE_ARROW_DOWN.swap(true, Ordering::Relaxed) {
+                Some(foreground_snapshot())
+            } else {
+                None
+            };
+            (
+                vk,
+                info.flags.0,
+                down,
+                up,
+                win_before,
+                async_key,
+                async_left,
+                async_right,
+                snapshot,
+            )
+        })
+    } else {
+        None
+    };
+
+    // SAFETY: The original callback owns the hook event and handles all
+    // existing shortcut behavior unchanged.
+    let (result, swallowed) = unsafe { keyboard_inner(code, wparam, lparam) };
+
+    if let Some((vk, flags, down, up, win_before, async_key, async_left, async_right, snapshot)) =
+        trace
+    {
+        let win_after = WIN_DOWN.load(Ordering::Relaxed);
+        let decision = if swallowed { "swallow" } else { "pass" };
+        norbanner_shell::log::line(&format!(
+            "key-trace vk=0x{vk:02X} flags=0x{flags:02X} injected={} extended={} action={} WIN_DOWN={win_before}->{win_after} async_vk=0x{:04X} async_lwin=0x{:04X} async_rwin=0x{:04X} decision={decision} callback_us={}",
+            flags & LLKHF_INJECTED.0 != 0,
+            flags & 0x01 != 0,
+            if down {
+                "down"
+            } else if up {
+                "up"
+            } else {
+                "other"
+            },
+            async_key as u16,
+            async_left as u16,
+            async_right as u16,
+            started.elapsed().as_micros()
+        ));
+        if let Some(before) = snapshot {
+            norbanner_shell::log::line(&format!("key-trace snap-before {before}"));
+            let _ = thread::Builder::new()
+                .name("norbanner-key-trace".into())
+                .spawn(|| {
+                    thread::sleep(Duration::from_millis(300));
+                    norbanner_shell::log::line(&format!(
+                        "key-trace snap-after {}",
+                        foreground_snapshot()
+                    ));
+                });
+        }
+    }
+
+    result
+}
+
+unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT, bool) {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -121,6 +276,19 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         let message = wparam.0 as u32;
         let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+        // Windows owns Win+Arrow (Snap) and Ctrl+Win+Arrow (virtual
+        // desktops). Let those chords pass before any of our shortcut
+        // bookkeeping so they cannot be swallowed by stale hook state.
+        let win_down = WIN_DOWN.load(Ordering::Relaxed)
+            // Recover if another low-level hook consumed the Win key-up before
+            // our hook saw it; otherwise Win+Arrow handling becomes stateful.
+            || unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0 }
+            || unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0 };
+        if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && win_down {
+            WIN_ALONE.store(false, Ordering::Relaxed);
+            // SAFETY: The system chord is forwarded unchanged.
+            return (unsafe { CallNextHookEx(None, code, wparam, lparam) }, false);
+        }
         // Injected ones too: many keyboards' media keys arrive that way
         // (translated by a driver or Windows' HID service, scan code 0).
         // The shell never injects volume keys itself.
@@ -131,13 +299,13 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             if down {
                 events::push(Event::VolumeKey(step));
             }
-            return LRESULT(1);
+            return (LRESULT(1), true);
         }
         if !injected && STAR_PLAY.load(Ordering::Relaxed) && (vk == VK_RETURN || vk == VK_SPACE) {
             if down {
                 events::push(Event::Service(crate::app::WM_STAR_PLAY));
             }
-            return LRESULT(1);
+            return (LRESULT(1), true);
         }
         if !injected {
             // Enter and Space never reach the hidden taskbar (see the top).
@@ -146,7 +314,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 && !WIN_DOWN.load(Ordering::Relaxed)
                 && taskbar_in_front()
             {
-                return LRESULT(1);
+                return (LRESULT(1), true);
             }
             let is_win = vk == VK_LWIN || vk == VK_RWIN;
             if is_win && down {
@@ -173,11 +341,11 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 if WIN_DOWN.load(Ordering::Relaxed) && (0x31..=0x39).contains(&vk.0) {
                     PENDING_WORKSPACE.store(usize::from(vk.0 - 0x30), Ordering::Relaxed);
                     SWALLOWED.store(vk.0, Ordering::Relaxed);
-                    return LRESULT(1);
+                    return (LRESULT(1), true);
                 }
             } else if up && vk.0 != 0 && SWALLOWED.load(Ordering::Relaxed) == vk.0 {
                 SWALLOWED.store(0, Ordering::Relaxed);
-                return LRESULT(1);
+                return (LRESULT(1), true);
             }
             if up && (vk == VK_CAPITAL || vk == VK_NUMLOCK) {
                 events::push(Event::Service(crate::app::WM_LOCK_KEYS));
@@ -185,7 +353,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         }
     }
     // SAFETY: Passes the event on unchanged.
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    (unsafe { CallNextHookEx(None, code, wparam, lparam) }, false)
 }
 
 /// Parses `ctrl+alt+end` style shortcuts.
@@ -206,6 +374,10 @@ fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "insert" | "ins" => key = Some(0x2D),
             "escape" | "esc" => key = Some(0x1B),
             "tab" => key = Some(0x09),
+            "left" => key = Some(VK_LEFT.0 as u32),
+            "right" => key = Some(VK_RIGHT.0 as u32),
+            "up" => key = Some(VK_UP.0 as u32),
+            "down" => key = Some(VK_DOWN.0 as u32),
             f if f.len() >= 2
                 && f.starts_with('f')
                 && f[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) =>
@@ -222,6 +394,16 @@ fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
         }
     }
     key.map(|key| (modifiers, key))
+}
+
+/// Windows' own window and desktop navigation must not be claimed by a
+/// user-configured Norbanner shortcut.
+fn is_windows_navigation(modifiers: HOT_KEY_MODIFIERS, key: u32) -> bool {
+    modifiers.0 & MOD_WIN.0 != 0
+        && matches!(
+            VIRTUAL_KEY(key as u16),
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN
+        )
 }
 
 impl Hooks {
@@ -254,6 +436,11 @@ impl Hooks {
                 continue;
             }
             match parse(spec) {
+                Some((modifiers, key)) if is_windows_navigation(modifiers, key) => {
+                    norbanner_shell::log::line(&format!(
+                        "shortcut `{spec}` is reserved for Windows window and desktop navigation"
+                    ));
+                }
                 // SAFETY: Registers a hotkey for this window.
                 Some((modifiers, key)) => unsafe {
                     if RegisterHotKey(Some(self.hwnd), id, modifiers, key).is_ok() {
@@ -299,5 +486,32 @@ mod tests {
             Some((MOD_NOREPEAT | MOD_CONTROL, u32::from(b'X')))
         );
         assert_eq!(parse("ctrl+banana"), None);
+    }
+
+    #[test]
+    fn key_trace_filter_covers_modifiers_and_navigation_keys_only() {
+        for key in [
+            0x5B, 0x5C, 0x25, 0x26, 0x27, 0x28, 0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4,
+            0xA5,
+        ] {
+            assert!(is_trace_key(key), "missing trace key 0x{key:02X}");
+        }
+        for key in [0x31, 0x41, 0x5A, 0x2D, 0x70] {
+            assert!(!is_trace_key(key), "unexpected trace key 0x{key:02X}");
+        }
+    }
+
+    #[test]
+    fn keeps_windows_arrow_chords_for_windows() {
+        for key in ["left", "right", "up", "down"] {
+            let Some(chord) = parse(&format!("win+{key}")) else {
+                panic!("known Windows navigation chord should parse: win+{key}");
+            };
+            assert!(is_windows_navigation(chord.0, chord.1));
+        }
+        let Some(plain) = parse("ctrl+alt+end") else {
+            panic!("known shortcut should parse: ctrl+alt+end");
+        };
+        assert!(!is_windows_navigation(plain.0, plain.1));
     }
 }
