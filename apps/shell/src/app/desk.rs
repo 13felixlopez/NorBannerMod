@@ -773,7 +773,22 @@ impl App {
                     .find(|h| h.rect.contains(x, y))
                     .map(|h| h.rect)
             });
-            if before != after {
+            // Entering or leaving a box redraws it too: an auto-hidden box
+            // expands while the pointer is over it and rolls up when it
+            // leaves.
+            let fence_before = desk.pointer.and_then(|(x, y)| {
+                desk.fences
+                    .iter()
+                    .find(|(_, r)| r.contains(x, y))
+                    .map(|(key, _)| key.clone())
+            });
+            let fence_after = logical.and_then(|(x, y)| {
+                desk.fences
+                    .iter()
+                    .find(|(_, r)| r.contains(x, y))
+                    .map(|(key, _)| key.clone())
+            });
+            if before != after || fence_before != fence_after {
                 desk.dirty = true;
             }
             desk.pointer = logical;
@@ -817,6 +832,21 @@ impl App {
 
     pub(super) fn desk_mouse_move(&mut self, i: usize, x: i32, y: i32) {
         let (lx, ly) = self.desks[i].to_logical(x, y);
+        let fence_before = self.desks[i].pointer.and_then(|(px, py)| {
+            self.desks[i]
+                .fences
+                .iter()
+                .find(|(_, r)| r.contains(px, py))
+                .map(|(key, _)| key.clone())
+        });
+        let fence_after = self.desks[i]
+            .fences
+            .iter()
+            .find(|(_, r)| r.contains(lx, ly))
+            .map(|(key, _)| key.clone());
+        if fence_before != fence_after {
+            self.desks[i].dirty = true;
+        }
         self.desks[i].pointer = Some((lx, ly));
         if self.drag_band(i, (lx, ly)) || self.drag_fence(i, (lx, ly)) {
             return;

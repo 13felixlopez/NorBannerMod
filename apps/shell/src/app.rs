@@ -4936,10 +4936,11 @@ impl App {
         {
             self.bluetooth_work(|| None, false);
         }
-        // The bar's weather item looks the weather up on its own (the
-        // location lookup and Open-Meteo see this machine's address, so only
-        // when the item is switched on).
-        if self.bar_shows_weather() && self.weather_stale() {
+        // The weather summary in the open dashboard, and the bar's weather
+        // item, look the weather up on their own (the location lookup and
+        // Open-Meteo see this machine's address).
+        let dashboard_shown = self.screens.iter().any(|s| s.dashboard.wanted);
+        if (dashboard_shown || self.bar_shows_weather()) && self.weather_stale() {
             self.weather_work();
         }
         let clock = Clock::now();
@@ -5121,6 +5122,11 @@ impl App {
                     }
                 } else if inside != screen.dashboard.wanted {
                     screen.dashboard.set(inside, scale, now);
+                    if !inside {
+                        screen
+                            .dash_state
+                            .select(crate::modules::dashboard::Page::Dashboard, now);
+                    }
                     screen.dirty = true;
                     if inside {
                         self.state.usage = self.sampler.sample();

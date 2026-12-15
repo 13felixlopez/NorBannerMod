@@ -382,6 +382,62 @@ pub fn page(ui: &mut Ui, area: Rect) {
     }
 }
 
+/// The compact weather card at the top of the dashboard: the place, the
+/// conditions now and the temperature. A click opens the full weather page.
+pub fn summary(ui: &mut Ui, rect: Rect) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    ui.card(rect, t.rounding.large);
+    ui.button(rect, t.rounding.large, pal.on_surface, Action::OpenWeather);
+    let area = rect.inset_xy(t.padding.large, t.padding.small);
+    let view = &ui.state.weather;
+    let Some(report) = view.report.clone() else {
+        let message = if view.loading {
+            word("weather_loading").to_string()
+        } else if view.error.is_some() {
+            word("weather_retry").to_string()
+        } else {
+            word("tab_weather").to_string()
+        };
+        ui.p.text(
+            &message,
+            area,
+            TextStyle::new(t.font.small).weight(600.0).center(),
+            pal.on_surface_variant,
+        );
+        return;
+    };
+    let fahrenheit = ui.config.services.use_fahrenheit;
+    let (kind, is_day) = now_of(&report);
+    let name_h = t.font.small * 1.5;
+    ui.p.text(
+        &report.location,
+        Rect::new(area.x, area.y, area.w, name_h),
+        TextStyle::new(t.font.small).weight(600.0),
+        pal.on_surface_variant,
+    );
+    let body = Rect::new(area.x, area.y + name_h, area.w, area.h - name_h);
+    let side = (body.h * 0.82).min(body.w * 0.34);
+    let icon = Rect::new(body.x, body.y + (body.h - side) / 2.0, side, side);
+    condition(ui, icon, kind, is_day);
+    let text_x = icon.right() + t.spacing.small;
+    let text_w = (area.right() - text_x).max(0.0);
+    let temp_style = TextStyle::new(t.font.large * 1.25).weight(700.0);
+    let temp_h = temp_style.size * 1.15;
+    ui.p.text(
+        &temp(fahrenheit, report.temperature),
+        Rect::new(text_x, body.y, text_w, temp_h),
+        temp_style,
+        pal.primary,
+    );
+    ui.p.text(
+        word(crate::weather::label_key(kind)),
+        Rect::new(text_x, body.y + temp_h, text_w, body.h - temp_h),
+        TextStyle::new(t.font.small),
+        pal.on_surface_variant,
+    );
+}
+
 /// The text a bar's weather item shows: the temperature, if known.
 pub fn chip_text(ui: &Ui) -> Option<String> {
     let report = ui.state.weather.report.as_ref()?;

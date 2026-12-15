@@ -39,6 +39,12 @@ export interface Config {
     startupAnimation: boolean;
     shutdownAnimation: boolean;
     neonFrame?: boolean;
+    /** Neon wave speed, tube width, glow reach, beat expansion and brightness. */
+    neonSpeed?: number;
+    neonWidth?: number;
+    neonHeight?: number;
+    neonExpand?: number;
+    neonIntensity?: number;
     performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };

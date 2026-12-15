@@ -290,7 +290,9 @@ impl App {
                 glyph: g.group.glyph(),
                 key: g.group.key(),
                 count: g.members.len(),
-                collapsed: g.setting.collapsed,
+                // The arrow follows what is drawn: a box auto-hidden and
+                // rolled up shows the "expand" chevron too.
+                collapsed: g.rolled,
                 background: g.setting.background.clone(),
                 locked: g.setting.locked,
                 auto_hide: g.setting.auto_hide,

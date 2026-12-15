@@ -30,13 +30,14 @@ Caelestia's design, not its code.
   power button. Battery opens a popout with charge, charging and Energy Saver
   state. Scroll on the bar to switch desktops, change the volume (top half)
   or brightness (bottom half).
-- **Dashboard** (hover the top edge): you and your uptime, a large clock, the
-  month, CPU/memory/disk meters and what is playing, with controls and a
-  progress arc around the cover. The **Weather** tab opens a
-  full-size animated page: conditions now, feels-like, humidity, wind, chance
-  of rain, sunrise and sunset, the next hours and a seven-day forecast. The
-  bar can also show the temperature (Settings → Bar → Items → Weather); a
-  click on it opens that page.
+- **Dashboard** (hover the top edge): everything in one view — you and your
+  uptime, the weather now (its summary opens the full forecast with a click),
+  a large clock, the month, CPU/memory/disk meters, what is playing with
+  controls and a progress arc around the cover. The full weather view has
+  animated conditions, temperature, feels-like, humidity, wind, chance of
+  rain, sunrise and sunset, the next hours and a seven-day forecast. The bar
+  can also show the temperature (Settings → Bar → Items → Weather); a click
+  on it opens that view.
 - **Launcher** (tap the Windows key, or click the logo): fuzzy search over the
   Start menu's apps with their icons; type `>` for commands — calculator,
   wallpaper switcher, colour scheme variant, light/dark, lock, sign out,
@@ -78,8 +79,15 @@ front of the wallpaper. Turn it on in Settings → Panels → *Desktop*.
   Windows' own commands (Open with, Send to, Git, Properties…), for one item or
   many.
 - **Categories.** Optional boxes that sort the icons by kind (apps, folders,
-  documents, images…) and move and resize like widgets; or keep a free
-  layout and sort by name or kind.
+  documents, images…) and can be moved and resized from their corner; or keep
+  a free layout and sort by name or kind. Big boxes stop at the screen and
+  scroll their rows with the wheel; each box's menu can lock it in place,
+  make it roll up to its title until hovered, or pick its surface (glass,
+  liquid, frosted, dark, solid, none).
+- **Glass and colours from the screen.** With *Sample the screen for colours*
+  on (Settings → Panels → Desktop), the glass lens and theme colours follow
+  what is actually on screen—including Wallpaper Engine—and sampling pauses
+  while a full-screen app is in front.
 - **Widgets.** Clock (digital, analog, stacked), music (crystal, wave,
   vinyl, poster, pill, with shuffle, repeat and the cover's colours),
   lyrics, calendar, notes, system meters and your Claude Code usage (read
@@ -90,13 +98,17 @@ front of the wallpaper. Turn it on in Settings → Panels → *Desktop*.
   neon, typewriter, lines).
 - **An editor.** Click *Edit desktop* and each widget gets an inspector:
   style, colour (the theme's or your own), background (glass, liquid glass,
-  solid or none), 3D tilt shown live, font (including the ones you install),
-  parts to show, original size, remove.
+  solid or none), 3D tilt shown live, font (picked from every installed
+  family, with a live preview in Settings), parts to show, original size,
+  remove.
 - **Readable everywhere.** Widgets over the bare wallpaper pick light or dark
   text from what is behind them.
 - **Desktop themes.** Seven presets in Settings (Minimal, Neon, Editorial,
   Zen, Retro, Cyber, Studio) that lay out and style the widgets in one click.
   Folders can take the theme's colours.
+- **Settings.** A modern window with quick actions and a Ctrl+K search that
+  jumps straight to any option, neon-frame controls (rhythm, width, height,
+  beat expansion, brightness) and a dedicated Performance page.
 
 ## Screenshots
 
@@ -183,9 +195,9 @@ network request paths:
   [Unison](https://betterlyrics.org) and
   [Better Lyrics API](https://github.com/better-lyrics/api).
 - The weather panel makes an IP-based location request to `ipapi.co` and
-  asks Open-Meteo for the current conditions and forecast. It runs only
-  when you open the Weather tab, or while the bar's weather item (off by
-  default) is switched on.
+  asks Open-Meteo for the current conditions and forecast. It runs while the
+  dashboard (which shows the weather summary) or the bar's weather item (off
+  by default) is open.
 
 ## Credits
 
