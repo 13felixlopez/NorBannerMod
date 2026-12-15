@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -393,6 +393,7 @@ export function App() {
     { section: "panels", label: t.mixer, hint: t.mixerHint, target: "osd", keywords: "mixer mezclador volumen apps" },
     { section: "panels", label: t.session, hint: t.sessionHint, target: "session", keywords: "session sesion power apagar" },
     { section: "panels", label: t.editDesktop, target: "desktop", keywords: "edit desktop editar escritorio" },
+    { section: "panels", label: t.iconSize, target: "desktop", keywords: "desktop icon size tamaño iconos escritorio" },
     { section: "panels", label: t.themedFolders, target: "desktop", keywords: "themed folders carpetas tema" },
     { section: "panels", label: t.desktopSampleScreen, target: "desktop", keywords: "sample screen colours colores pantalla" },
     { section: "panels", label: t.hoverEffect, target: "desktop", keywords: "hover effect efecto pasar raton" },
@@ -662,6 +663,23 @@ export function App() {
           <Toggle label={t.desktop} checked={config.desktop?.enabled ?? true}
             onChange={(enabled) => change({ desktop: { enabled } })} />
         </Row>
+        <SubRow open={config.desktop?.enabled ?? true} label={t.iconSize} hint={t.iconSizeHint}>
+          <Select<DesktopIconSize> label={t.iconSize}
+            value={config.desktop?.iconSize ?? "medium"}
+            options={DESKTOP_ICON_SIZES.map((value) => ({
+              value,
+              label: value === "small" ? t.iconSizeSmall
+                : value === "large" ? t.iconSizeLarge
+                  : value === "custom" ? t.iconSizeCustom : t.iconSizeMedium,
+            }))}
+            onChange={(iconSize) => change({ desktop: { iconSize } })} />
+        </SubRow>
+        <SubRow open={(config.desktop?.enabled ?? true) && config.desktop?.iconSize === "custom"}
+          label={t.iconSizeCustom}>
+          <Slider label={t.iconSizeCustom} min={16} max={64}
+            value={config.desktop?.customIconSize ?? 46}
+            onChange={(customIconSize) => change({ desktop: { customIconSize } })} />
+        </SubRow>
         <SubRow open={config.desktop?.enabled ?? true} label={t.editDesktop}>
           <button type="button" className="tonal-button" onClick={() => void editDesktop()}>{t.editDesktop}</button>
         </SubRow>

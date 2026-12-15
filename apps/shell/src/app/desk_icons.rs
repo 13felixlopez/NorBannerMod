@@ -15,7 +15,7 @@ use crate::{
     menu::Entry,
     modules::{
         categories::{DESK_GROUPS, DeskGroup, desk_group},
-        widgets::{self, CELL, DeskIcon, Fence},
+        widgets::{self, DeskIcon, Fence},
     },
     strings::word,
 };
@@ -77,8 +77,9 @@ impl App {
             return self.fence_layout(desk, &selected);
         }
         let work = self.icon_area(desk);
-        let cols = (work.w / CELL.0).floor().max(1.0) as u32;
-        let rows = (work.h / CELL.1).floor().max(1.0) as u32;
+        let cell_size = widgets::icon_cell(self.config.desktop.icon_size_px());
+        let cols = (work.w / cell_size.0).floor().max(1.0) as u32;
+        let rows = (work.h / cell_size.1).floor().max(1.0) as u32;
         let blocked = self.widget_cells(desk, work, cols, rows);
         let saved: Vec<Option<(u32, u32)>> = self
             .desk_items
@@ -101,7 +102,7 @@ impl App {
                 Some(DeskIcon {
                     id: item.id.clone(),
                     name: item.name.clone(),
-                    rect: cell_rect(work, c, r),
+                    rect: cell_rect(work, cell_size, c, r),
                     selected: selected(&item.id),
                     folder: item.kind == desktop_items::Kind::Folder,
                 })
@@ -118,6 +119,12 @@ impl App {
         selected: &dyn Fn(&str) -> bool,
     ) -> (Vec<DeskIcon>, Vec<Fence>) {
         let work = self.icon_area(desk);
+        let size = self.config.desktop.icon_size_px();
+        let scale = widgets::icon_scale(size);
+        let cell = widgets::icon_cell(size);
+        let fence_head = FENCE_HEAD * scale;
+        let fence_pad = FENCE_PAD * scale;
+        let fence_gap = FENCE_GAP * scale;
         let (bounds, safe) = self.widget_space(desk);
         let mut taken: Vec<Rect> = self
             .config
@@ -166,7 +173,7 @@ impl App {
                     }) as u32
                 };
                 let rows = n.div_ceil(cols as usize) as u32;
-                let w = (cols as f32 * CELL.0 + FENCE_PAD * 2.0).max(150.0);
+                let w = (cols as f32 * cell.0 + fence_pad * 2.0).max(150.0 * scale);
                 // A box that auto-hides rolls up unless the pointer is over
                 // it (its place in the last frame decides that).
                 let hovered = desk.pointer.is_some_and(|(px, py)| {
@@ -177,14 +184,14 @@ impl App {
                 let rolled = setting.collapsed || (setting.auto_hide && !hovered);
                 // A full box stops at the screen and scrolls: the wheel over
                 // it moves its rows.
-                let max_h = (work.h - FENCE_PAD * 2.0).max(FENCE_HEAD + CELL.1);
+                let max_h = (work.h - fence_pad * 2.0).max(fence_head + cell.1);
                 // The user can stop a box at any number of rows (even with
                 // room to spare): 0 fits the content.
                 let shown_rows = if setting.rows > 0 { setting.rows } else { rows };
                 let h = if rolled {
-                    FENCE_HEAD
+                    fence_head
                 } else {
-                    (FENCE_HEAD + shown_rows as f32 * CELL.1 + FENCE_PAD).min(max_h)
+                    (fence_head + shown_rows as f32 * cell.1 + fence_pad).min(max_h)
                 };
                 Some(Group {
                     group,
@@ -214,7 +221,7 @@ impl App {
             rects[n] = Some(rect);
         }
         // The others flow down and across the screen around everything.
-        let (mut x, mut y, mut column_w) = (work.x + FENCE_PAD, work.y + FENCE_PAD, 0.0_f32);
+        let (mut x, mut y, mut column_w) = (work.x + fence_pad, work.y + fence_pad, 0.0_f32);
         for (n, g) in groups.iter().enumerate() {
             if rects[n].is_some() {
                 continue;
@@ -222,9 +229,9 @@ impl App {
             let (w, h) = g.size;
             let mut spot = None;
             for _ in 0..400 {
-                if y + h > work.bottom() - FENCE_PAD && y > work.y + FENCE_PAD {
-                    x += column_w.max(w) + FENCE_GAP;
-                    y = work.y + FENCE_PAD;
+                if y + h > work.bottom() - fence_pad && y > work.y + fence_pad {
+                    x += column_w.max(w) + fence_gap;
+                    y = work.y + fence_pad;
                     column_w = 0.0;
                 }
                 if x + w > work.right() {
@@ -232,14 +239,14 @@ impl App {
                 }
                 let candidate = Rect::new(x, y, w, h);
                 if widgets::overlaps(candidate, &taken) {
-                    y += widgets::GRID * 2.0;
+                    y += widgets::GRID * 2.0 * scale;
                     continue;
                 }
                 spot = Some(candidate);
                 break;
             }
             let rect = spot.unwrap_or_else(|| Rect::new(x.min(work.right() - w), y, w, h));
-            y = rect.bottom() + FENCE_GAP;
+            y = rect.bottom() + fence_gap;
             column_w = column_w.max(w);
             taken.push(rect);
             rects[n] = Some(rect);
@@ -251,11 +258,11 @@ impl App {
             if !g.rolled {
                 let view = Rect::new(
                     rect.x,
-                    rect.y + FENCE_HEAD,
+                    rect.y + fence_head,
                     rect.w,
-                    (rect.h - FENCE_HEAD - FENCE_PAD).max(0.0),
+                    (rect.h - fence_head - fence_pad).max(0.0),
                 );
-                let content = g.members.len().div_ceil(g.cols as usize) as f32 * CELL.1;
+                let content = g.members.len().div_ceil(g.cols as usize) as f32 * cell.1;
                 let offset = self
                     .fence_scroll
                     .get(g.group.key())
@@ -265,10 +272,10 @@ impl App {
                 for (k, item) in g.members.iter().enumerate() {
                     let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
                     let icon = Rect::new(
-                        rect.x + FENCE_PAD + c as f32 * CELL.0,
-                        rect.y + FENCE_HEAD + r as f32 * CELL.1 - offset,
-                        CELL.0,
-                        CELL.1,
+                        rect.x + fence_pad + c as f32 * cell.0,
+                        rect.y + fence_head + r as f32 * cell.1 - offset,
+                        cell.0,
+                        cell.1,
                     );
                     // Only rows fully inside the box are drawn (and
                     // clickable): a half row would stick out of it.
@@ -304,21 +311,23 @@ impl App {
     /// A press on a box's title: gets ready to move it (or, on its arrow,
     /// folds it).
     pub(super) fn press_fence(&mut self, i: usize, at: (f32, f32)) -> bool {
+        let scale = widgets::icon_scale(self.config.desktop.icon_size_px());
+        let fence_head = FENCE_HEAD * scale;
         let Some((key, rect)) = self.desks[i]
             .fences
             .iter()
             .find(|(_, r)| {
                 r.contains(at.0, at.1)
-                    && (at.1 < r.y + FENCE_HEAD
-                        || (at.0 > r.right() - 22.0 && at.1 > r.bottom() - 22.0))
+                    && (at.1 < r.y + fence_head
+                        || (at.0 > r.right() - 22.0 * scale && at.1 > r.bottom() - 22.0 * scale))
             })
             .cloned()
         else {
             return false;
         };
         // The corner sizes it; the arrow of the title folds it.
-        let resize = at.0 > rect.right() - 22.0 && at.1 > rect.bottom() - 22.0;
-        if !resize && at.1 < rect.y + FENCE_HEAD && at.0 > rect.right() - 30.0 {
+        let resize = at.0 > rect.right() - 22.0 * scale && at.1 > rect.bottom() - 22.0 * scale;
+        if !resize && at.1 < rect.y + fence_head && at.0 > rect.right() - 30.0 * scale {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
             return true;
         }
@@ -334,7 +343,7 @@ impl App {
             return true;
         }
         // The bottom-right corner sizes it.
-        let resize = at.0 > rect.right() - 22.0 && at.1 > rect.bottom() - 22.0;
+        let resize = at.0 > rect.right() - 22.0 * scale && at.1 > rect.bottom() - 22.0 * scale;
         self.desk_fence_drag = Some(FenceDrag {
             key,
             layer: i,
@@ -348,6 +357,10 @@ impl App {
 
     /// Moves a box being dragged.
     pub(super) fn drag_fence(&mut self, i: usize, at: (f32, f32)) -> bool {
+        let scale = widgets::icon_scale(self.config.desktop.icon_size_px());
+        let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
+        let fence_head = FENCE_HEAD * scale;
+        let fence_pad = FENCE_PAD * scale;
         let Some(drag) = self.desk_fence_drag.as_mut().filter(|d| d.layer == i) else {
             return false;
         };
@@ -359,10 +372,10 @@ impl App {
         let drag = drag.clone();
         if drag.resize {
             // Columns and rows from where the corner is dragged.
-            let cols = (((at.0 - drag.start.x) - FENCE_PAD * 2.0) / widgets::CELL.0)
+            let cols = (((at.0 - drag.start.x) - fence_pad * 2.0) / cell.0)
                 .round()
                 .clamp(1.0, 16.0) as u32;
-            let rows = ((at.1 - drag.start.y - FENCE_HEAD - FENCE_PAD) / widgets::CELL.1)
+            let rows = ((at.1 - drag.start.y - fence_head - fence_pad) / cell.1)
                 .round()
                 .max(1.0) as u32;
             let setting = self.config.desktop.fences.entry(drag.key).or_default();
@@ -437,8 +450,9 @@ impl App {
             return (Vec::new(), Vec::new(), fence, fade);
         }
         let work = self.icon_area(&self.desks[i]);
-        let cols = (work.w / CELL.0).floor().max(1.0) as u32;
-        let rows = (work.h / CELL.1).floor().max(1.0) as u32;
+        let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
+        let cols = (work.w / cell.0).floor().max(1.0) as u32;
+        let rows = (work.h / cell.1).floor().max(1.0) as u32;
         let mut free: Vec<bool> = self
             .widget_cells(&self.desks[i], work, cols, rows)
             .iter()
@@ -446,8 +460,8 @@ impl App {
             .collect();
         let cell_of = |r: &Rect| {
             (
-                ((r.x - work.x) / CELL.0).round().max(0.0) as i64,
-                ((r.y - work.y) / CELL.1).round().max(0.0) as i64,
+                ((r.x - work.x) / cell.0).round().max(0.0) as i64,
+                ((r.y - work.y) / cell.1).round().max(0.0) as i64,
             )
         };
         let icons = &self.desks[i].icons;
@@ -459,7 +473,7 @@ impl App {
         }
         let slots = (0..cols * rows)
             .filter(|&n| free[n as usize])
-            .map(|n| cell_rect(work, n / rows, n % rows))
+            .map(|n| cell_rect(work, cell, n / rows, n % rows))
             .collect();
         let anchor = icons
             .iter()
@@ -468,8 +482,8 @@ impl App {
         let mut targets = Vec::new();
         if let Some(anchor) = anchor {
             let at = (
-                (((pointer.0 - work.x) / CELL.0).floor() as i64).clamp(0, i64::from(cols) - 1),
-                (((pointer.1 - work.y) / CELL.1).floor() as i64).clamp(0, i64::from(rows) - 1),
+                (((pointer.0 - work.x) / cell.0).floor() as i64).clamp(0, i64::from(cols) - 1),
+                (((pointer.1 - work.y) / cell.1).floor() as i64).clamp(0, i64::from(rows) - 1),
             );
             let delta = (at.0 - anchor.0, at.1 - anchor.1);
             for (id, r) in icons {
@@ -477,7 +491,7 @@ impl App {
                     let (c, row) = cell_of(r);
                     let c = (c + delta.0).clamp(0, i64::from(cols) - 1) as u32;
                     let row = (row + delta.1).clamp(0, i64::from(rows) - 1) as u32;
-                    targets.push(cell_rect(work, c, row));
+                    targets.push(cell_rect(work, cell, c, row));
                 }
             }
         }
@@ -687,12 +701,13 @@ impl App {
             return;
         }
         let work = self.icon_area(&self.desks[i]);
-        let cols = (work.w / CELL.0).floor().max(1.0) as u32;
-        let rows = (work.h / CELL.1).floor().max(1.0) as u32;
+        let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
+        let cols = (work.w / cell.0).floor().max(1.0) as u32;
+        let rows = (work.h / cell.1).floor().max(1.0) as u32;
         let cell_of = |r: &Rect| {
             (
-                ((r.x - work.x) / CELL.0).round().max(0.0) as i64,
-                ((r.y - work.y) / CELL.1).round().max(0.0) as i64,
+                ((r.x - work.x) / cell.0).round().max(0.0) as i64,
+                ((r.y - work.y) / cell.1).round().max(0.0) as i64,
             )
         };
         let current: Vec<(String, Rect)> = self.desks[i].icons.clone();
@@ -704,8 +719,8 @@ impl App {
             return;
         };
         let target = (
-            (((at.0 - work.x) / CELL.0).floor() as i64).clamp(0, i64::from(cols) - 1),
-            (((at.1 - work.y) / CELL.1).floor() as i64).clamp(0, i64::from(rows) - 1),
+            (((at.0 - work.x) / cell.0).floor() as i64).clamp(0, i64::from(cols) - 1),
+            (((at.1 - work.y) / cell.1).floor() as i64).clamp(0, i64::from(rows) - 1),
         );
         let delta = (target.0 - anchor.0, target.1 - anchor.1);
         // What stays put holds its cell; widgets hold theirs.
@@ -806,8 +821,9 @@ impl App {
             return;
         };
         let work = self.icon_area(&self.desks[main]);
-        let cols = (work.w / CELL.0).floor().max(1.0) as u32;
-        let rows = (work.h / CELL.1).floor().max(1.0) as u32;
+        let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
+        let cols = (work.w / cell.0).floor().max(1.0) as u32;
+        let rows = (work.h / cell.1).floor().max(1.0) as u32;
         let blocked = self.widget_cells(&self.desks[main], work, cols, rows);
         let cells = widgets::place_icons(cols, rows, &blocked, &vec![None; order.len()]);
         self.config.desktop.icon_cells.clear();
@@ -929,12 +945,12 @@ impl App {
     }
 }
 
-fn cell_rect(work: Rect, c: u32, r: u32) -> Rect {
+fn cell_rect(work: Rect, cell: (f32, f32), c: u32, r: u32) -> Rect {
     Rect::new(
-        work.x + c as f32 * CELL.0,
-        work.y + r as f32 * CELL.1,
-        CELL.0,
-        CELL.1,
+        work.x + c as f32 * cell.0,
+        work.y + r as f32 * cell.1,
+        cell.0,
+        cell.1,
     )
 }
 

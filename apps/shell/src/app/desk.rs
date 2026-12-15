@@ -20,7 +20,7 @@ use crate::{
     actions::{Action, Desk},
     desktop::{DesktopLayer, Drag, Grab},
     menu::Entry,
-    modules::widgets::{self, CELL, DeskIcon, DeskView, GRID},
+    modules::widgets::{self, DeskIcon, DeskView, GRID},
     strings::{self, word},
     tokens::Tokens,
     ui::{HitKind, Ui},
@@ -220,11 +220,12 @@ impl App {
                 let desk = &self.desks[main];
                 let work = desk.work_area();
                 let s = desk.scale;
+                let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
                 for (id, x, y) in layout {
                     let lx = *x as f32 / s - work.x;
                     let ly = *y as f32 / s - work.y;
-                    let col = (lx / CELL.0).round().max(0.0) as u32;
-                    let row = (ly / CELL.1).round().max(0.0) as u32;
+                    let col = (lx / cell.0).round().max(0.0) as u32;
+                    let row = (ly / cell.1).round().max(0.0) as u32;
                     self.config
                         .desktop
                         .icon_cells
@@ -278,7 +279,13 @@ impl App {
             .filter(|w| w.screen == 0)
             .map(|w| widgets::rect_of(w, bounds, safe))
             .collect();
-        widgets::blocked_cells((work.x, work.y), cols, rows, &rects)
+        widgets::blocked_cells(
+            (work.x, work.y),
+            cols,
+            rows,
+            &rects,
+            widgets::icon_cell(self.config.desktop.icon_size_px()),
+        )
     }
 
     pub(super) fn save_icon_cells(&mut self) {
@@ -1059,7 +1066,7 @@ impl App {
             return;
         };
         // A notch of the wheel moves a row; the layout clamps the rest.
-        let step = -delta as f32 / 120.0 * widgets::CELL.1;
+        let step = -delta as f32 / 120.0 * widgets::icon_cell(self.config.desktop.icon_size_px()).1;
         let offset = self.fence_scroll.entry(key).or_insert(0.0);
         *offset = (*offset + step).max(0.0);
         self.desks[i].dirty = true;
