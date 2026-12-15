@@ -123,7 +123,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .page::before {
   content: "";
   position: sticky; top: 0; z-index: 1; flex: 0 0 16px;
-  margin-bottom: -16px; pointer-events: none;
+  margin: -24px 0 8px; pointer-events: none;
   background: linear-gradient(to bottom, var(--m3-surface), transparent);
 }
 .error {
