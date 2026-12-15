@@ -43,6 +43,8 @@ pub struct FenceDrag {
     pub from: (f32, f32),
     pub start: Rect,
     pub moved: bool,
+    /// Sizing it from the corner instead of moving it.
+    pub resize: bool,
 }
 
 /// A selection rectangle: its layer, its corners, and what was selected
@@ -176,10 +178,16 @@ impl App {
                 // A full box stops at the screen and scrolls: the wheel over
                 // it moves its rows.
                 let max_h = (work.h - FENCE_PAD * 2.0).max(FENCE_HEAD + CELL.1);
+                // The user can stop a box at a number of rows; 0 fits all.
+                let shown_rows = if setting.rows > 0 {
+                    setting.rows.clamp(1, rows)
+                } else {
+                    rows
+                };
                 let h = if rolled {
                     FENCE_HEAD
                 } else {
-                    (FENCE_HEAD + rows as f32 * CELL.1 + FENCE_PAD).min(max_h)
+                    (FENCE_HEAD + shown_rows as f32 * CELL.1 + FENCE_PAD).min(max_h)
                 };
                 Some(Group {
                     group,
@@ -265,8 +273,9 @@ impl App {
                         CELL.0,
                         CELL.1,
                     );
-                    // Only what the box shows is drawn (and clickable).
-                    if icon.bottom() <= view.y || icon.y >= view.bottom() {
+                    // Only rows fully inside the box are drawn (and
+                    // clickable): a half row would stick out of it.
+                    if icon.y < view.y || icon.bottom() > view.bottom() {
                         continue;
                     }
                     icons.push(DeskIcon {
@@ -296,12 +305,18 @@ impl App {
         let Some((key, rect)) = self.desks[i]
             .fences
             .iter()
-            .find(|(_, r)| r.contains(at.0, at.1) && at.1 < r.y + FENCE_HEAD)
+            .find(|(_, r)| {
+                r.contains(at.0, at.1)
+                    && (at.1 < r.y + FENCE_HEAD
+                        || (at.0 > r.right() - 22.0 && at.1 > r.bottom() - 22.0))
+            })
             .cloned()
         else {
             return false;
         };
-        if at.0 > rect.right() - 30.0 {
+        // The corner sizes it; the arrow of the title folds it.
+        let resize = at.0 > rect.right() - 22.0 && at.1 > rect.bottom() - 22.0;
+        if !resize && at.1 < rect.y + FENCE_HEAD && at.0 > rect.right() - 30.0 {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
             return true;
         }
@@ -316,12 +331,15 @@ impl App {
         {
             return true;
         }
+        // The bottom-right corner sizes it.
+        let resize = at.0 > rect.right() - 22.0 && at.1 > rect.bottom() - 22.0;
         self.desk_fence_drag = Some(FenceDrag {
             key,
             layer: i,
             from: at,
             start: rect,
             moved: false,
+            resize,
         });
         true
     }
@@ -337,6 +355,20 @@ impl App {
         }
         drag.moved = true;
         let drag = drag.clone();
+        if drag.resize {
+            // Columns and rows from where the corner is dragged.
+            let cols = (((at.0 - drag.start.x) - FENCE_PAD * 2.0) / widgets::CELL.0)
+                .round()
+                .clamp(1.0, 8.0) as u32;
+            let rows = ((at.1 - drag.start.y - FENCE_HEAD - FENCE_PAD) / widgets::CELL.1)
+                .round()
+                .max(1.0) as u32;
+            let setting = self.config.desktop.fences.entry(drag.key).or_default();
+            setting.columns = cols;
+            setting.rows = rows;
+            self.desks[i].dirty = true;
+            return true;
+        }
         let bounds = self.desks[i].bounds();
         let snap = |v: f32| (v / widgets::GRID).round() * widgets::GRID;
         let x = snap(drag.start.x + dx).clamp(0.0, (bounds.w - drag.start.w).max(0.0));

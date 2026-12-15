@@ -430,6 +430,19 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect) {
         p.on_surface.with_alpha(0.06),
         p.on_surface.with_alpha(0.0),
     );
+    // The corner sizes it: short diagonal lines, as on a widget.
+    if !fence.collapsed {
+        let ink = p.on_surface.with_alpha(0.4);
+        for step in 0..3 {
+            let off = 5.0 + step as f32 * 5.0;
+            ui.p.line(
+                (r.right() - off, r.bottom() - 4.0),
+                (r.right() - 4.0, r.bottom() - off),
+                1.5,
+                ink,
+            );
+        }
+    }
     let head = Rect::new(r.x + 12.0, r.y + 4.0, r.w - 24.0, 28.0);
     ui.p.icon(
         fence.glyph,
