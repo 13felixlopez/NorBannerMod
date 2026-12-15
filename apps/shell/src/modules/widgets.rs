@@ -49,6 +49,12 @@ pub struct Fence {
     pub count: usize,
     /// Only the title shows.
     pub collapsed: bool,
+    /// `glass`, `liquid`, `solid` or `none`.
+    pub background: String,
+    /// Kept in place: no dragging or sizing.
+    pub locked: bool,
+    /// Rolls up unless hovered.
+    pub auto_hide: bool,
 }
 
 /// What the desktop draws under its widgets: the items, their category
@@ -416,22 +422,30 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect) {
     let p = *ui.pal;
     let r = fence.rect;
     let radius = 18.0;
-    match ui.state.backdrop.clone() {
-        Some((generation, image)) => {
-            let key = state::image_key(&format!("desk-glass:{generation}"));
-            ui.p.image_window(key, &image, bounds, r, radius);
-            ui.p.rect(r, radius, p.surface.with_alpha(0.42));
+    match fence.background.as_str() {
+        "none" => {}
+        "liquid" => liquid_glass(ui, r, radius, bounds),
+        "solid" => ui.p.rect(r, radius, p.surface_container.with_alpha(0.92)),
+        _ => {
+            match ui.state.backdrop.clone() {
+                Some((generation, image)) => {
+                    let key = state::image_key(&format!("desk-glass:{generation}"));
+                    ui.p.image_window(key, &image, bounds, r, radius);
+                    ui.p.rect(r, radius, p.surface.with_alpha(0.42));
+                }
+                None => ui.p.rect(r, radius, p.surface_container.with_alpha(0.7)),
+            }
+            ui.p.rect_vgradient(
+                r,
+                radius,
+                p.on_surface.with_alpha(0.06),
+                p.on_surface.with_alpha(0.0),
+            );
         }
-        None => ui.p.rect(r, radius, p.surface_container.with_alpha(0.7)),
     }
-    ui.p.rect_vgradient(
-        r,
-        radius,
-        p.on_surface.with_alpha(0.06),
-        p.on_surface.with_alpha(0.0),
-    );
-    // The corner sizes it: short diagonal lines, as on a widget.
-    if !fence.collapsed {
+    // The corner sizes it: short diagonal lines, as on a widget. Nothing to
+    // size while it is locked or rolls itself away.
+    if !fence.collapsed && !fence.locked && !fence.auto_hide {
         let ink = p.on_surface.with_alpha(0.4);
         for step in 0..3 {
             let off = 5.0 + step as f32 * 5.0;

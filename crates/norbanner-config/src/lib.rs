@@ -704,6 +704,8 @@ section!(
         locked: bool = false,
         /// Rows of icons shown before it scrolls; 0 fits the content.
         rows: u32 = 0,
+        /// What its surface looks like: `glass`, `liquid`, `solid` or `none`.
+        background: String = "glass".into(),
         /// Rolls up to its title unless the pointer is over it.
         auto_hide: bool = false,
     }

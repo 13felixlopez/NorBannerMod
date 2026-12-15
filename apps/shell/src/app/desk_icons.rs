@@ -294,6 +294,9 @@ impl App {
                 key: g.group.key(),
                 count: g.members.len(),
                 collapsed: g.setting.collapsed,
+                background: g.setting.background.clone(),
+                locked: g.setting.locked,
+                auto_hide: g.setting.auto_hide,
             });
         }
         (icons, fences)
@@ -504,6 +507,21 @@ impl App {
             .collect();
         let entries = vec![
             Entry::SubIcon(word("columns").into(), crate::icons::APPS, columns),
+            Entry::SubIcon(
+                word("background").into(),
+                crate::icons::APPS,
+                ["glass", "liquid", "solid", "none"]
+                    .iter()
+                    .enumerate()
+                    .map(|(n, name)| {
+                        Entry::Check(
+                            920 + n as u32,
+                            word(name).to_string(),
+                            setting.background == *name,
+                        )
+                    })
+                    .collect(),
+            ),
             Entry::Icon(
                 910,
                 word(if setting.collapsed {
@@ -551,6 +569,9 @@ impl App {
             }),
             912 => self.edit_fence(key, |f| f.locked = !f.locked),
             913 => self.edit_fence(key, |f| f.auto_hide = !f.auto_hide),
+            n @ 920..=923 => self.edit_fence(key, |f| {
+                f.background = ["glass", "liquid", "solid", "none"][(n - 920) as usize].to_string();
+            }),
             n => {
                 self.organize(n);
             }
