@@ -223,11 +223,11 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
 
     // SAFETY: The original callback owns the hook event and handles all
     // existing shortcut behavior unchanged.
-    let result = unsafe { keyboard_inner(code, wparam, lparam) };
+    let (result, swallowed) = unsafe { keyboard_inner(code, wparam, lparam) };
 
     if let Some((vk, flags, down, up, win_before, async_left, async_right, snapshot)) = trace {
         let win_after = WIN_DOWN.load(Ordering::Relaxed);
-        let decision = if result.0 == 1 { "swallow" } else { "pass" };
+        let decision = if swallowed { "swallow" } else { "pass" };
         norbanner_shell::log::line(&format!(
             "key-trace vk=0x{vk:02X} flags=0x{flags:02X} injected={} extended={} action={} WIN_DOWN={win_before}->{win_after} async_lwin=0x{:04X} async_rwin=0x{:04X} decision={decision} callback_us={}",
             flags & LLKHF_INJECTED.0 != 0,
@@ -258,7 +258,7 @@ unsafe extern "system" fn keyboard_inner(
     code: i32,
     wparam: WPARAM,
     lparam: LPARAM,
-) -> LRESULT {
+) -> (LRESULT, bool) {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -278,7 +278,7 @@ unsafe extern "system" fn keyboard_inner(
         if matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && win_down {
             WIN_ALONE.store(false, Ordering::Relaxed);
             // SAFETY: The system chord is forwarded unchanged.
-            return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            return (unsafe { CallNextHookEx(None, code, wparam, lparam) }, false);
         }
         // Injected ones too: many keyboards' media keys arrive that way
         // (translated by a driver or Windows' HID service, scan code 0).
@@ -290,7 +290,7 @@ unsafe extern "system" fn keyboard_inner(
             if down {
                 events::push(Event::VolumeKey(step));
             }
-            return LRESULT(1);
+            return (LRESULT(1), true);
         }
         if !injected && STAR_PLAY.load(Ordering::Relaxed) && (vk == VK_RETURN || vk == VK_SPACE) {
             if down {
@@ -305,7 +305,7 @@ unsafe extern "system" fn keyboard_inner(
                 && !WIN_DOWN.load(Ordering::Relaxed)
                 && taskbar_in_front()
             {
-                return LRESULT(1);
+                return (LRESULT(1), true);
             }
             let is_win = vk == VK_LWIN || vk == VK_RWIN;
             if is_win && down {
@@ -344,7 +344,7 @@ unsafe extern "system" fn keyboard_inner(
         }
     }
     // SAFETY: Passes the event on unchanged.
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    (unsafe { CallNextHookEx(None, code, wparam, lparam) }, false)
 }
 
 /// Parses `ctrl+alt+end` style shortcuts.
