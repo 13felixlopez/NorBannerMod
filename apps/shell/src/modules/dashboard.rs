@@ -10,10 +10,6 @@
 //! └──────────────────────────────────────────────────┘
 //! ```
 
-use std::{
-    sync::{Arc, Mutex, OnceLock},
-    time::{Duration, Instant},
-};
 use crate::{
     actions::Action,
     icons,
@@ -23,6 +19,10 @@ use crate::{
     ui::{Ctx, Slider, Ui},
 };
 use norbanner_core::{calendar, geom::Rect};
+use std::{
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -284,12 +284,11 @@ struct Layout {
     calendar_w: f32,
     resources_w: f32,
     media_w: f32,
-    weather_w: f32,
 }
 
 fn layout(ui: &Ctx) -> Layout {
     let t = ui.t;
-   let cell = t.font.normal * 2.2;
+    let cell = t.font.normal * 2.2;
     // Base the compact clock column on the widest abbreviated weekday in
     // the user's locale, so even long native abbreviations fit cleanly.
     static WEEKDAY_ABBREVIATION_CHARS: OnceLock<usize> = OnceLock::new();
@@ -306,16 +305,17 @@ fn layout(ui: &Ctx) -> Layout {
     // meters slim down to make it.
     let front = ui.config.dashboard.media_style != "classic";
     let media = if front {
-        t.dash_media_width * 1.3    } else {
+        t.dash_media_width * 1.3
+    } else {
         t.dash_media_width
     };
     Layout {
-       user_h: theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0,
+        user_h: theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0,
         row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
-        date_w,        calendar_w: cell * 7.0 + t.padding.large * 2.0,
+        date_w,
+        calendar_w: cell * 7.0 + t.padding.large * 2.0,
         resources_w: t.font.normal * 11.0 + t.padding.large * 2.0,
         media_w: media,
-        weather_w: t.dash_media_width * 0.95,
     }
 }
 
@@ -523,7 +523,8 @@ fn tabs(
 }
 
 /// The weather category: a refresh button over the weather page.
-fn weather_tab(ui: &mut Ui, area: Rect) {    let t = *ui.t;
+fn weather_tab(ui: &mut Ui, area: Rect) {
+    let t = *ui.t;
     let pal = *ui.pal;
     let gap = t.spacing.medium;
     let head = t.font.normal * 2.6;
@@ -620,7 +621,7 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
-   let media_x = area.right() - l.media_w;
+    let media_x = area.right() - l.media_w;
     let main_w = media_x - gap - area.x;
     // The reference puts a small weather summary beside the profile instead
     // of stretching one profile card across the whole dashboard.
@@ -636,11 +637,12 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let resources_x = calendar.right() + gap;
     let resources = Rect::new(resources_x, row_y, media_x - gap - resources_x, row_h);
     let media = Rect::new(media_x, area.y, l.media_w, area.h);
-    dashboard_weather(ui, weather);    user_card(ui, user);
+    dashboard_weather(ui, weather);
+    user_card(ui, user);
     super::weather::summary(ui, weather);
     date_card(ui, date);
     calendar_card(ui, calendar, dash);
-   short_resources(ui, resources, dash);
+    short_resources(ui, resources, dash);
     dashboard_media(ui, media);
 }
 
@@ -1132,7 +1134,7 @@ fn short_resources(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let pal = *ui.pal;
     ui.card(rect, t.rounding.large);
     let usage = ui.state.usage;
-    let targets = [
+     let targets = [
         usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
         (usage.memory_total > 0).then_some(usage.memory().clamp(0.0, 1.0)),
         (usage.disk_total > 0).then_some(usage.disk().clamp(0.0, 1.0)),
@@ -2057,7 +2059,8 @@ fn resources_tiles(ui: &mut Ui, rect: Rect, dash: &DashState) {
         if let Some(value) = values[index]
             && value > 0.0
         {
-            ui.p.rect(                Rect::new(
+            ui.p.rect(
+                Rect::new(
                     bar.x,
                     bar.y,
                     (bar.w * value.clamp(0.0, 1.0)).max(bar.h),
@@ -2361,7 +2364,7 @@ mod tests {
     use super::*;
 
     #[test]
-   fn sections_have_unique_stable_ids_and_renderers() {
+    fn sections_have_unique_stable_ids_and_renderers() {
         let ids = Page::ALL.map(|page| page.section().id);
         for (i, id) in ids.iter().enumerate() {
             assert!(!id.is_empty());
@@ -2382,7 +2385,8 @@ mod tests {
     }
 
     #[test]
-    fn category_selection_animates_the_page_change() {        let now = Instant::now();
+    fn category_selection_animates_the_page_change() {
+        let now = Instant::now();
         let mut dash = DashState::default();
 
         dash.select(Page::Weather, now);
