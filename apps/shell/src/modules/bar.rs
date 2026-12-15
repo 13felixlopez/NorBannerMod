@@ -340,7 +340,8 @@ fn music_length(ui: &Ui, vertical: bool) -> f32 {
     if vertical || ui.state.media.is_none() {
         return 0.0;
     }
-    ui.t.bar_inner * 6.2
+    // Room for previous, play/pause and next too.
+    ui.t.bar_inner * 7.6
 }
 
 /// The song playing: its cover (with a little equalizer while it plays),
@@ -418,10 +419,18 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         let x = eq.x + k as f32 * bw * 1.6;
         ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
     }
-    // The words, then play/pause.
-    let button = Rect::new(rect.right() - side, rect.y, side, side);
+    // The words, then previous, play/pause and next.
+    let small = side * 0.78;
+    let next = Rect::new(
+        rect.right() - small - side * 0.12,
+        rect.y + (side - small) / 2.0,
+        small,
+        small,
+    );
+    let button = Rect::new(next.x - side, rect.y, side, side);
+    let previous = Rect::new(button.x - small, next.y, small, small);
     let text_x = eq.right() + side * 0.22;
-    let text_w = (button.x - text_x - 4.0).max(0.0);
+    let text_w = (previous.x - text_x - 4.0).max(0.0);
     let two_lines = rect.h >= 30.0;
     if two_lines {
         let line = rect.h * 0.36;
@@ -446,9 +455,44 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         );
     }
     ui.click(
-        Rect::new(rect.x, rect.y, button.x - rect.x, rect.h),
+        Rect::new(rect.x, rect.y, previous.x - rect.x, rect.h),
         Action::OpenPlayer,
     );
+    // Skipping back and forward, dimmed when the player can't.
+    for (r, glyph, can, control) in [
+        (
+            previous,
+            icons::SKIP_PREVIOUS,
+            track.previous,
+            crate::media::Control::Previous,
+        ),
+        (
+            next,
+            icons::SKIP_NEXT,
+            track.next,
+            crate::media::Control::Next,
+        ),
+    ] {
+        if can && ui.hovered(r) {
+            ui.p.circle(
+                r.center().0,
+                r.center().1,
+                r.w * 0.42,
+                pal.on_surface.with_alpha(0.1),
+            );
+        }
+        ui.p.icon(
+            glyph,
+            r.center().0,
+            r.center().1,
+            r.w * 0.55,
+            1.0,
+            pal.on_surface.with_alpha(if can { 0.9 } else { 0.3 }),
+        );
+        if can {
+            ui.click(r, Action::Media(control));
+        }
+    }
     let button_hovered = ui.hovered(button);
     if button_hovered {
         ui.p.circle(

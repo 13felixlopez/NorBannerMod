@@ -647,6 +647,69 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["PRESS PLAY", "PULSA PLAY", "APPUIE SUR PLAY", "APERTE PLAY"],
     ),
     (
+        "return_windows",
+        [
+            "Back to Windows",
+            "Volver a Windows",
+            "Revenir à Windows",
+            "Voltar ao Windows",
+        ],
+    ),
+    (
+        "return_windows_desc",
+        [
+            "Close Norbanner and bring Windows' taskbar back",
+            "Cierra Norbanner y devuelve la barra de tareas de Windows",
+            "Ferme Norbanner et rend la barre des tâches de Windows",
+            "Fecha o Norbanner e devolve a barra de tarefas do Windows",
+        ],
+    ),
+    (
+        "return_windows_title",
+        [
+            "Back to Windows",
+            "Volver a Windows",
+            "Revenir à Windows",
+            "Voltar ao Windows",
+        ],
+    ),
+    (
+        "return_windows_body",
+        [
+            "Norbanner will close, Windows' taskbar will come back and File Explorer will restart.\n\nYou can open Norbanner again from the Start menu whenever you like. Continue?",
+            "Norbanner se cerrará, volverá la barra de tareas de Windows y se reiniciará el Explorador de archivos.\n\nPuedes volver a abrir Norbanner desde el menú Inicio cuando quieras. ¿Continuar?",
+            "Norbanner va se fermer, la barre des tâches de Windows va revenir et l'Explorateur de fichiers va redémarrer.\n\nVous pourrez rouvrir Norbanner depuis le menu Démarrer quand vous voudrez. Continuer ?",
+            "O Norbanner vai fechar, a barra de tarefas do Windows vai voltar e o Explorador de Arquivos vai reiniciar.\n\nVocê pode abrir o Norbanner de novo pelo menu Iniciar quando quiser. Continuar?",
+        ],
+    ),
+    (
+        "swap_apps_name",
+        [
+            "Swap app icons and name",
+            "Intercambiar iconos y nombre de la app",
+            "Échanger les icônes et le nom de l’app",
+            "Trocar ícones e nome do app",
+        ],
+    ),
+    (
+        "pin_shortcut",
+        [
+            "Pin a shortcut…",
+            "Anclar un acceso directo…",
+            "Épingler un raccourci…",
+            "Fixar um atalho…",
+        ],
+    ),
+    (
+        "pin_shortcut_title",
+        [
+            "Choose a program or shortcut to pin to the bar",
+            "Elige un programa o acceso directo para anclar a la barra",
+            "Choisissez un programme ou un raccourci à épingler",
+            "Escolha um programa ou atalho para fixar na barra",
+        ],
+    ),
+    (
         "star_auto",
         ["STARTING IN", "EMPIEZA EN", "DEBUT DANS", "COMECA EM"],
     ),

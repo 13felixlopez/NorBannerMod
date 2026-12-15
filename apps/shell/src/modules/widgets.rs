@@ -383,11 +383,18 @@ pub fn draw(
         }
     }
     if view.editing {
-        toolbar(ui, bounds, view.screen);
+        toolbar(ui, bounds, safe, view.screen);
         if let Some(focus) = view.focus
             && let Some(widget) = widgets.get(focus).filter(|w| w.screen == view.screen)
         {
-            inspector(ui, bounds, focus, widget, rect_of(widget, bounds, safe));
+            inspector(
+                ui,
+                bounds,
+                safe,
+                focus,
+                widget,
+                rect_of(widget, bounds, safe),
+            );
         }
     }
     placed
@@ -3849,20 +3856,22 @@ fn kind_title(kind: &str) -> (String, char) {
 /// The editor's inspector: everything about the chosen widget, on a glass
 /// panel beside it. The widget itself shows every change live, tilt
 /// included.
-fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect) {
+fn inspector(ui: &mut Ui, bounds: Rect, safe: Rect, index: usize, widget: &Widget, at: Rect) {
     use crate::strings::word;
     let p = *ui.pal;
     let width = 340.0;
     let pad = 18.0;
     let inner_w = width - pad * 2.0;
     // On the side away from the widget.
-    let left = at.center().0 > bounds.center().0;
+    // Inside the part the bar and frame leave free, whichever edge the bar
+    // is on.
+    let left = at.center().0 > safe.center().0;
     let x = if left {
-        bounds.x + 90.0
+        safe.x + 24.0
     } else {
-        bounds.right() - width - 24.0
+        safe.right() - width - 24.0
     };
-    let top = bounds.y + 40.0;
+    let top = safe.y + 24.0;
     // Drawn twice: once to measure (off screen), once for real.
     let mut height = 0.0;
     for pass in 0..2 {
@@ -4099,7 +4108,9 @@ fn inspector(ui: &mut Ui, bounds: Rect, index: usize, widget: &Widget, at: Rect)
 
 /// The bar of buttons that adds widgets and ends editing: liquid glass,
 /// each kind with its icon.
-fn toolbar(ui: &mut Ui, bounds: Rect, screen: u32) {
+/// The editor's toolbar, at the bottom of the part of the screen the bar
+/// and frame leave free (above a bottom bar, not under it).
+fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
     let p = *ui.pal;
     let s = text();
     let kinds: [(&str, char); 8] = [
@@ -4122,8 +4133,8 @@ fn toolbar(ui: &mut Ui, bounds: Rect, screen: u32) {
     let gap = 8.0;
     let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len() as f32 - 1.0) + 20.0;
     let bar = Rect::new(
-        bounds.x + (bounds.w - total) / 2.0,
-        bounds.bottom() - chip_h - 20.0 - 56.0,
+        safe.x + (safe.w - total) / 2.0,
+        safe.bottom() - chip_h - 20.0 - 24.0,
         total,
         chip_h + 20.0,
     );

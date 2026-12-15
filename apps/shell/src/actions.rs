@@ -142,6 +142,9 @@ pub enum Action {
     SetMode(bool),
     CopyText(String),
     Quit,
+    /// Back to Windows as it was: closes Norbanner, gives Windows' taskbar
+    /// back and restarts File Explorer (after asking).
+    ReturnToWindows,
     /// Turns the neon frame around the windows on or off.
     ToggleNeon,
 }

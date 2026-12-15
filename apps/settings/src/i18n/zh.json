@@ -70,6 +70,9 @@
   },
   "moveUp": "上移",
   "moveDown": "下移",
+  "swapAppsName": "交换应用图标和名称",
+  "swapAppsNameHint": "把应用名称放到图标的位置，图标放到名称的位置。适用于任意边缘。",
+  "swapAppsNameButton": "交换",
   "statusIcons": "状态图标",
   "statusNames": {
     "lockStatus": "大写锁定 / 数字锁定",

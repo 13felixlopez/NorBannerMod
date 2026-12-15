@@ -70,6 +70,9 @@
   },
   "moveUp": "Move up",
   "moveDown": "Move down",
+  "swapAppsName": "Swap app icons and name",
+  "swapAppsNameHint": "Puts the app's name where the icons are, and the icons where the name was. Works on any edge.",
+  "swapAppsNameButton": "Swap",
   "statusIcons": "Status icons",
   "statusNames": {
     "lockStatus": "Caps Lock / Num Lock",

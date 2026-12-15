@@ -71,6 +71,21 @@ const fn yes() -> bool {
     true
 }
 
+/// Swaps where the bar's app icons (`workspaces`) and the app's name
+/// (`activeWindow`) sit, whatever edge the bar is on. Returns whether both
+/// were there to swap.
+pub fn swap_apps_and_name(entries: &mut [Entry]) -> bool {
+    let apps = entries.iter().position(|e| e.id == "workspaces");
+    let name = entries.iter().position(|e| e.id == "activeWindow");
+    match (apps, name) {
+        (Some(a), Some(n)) => {
+            entries.swap(a, n);
+            true
+        }
+        _ => false,
+    }
+}
+
 fn entries(list: &[(&str, bool)]) -> Vec<Entry> {
     list.iter()
         .map(|&(id, enabled)| Entry {
@@ -1031,6 +1046,22 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn apps_and_name_swap_both_ways() {
+        let mut entries = super::Bar::default().entries;
+        let ids = |e: &[super::Entry]| e.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        let before = ids(&entries);
+        assert!(super::swap_apps_and_name(&mut entries));
+        let after = ids(&entries);
+        let at = |v: &[String], id: &str| v.iter().position(|x| x == id);
+        assert_eq!(at(&after, "activeWindow"), at(&before, "workspaces"));
+        assert_eq!(at(&after, "workspaces"), at(&before, "activeWindow"));
+        assert!(super::swap_apps_and_name(&mut entries));
+        assert_eq!(ids(&entries), before);
+        let mut none: Vec<super::Entry> = Vec::new();
+        assert!(!super::swap_apps_and_name(&mut none));
+    }
+
     use super::*;
 
     #[test]

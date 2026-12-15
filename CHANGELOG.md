@@ -6,19 +6,43 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [0.1.84]
+## [0.1.87]
 
 ### English
 
-- **A categorized dashboard**: the top dashboard now opens on Dashboard and separates Media, Performance, Weather and Workspaces into their own pages. Category changes glide with a smooth fade-and-slide transition.
-- **Settings opens once**: the launcher now starts the Settings app directly, without falling back to the configuration file in debug builds or launching it twice.
+- **Swap the app icons and the app's name on the bar**: right-click an empty spot of the bar and choose "Swap app icons and name", or use the new button in Settings → Bar. The icons move to where the name was and the name to where the icons were. It works with the bar on any edge (left, right, top or bottom), and choosing it again puts them back.
+- **Releases no longer fail when the build machine's antivirus is still starting**: the release check now waits for Microsoft Defender to come on before analyzing the files. The analysis is still required.
 
 ### Español
 
-- **Panel por categorías**: el panel superior ahora abre Panel y separa Multimedia, Rendimiento, Tiempo y Espacios en páginas propias. Los cambios de categoría usan una transición suave con desvanecimiento y desplazamiento.
-- **Ajustes se abre una sola vez**: el lanzador inicia la aplicación Ajustes directamente, sin abrir el archivo de configuración en compilaciones de depuración ni lanzarla dos veces.
+- **Intercambia los iconos y el nombre de la app en la barra**: clic derecho en un espacio vacío de la barra y elige "Intercambiar iconos y nombre de la app", o usa el botón nuevo en Configuración → Barra. Los iconos pasan a donde estaba el nombre y el nombre a donde estaban los iconos. Funciona con la barra en cualquier borde (izquierda, derecha, arriba o abajo), y elegirlo otra vez los devuelve a su sitio.
+- **Las publicaciones ya no fallan cuando el antivirus de la máquina de compilación aún está arrancando**: la revisión espera a que Microsoft Defender se encienda antes de analizar los archivos. El análisis sigue siendo obligatorio.
 
-## [0.1.83]
+## [0.1.85]
+
+### English
+
+- **Pin any shortcut to the bar**: right-click an empty spot of the bar and choose "Pin a shortcut…" to pick a program, shortcut or game launcher (`.exe`, `.lnk`, `.url`, `.bat`, `.cmd`). Desktop icons of those kinds also offer "Pin to bar". Pinned apps can still be dragged to reorder them.
+- **Back to Windows**: a new button in the launcher's footer (next to power), and the `>windows` command, close Norbanner after asking, give the Windows taskbar back and restart Explorer.
+- **Previous and next in the bar's music item**: besides play/pause, the bar now has previous and next buttons. They dim when the player cannot skip.
+- **Narrower window list on top and bottom bars**: the window panel no longer stretches so wide when the bar is horizontal.
+- **The desktop editor respects the bar**: its toolbar and the widget inspector now stay inside the free area, so they no longer press against a top or bottom bar.
+- **A clearer commands list in the launcher**: commands are grouped (appearance, desktop, tools, session), with a thin line between groups. Each one shows what to type (`>neon`, `>dark`…), its icon sits on a tinted tile, and the ones that end the session are red. The neon frame has its own icon.
+- **Settings looks cleaner**: the update notice is a compact strip instead of a large block, the side pane is narrower in small windows, cards have a soft border and hover, group titles are easier to tell apart, content keeps a readable width in large windows, and the update progress bar is drawn.
+- Fixed: closing the launcher with the `>wallpaper` command still typed and opening it again showed the pinned apps as empty wallpaper slides. It now opens clean on its home view.
+
+### Español
+
+- **Ancla cualquier acceso directo a la barra**: clic derecho en un espacio vacío de la barra y elige "Anclar un acceso directo…" para escoger un programa, acceso directo o el launcher de un juego (`.exe`, `.lnk`, `.url`, `.bat`, `.cmd`). Los iconos del escritorio de esos tipos también ofrecen "Fijar en la barra". Las apps ancladas se siguen pudiendo arrastrar para reordenarlas.
+- **Volver a Windows**: un botón nuevo en el pie del lanzador (junto a apagar), y el comando `>windows`, cierran Norbanner después de preguntar, devuelven la barra de tareas de Windows y reinician el Explorador.
+- **Anterior y siguiente en la música de la barra**: además de reproducir/pausar, la barra tiene botones de anterior y siguiente. Se atenúan cuando el reproductor no puede saltar.
+- **Lista de ventanas más angosta con la barra arriba o abajo**: el panel de ventanas ya no se estira tanto cuando la barra es horizontal.
+- **El editor del escritorio respeta la barra**: su barra de herramientas y el inspector de widgets quedan dentro del área libre, así que ya no se pegan a una barra arriba o abajo.
+- **Lista de comandos más clara en el lanzador**: los comandos van agrupados (apariencia, escritorio, herramientas, sesión), con una línea fina entre grupos. Cada uno muestra lo que hay que escribir (`>neon`, `>dark`…), su icono va en un cuadro con color y los que cierran la sesión van en rojo. El marco neón tiene su propio icono.
+- **Ajustes se ve más limpio**: el aviso de actualización es una franja compacta en lugar de un bloque grande, el panel lateral es más angosto en ventanas pequeñas, las tarjetas tienen un borde suave y resaltado al pasar el ratón, los títulos de grupo se distinguen mejor, el contenido mantiene un ancho legible en ventanas grandes y la barra de progreso de la actualización se dibuja.
+- Arreglado: al cerrar el lanzador con el comando `>wallpaper` escrito y volver a abrirlo, las apps ancladas salían como diapositivas de fondo vacías. Ahora abre limpio en su vista de inicio.
+
+## [0.1.84]
 
 ### English
 
@@ -26,6 +50,9 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **More reliable weather location**: automatic location lookup now falls back to ipinfo.io when ipapi.co cannot provide a location, and repeated lookup errors are logged only once.
 - **Safer Settings launch**: debug builds now open the development Settings app only when that exact executable is already running.
 - **Weather stays visible in tight bars**: the weather item remains visible while optional bar content is reduced.
+- **A categorized dashboard**: the top dashboard now opens on Dashboard and separates Media, Performance, Weather and Workspaces into their own pages. Category changes glide with a smooth fade-and-slide transition.
+- **Settings opens once**: the launcher now starts the Settings app directly, without falling back to the configuration file in debug builds or launching it twice.
+- Fixed: desktop widgets froze after leaving the desktop editor, or did not show at all, and with two monitors they did not work on the main one. A full-screen overlay window that hides nothing (a graphics card's overlay, Xbox Game Bar, a recorder) counted as an app covering the desktop, so the widgets stopped updating. Overlays are now ignored. When something really covers the desktop, the log now says which window it is.
 
 ### Español
 
@@ -33,6 +60,9 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Ubicación del tiempo más fiable**: la ubicación automática ahora usa ipinfo.io cuando ipapi.co no puede proporcionar una ubicación, y los errores repetidos se registran una sola vez.
 - **Apertura más segura de Ajustes**: las compilaciones de depuración ahora abren la aplicación de Ajustes de desarrollo solo cuando ese ejecutable exacto ya está en ejecución.
 - **El tiempo sigue visible en barras estrechas**: el elemento del tiempo permanece visible mientras se reduce el contenido opcional de la barra.
+- **Panel por categorías**: el panel superior ahora abre Panel y separa Multimedia, Rendimiento, Tiempo y Espacios en páginas propias. Los cambios de categoría usan una transición suave con desvanecimiento y desplazamiento.
+- **Ajustes se abre una sola vez**: el lanzador inicia la aplicación Ajustes directamente, sin abrir el archivo de configuración en compilaciones de depuración ni lanzarla dos veces.
+- Arreglado: los widgets del escritorio se congelaban al salir del editor del escritorio, o no aparecían, y con dos monitores no funcionaban en el principal. Una ventana superpuesta de pantalla completa que no tapa nada (el overlay de la tarjeta gráfica, la Xbox Game Bar, un grabador) contaba como una app que cubre el escritorio, así que los widgets dejaban de actualizarse. Ahora esas capas se ignoran. Cuando algo cubre de verdad el escritorio, el log dice qué ventana es.
 
 ## [0.1.82]
 

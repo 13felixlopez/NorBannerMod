@@ -242,7 +242,8 @@ jobs:
 
       - name: Analyze the final release files with Microsoft Defender
         if: env.SIGNING_MODE == 'Production' || env.SIGNING_MODE == 'Unsigned'
-        timeout-minutes: 10
+        # Waits up to 5 minutes for Defender to finish starting on the runner.
+        timeout-minutes: 20
         shell: pwsh
         run: |
           ./scripts/Assert-ReleaseAntivirus.ps1 -ReportDirectory antivirus-report -Path `
