@@ -16,6 +16,19 @@ use windows::Win32::{
 };
 
 use super::{App, Work, wake};
+
+/// Balances a successful COM apartment initialization on this worker thread.
+struct ComApartment;
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        // SAFETY: This guard is created only after CoInitializeEx succeeds.
+        unsafe {
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+}
+
 use crate::{
     actions::{Action, Desk},
     desktop::{DesktopLayer, Drag, Grab},
@@ -188,12 +201,14 @@ impl App {
             .name("desktop-items".into())
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
-                let _ = unsafe {
+                let _com = unsafe {
                     windows::Win32::System::Com::CoInitializeEx(
                         None,
                         windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
                     )
-                };
+                }
+                .ok()
+                .map(|()| ComApartment);
                 let items = desktop_items::list();
                 let layout = if first {
                     desktop_items::windows_layout()
