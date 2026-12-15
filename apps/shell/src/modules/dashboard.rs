@@ -10,7 +10,7 @@
 //! └──────────────────────────────────────────────────┘
 //! ```
 
-se std::{
+use std::{
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
