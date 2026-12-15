@@ -1934,7 +1934,7 @@ fn resources_tiles(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let pal = *ui.pal;
     ui.card(rect, t.rounding.extra_large);
     let usage = ui.state.usage;
-   let targets = [
+    let targets = [
         usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
         (usage.memory_total > 0).then_some(usage.memory().clamp(0.0, 1.0)),
         (usage.disk_total > 0).then_some(usage.disk().clamp(0.0, 1.0)),
