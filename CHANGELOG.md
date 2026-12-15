@@ -6,6 +6,30 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.85]
+
+### English
+
+- **Pin any shortcut to the bar**: right-click an empty spot of the bar and choose "Pin a shortcut…" to pick a program, shortcut or game launcher (`.exe`, `.lnk`, `.url`, `.bat`, `.cmd`). Desktop icons of those kinds also offer "Pin to bar". Pinned apps can still be dragged to reorder them.
+- **Back to Windows**: a new button in the launcher's footer (next to power), and the `>windows` command, close Norbanner after asking, give the Windows taskbar back and restart Explorer.
+- **Previous and next in the bar's music item**: besides play/pause, the bar now has previous and next buttons. They dim when the player cannot skip.
+- **Narrower window list on top and bottom bars**: the window panel no longer stretches so wide when the bar is horizontal.
+- **The desktop editor respects the bar**: its toolbar and the widget inspector now stay inside the free area, so they no longer press against a top or bottom bar.
+- **A clearer commands list in the launcher**: commands are grouped (appearance, desktop, tools, session), with a thin line between groups. Each one shows what to type (`>neon`, `>dark`…), its icon sits on a tinted tile, and the ones that end the session are red. The neon frame has its own icon.
+- **Settings looks cleaner**: the update notice is a compact strip instead of a large block, the side pane is narrower in small windows, cards have a soft border and hover, group titles are easier to tell apart, content keeps a readable width in large windows, and the update progress bar is drawn.
+- Fixed: closing the launcher with the `>wallpaper` command still typed and opening it again showed the pinned apps as empty wallpaper slides. It now opens clean on its home view.
+
+### Español
+
+- **Ancla cualquier acceso directo a la barra**: clic derecho en un espacio vacío de la barra y elige "Anclar un acceso directo…" para escoger un programa, acceso directo o el launcher de un juego (`.exe`, `.lnk`, `.url`, `.bat`, `.cmd`). Los iconos del escritorio de esos tipos también ofrecen "Fijar en la barra". Las apps ancladas se siguen pudiendo arrastrar para reordenarlas.
+- **Volver a Windows**: un botón nuevo en el pie del lanzador (junto a apagar), y el comando `>windows`, cierran Norbanner después de preguntar, devuelven la barra de tareas de Windows y reinician el Explorador.
+- **Anterior y siguiente en la música de la barra**: además de reproducir/pausar, la barra tiene botones de anterior y siguiente. Se atenúan cuando el reproductor no puede saltar.
+- **Lista de ventanas más angosta con la barra arriba o abajo**: el panel de ventanas ya no se estira tanto cuando la barra es horizontal.
+- **El editor del escritorio respeta la barra**: su barra de herramientas y el inspector de widgets quedan dentro del área libre, así que ya no se pegan a una barra arriba o abajo.
+- **Lista de comandos más clara en el lanzador**: los comandos van agrupados (apariencia, escritorio, herramientas, sesión), con una línea fina entre grupos. Cada uno muestra lo que hay que escribir (`>neon`, `>dark`…), su icono va en un cuadro con color y los que cierran la sesión van en rojo. El marco neón tiene su propio icono.
+- **Ajustes se ve más limpio**: el aviso de actualización es una franja compacta en lugar de un bloque grande, el panel lateral es más angosto en ventanas pequeñas, las tarjetas tienen un borde suave y resaltado al pasar el ratón, los títulos de grupo se distinguen mejor, el contenido mantiene un ancho legible en ventanas grandes y la barra de progreso de la actualización se dibuja.
+- Arreglado: al cerrar el lanzador con el comando `>wallpaper` escrito y volver a abrirlo, las apps ancladas salían como diapositivas de fondo vacías. Ahora abre limpio en su vista de inicio.
+
 ## [0.1.84]
 
 ### English
