@@ -192,7 +192,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         return unsafe { keyboard_inner(code, wparam, lparam) };
     }
     let started = std::time::Instant::now();
-    let trace = if tracing && code == HC_ACTION as i32 {
+    let trace = if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let vk = info.vkCode as u16;
