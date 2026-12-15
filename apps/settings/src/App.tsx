@@ -3,18 +3,18 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, logoPreview, merge,
+  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
   HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
-import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle } from "./controls";
+import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { DesktopThemes } from "./DesktopThemes";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
-export type Section = "style" | "bar" | "panels" | "look" | "general" | "about";
+export type Section = "style" | "bar" | "panels" | "look" | "performance" | "general" | "about";
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
@@ -41,8 +41,98 @@ function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   </Row>;
 }
 
-const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "general", "about"];
+const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "performance", "general", "about"];
 
+type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
+
+function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
+  const paths: Record<GlyphName, ReactNode> = {
+    search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+    moon: <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
+    bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />,
+    sparkles: <><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z" /><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" /></>,
+    speed: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.5" /></>,
+    balance: <><path d="M12 3v18" /><path d="M5 7h14" /><path d="m5 7-3 6h6L5 7Zm14 0-3 6h6l-3-6Z" /></>,
+    eye: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>,
+  };
+  return <svg className="glyph" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+/** A font family picker (every font installed) with a preview of the one
+ * chosen. */
+function FontRow({ label, value, onChange }: { label: string; value: string; onChange: (font: string) => void }) {
+  const [fonts, setFonts] = useState<string[]>([]);
+  useEffect(() => {
+    listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
+  }, []);
+  // The configured font may not be installed: keep it visible as the choice.
+  const options = fonts.includes(value) || !value ? fonts : [value, ...fonts];
+  return <Row label={label} stacked>
+    {fonts.length === 0
+      ? <input className="text-input" value={value} aria-label={label}
+        onChange={(event) => onChange(event.target.value)} />
+      : <Select label={label} value={value}
+        options={options.map((font) => ({ value: font, label: font }))}
+        onChange={onChange} />}
+    <span className="font-preview" style={{ fontFamily: `"${value}", sans-serif` }} aria-hidden="true">
+      Aa Bb Cc · 0123 · The quick brown fox
+    </span>
+  </Row>;
+}
+
+type ChangeConfig = (patch: Patch<Config>) => void;
+
+/** The switches people reach for most, one click from the top of the app. */
+function QuickActions({ t, config, change }: { t: Texts; config: Config; change: ChangeConfig }) {
+  const mode = config.theme.mode;
+  const dark = mode === "dark";
+  const neon = config.appearance.neonFrame ?? true;
+  const transparent = config.appearance.transparency.enabled;
+  const profile = config.appearance.performance ?? "balanced";
+  const profileLabel = profile === "max" ? t.performanceMax : profile === "visual" ? t.performanceVisual : t.performanceBalanced;
+  const modeLabel = mode === "system" ? t.modeSystem : dark ? t.modeDark : t.modeLight;
+  const actions: { key: string; icon: GlyphName; label: string; detail: string; active: boolean; onClick: () => void }[] = [
+    {
+      key: "mode", icon: dark ? "moon" : "sun", label: t.mode, detail: modeLabel, active: dark,
+      onClick: () => change({ theme: { mode: mode === "dark" ? "light" : "dark" } }),
+    },
+    {
+      key: "neon", icon: "sparkles", label: t.neonFrame, detail: neon ? t.enabled : "", active: neon,
+      onClick: () => change({ appearance: { neonFrame: !neon } }),
+    },
+    {
+      key: "transparency", icon: "eye", label: t.transparency, detail: transparent ? t.enabled : "", active: transparent,
+      onClick: () => change({ appearance: { transparency: { enabled: !transparent } } }),
+    },
+    {
+      key: "performance", icon: "bolt", label: t.performance, detail: profileLabel, active: profile === "max",
+      onClick: () => change({ appearance: { performance: profile === "max" ? "balanced" : "max" } }),
+    },
+  ];
+  return <div className="quick-actions">
+    {actions.map((action) => <button key={action.key} type="button" className="quick-action"
+      data-active={action.active} aria-pressed={action.active} onClick={action.onClick}>
+      <span className="quick-action-icon"><Glyph name={action.icon} size={19} /></span>
+      <span className="quick-action-text">
+        <strong>{action.label}</strong>
+        {action.detail ? <small>{action.detail}</small> : null}
+      </span>
+      <span className="quick-action-dot" aria-hidden="true" />
+    </button>)}
+  </div>;
+}
+
+interface SearchEntry {
+  section: Section;
+  label: string;
+  hint?: string;
+  target?: string;
+  keywords?: string;
+}
+
+const normalizeText = (value: string) =>
+  value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 /** Line icons for the navigation pane, drawn on a 24-unit grid. */
 function NavIcon({ section }: { section: Section }) {
   const paths: Record<Section, ReactNode> = {
@@ -50,6 +140,7 @@ function NavIcon({ section }: { section: Section }) {
     bar: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M8.5 3.5v17" /><circle cx="6" cy="7.5" r=".6" /><circle cx="6" cy="10.5" r=".6" /></>,
     panels: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M8 3.5v4.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V3.5M9 20.5V17a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3.5" /></>,
     look: <><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
+    performance: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.5" /></>,
     general: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6" /></>,
     about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="8" r=".8" /></>,
   };
@@ -58,7 +149,8 @@ function NavIcon({ section }: { section: Section }) {
 
 function sectionLabel(t: Texts, section: Section): string {
   return {
-    style: t.navStyle, bar: t.navBar, panels: t.navPanels, look: t.navLook, general: t.navGeneral, about: t.navAbout,
+    style: t.navStyle, bar: t.navBar, panels: t.navPanels, look: t.navLook, performance: t.performance,
+    general: t.navGeneral, about: t.navAbout,
   }[section];
 }
 
@@ -109,6 +201,12 @@ export function App() {
   const pending = useRef<Patch<Config>>({});
   const timer = useRef<number | undefined>(undefined);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [jump, setJump] = useState<{ section: Section; target?: string } | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchWrap = useRef<HTMLDivElement>(null);
 
   const t = useMemo(
     () => textsFor(resolveLanguage(config?.general.language ?? "system", navigator.language)),
@@ -174,6 +272,49 @@ export function App() {
     return () => unlisten?.();
   }, []);
 
+  // Ctrl+K opens the settings search from anywhere.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchInput.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // A click outside the search closes its results.
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (searchWrap.current && !searchWrap.current.contains(event.target as Node)) {
+        setSearchOpen(false);
+        setSearch("");
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [searchOpen]);
+
+  // Scroll to the setting a search result points at, once its page is up.
+  useEffect(() => {
+    if (!jump) return;
+    const handle = window.setTimeout(() => {
+      if (jump.target) {
+        const target = document.getElementById(jump.target);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          target.classList.add("search-target");
+          window.setTimeout(() => target.classList.remove("search-target"), 1800);
+        }
+      }
+      setJump(null);
+    }, 60);
+    return () => window.clearTimeout(handle);
+  }, [jump, section]);
+
   /** Applies a change at once and saves it shortly after (sliders send bursts). */
   const change = useCallback((patch: Patch<Config>) => {
     setConfigState((current) => current && merge(current, patch));
@@ -193,6 +334,14 @@ export function App() {
       });
     }, 140);
   }, [t]);
+
+  const jumpTo = useCallback((next: Section, target?: string) => {
+    setSearchOpen(false);
+    setSearch("");
+    setSearchIndex(0);
+    setJump({ section: next, target });
+    setSection(next);
+  }, []);
 
   const reset = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -218,6 +367,127 @@ export function App() {
   const hotkeyLabel = (value: string) =>
     value === "super" ? t.hotkeySuper : value === "none" ? t.hotkeyNone : value.replace(/\b\w/g, (c) => c.toUpperCase());
 
+  // Everything the search can jump to. Keywords carry both English and
+  // Spanish names so a query still finds the setting in either language.
+  const searchEntries: SearchEntry[] = [
+    { section: "style", label: t.quickActions, target: "quick-actions", keywords: "quick actions accesos rapidos atajos" },
+    { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
+    { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
+    { section: "style", label: t.variant, target: "theme-colour", keywords: "variant variante esquema scheme" },
+    { section: "style", label: t.wallpaperGalleryTitle, target: "wallpaper", keywords: "wallpaper background fondo pantalla imagen" },
+    { section: "style", label: t.transparency, hint: t.transparencyHint, target: "transparency", keywords: "transparency blur glass transparencia cristal" },
+    { section: "style", label: t.transparencyBase, target: "transparency", keywords: "transparency base opacidad opacity" },
+    { section: "style", label: t.transparencyLayers, target: "transparency", keywords: "transparency layers capas opacity" },
+    { section: "style", label: t.resetThemeColour, target: "theme-colour", keywords: "reset colour color restablecer tema" },
+    { section: "bar", label: t.barPersistent, hint: t.barPersistentHint, target: "bar-position", keywords: "bar persistent siempre visible" },
+    { section: "bar", label: t.barSide, target: "bar-position", keywords: "bar side position izquierda derecha arriba abajo" },
+    { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
+    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
+    { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
+    { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
+    { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
+    { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
+    { section: "bar", label: t.scroll, target: "bar-scroll", keywords: "scroll rueda barra" },
+    { section: "bar", label: t.clockIcon, target: "bar-clock", keywords: "clock icon reloj icono" },
+    { section: "bar", label: t.clockDate, target: "bar-clock", keywords: "clock date fecha reloj" },
+    { section: "bar", label: t.clockSeconds, target: "bar-clock", keywords: "clock seconds segundos reloj" },
+    { section: "bar", label: t.workspacesApps, target: "bar-workspaces", keywords: "workspaces apps iconos espacios" },
+    { section: "bar", label: t.workspacesShowWindows, target: "bar-workspaces", keywords: "workspaces windows ventanas espacios" },
+    { section: "bar", label: t.scrollWorkspaces, target: "bar-scroll", keywords: "scroll workspaces rueda espacios" },
+    { section: "bar", label: t.scrollVolume, target: "bar-scroll", keywords: "scroll volume rueda volumen" },
+    { section: "bar", label: t.scrollBrightness, target: "bar-scroll", keywords: "scroll brightness rueda brillo" },
+    { section: "panels", label: t.desktop, hint: t.desktopHint, target: "desktop", keywords: "desktop escritorio widgets iconos wallpaper" },
+    { section: "panels", label: t.desktopThemes, target: "desktop-themes", keywords: "desktop themes temas escritorio" },
+    { section: "panels", label: t.dashboard, hint: t.dashboardHint, target: "dashboard", keywords: "dashboard panel reloj calendario" },
+    { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
+    { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
+    { section: "panels", label: t.lyricsAnimation, target: "dashboard", keywords: "lyrics animation animacion letras" },
+    { section: "panels", label: t.mediaStyle, target: "dashboard", keywords: "media style estilo multimedia" },
+    { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "dashboard", keywords: "lyrics letras island isla" },
+    { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
+    { section: "panels", label: t.maxShown, target: "launcher", keywords: "max shown maximo apps lanzador" },
+    { section: "panels", label: t.galleryStyle, target: "launcher", keywords: "gallery style estilo galeria" },
+    { section: "panels", label: t.calculator, target: "launcher", keywords: "calculator calculadora" },
+    { section: "panels", label: t.galleryAnimation, target: "launcher", keywords: "gallery wallpaper animation galeria animacion" },
+    { section: "panels", label: t.osd, hint: t.osdHint, target: "osd", keywords: "osd volume brightness volumen brillo" },
+    { section: "panels", label: t.hideDelay, target: "osd", keywords: "hide delay ocultar retraso" },
+    { section: "panels", label: t.brightness, target: "osd", keywords: "brightness brillo" },
+    { section: "panels", label: t.mixer, hint: t.mixerHint, target: "osd", keywords: "mixer mezclador volumen apps" },
+    { section: "panels", label: t.session, hint: t.sessionHint, target: "session", keywords: "session sesion power apagar" },
+    { section: "panels", label: t.editDesktop, target: "desktop", keywords: "edit desktop editar escritorio" },
+    { section: "panels", label: t.themedFolders, target: "desktop", keywords: "themed folders carpetas tema" },
+    { section: "panels", label: t.desktopSampleScreen, target: "desktop", keywords: "sample screen colours colores pantalla" },
+    { section: "panels", label: t.hoverEffect, target: "desktop", keywords: "hover effect efecto pasar raton" },
+    { section: "look", label: t.border, target: "border", keywords: "border frame marco borde ventana" },
+    { section: "look", label: t.borderThickness, target: "border", keywords: "border thickness grosor marco" },
+    { section: "look", label: t.borderRounding, target: "border", keywords: "border rounding redondeo marco" },
+    { section: "look", label: t.borderSmoothing, target: "border", keywords: "border smoothing suavizado marco" },
+    { section: "look", label: t.scale, target: "scale", keywords: "scale escala rounding spacing padding" },
+    { section: "look", label: t.scaleRounding, target: "scale", keywords: "scale rounding escala redondeo" },
+    { section: "look", label: t.scaleSpacing, target: "scale", keywords: "scale spacing escala espacio" },
+    { section: "look", label: t.scalePadding, target: "scale", keywords: "scale padding escala relleno" },
+    { section: "look", label: t.scaleFont, target: "scale", keywords: "font size text tamano fuente" },
+    { section: "look", label: t.neonFrame, hint: t.neonFrameHint, target: "neon", keywords: "neon neon frame marco neon" },
+    { section: "look", label: t.neonSpeed, hint: t.neonSpeedHint, target: "neon", keywords: "neon speed rhythm ritmo onda wave" },
+    { section: "look", label: t.neonWidth, hint: t.neonWidthHint, target: "neon", keywords: "neon width ancho grosor tube" },
+    { section: "look", label: t.neonHeight, hint: t.neonHeightHint, target: "neon", keywords: "neon height altura reach glow brillo" },
+    { section: "look", label: t.neonExpand, hint: t.neonExpandHint, target: "neon", keywords: "neon expand expansion expandir beat ritmo" },
+    { section: "look", label: t.neonIntensity, hint: t.neonIntensityHint, target: "neon", keywords: "neon intensity intensidad brightness brillo" },
+    { section: "look", label: t.fonts, target: "fonts", keywords: "fonts fuentes tipografia tipografía" },
+    { section: "look", label: t.fontSans, target: "fonts", keywords: "font text fuente texto" },
+    { section: "look", label: t.fontMono, target: "fonts", keywords: "font mono monospace fuente monoespaciada" },
+    { section: "performance", label: t.performance, hint: t.performanceIntro, target: "performance-profile", keywords: "performance rendimiento speed velocidad" },
+    { section: "performance", label: t.performanceMax, target: "performance-profile", keywords: "maximum max maximo rendimiento" },
+    { section: "performance", label: t.performanceBalanced, target: "performance-profile", keywords: "balanced equilibrado" },
+    { section: "performance", label: t.performanceVisual, target: "performance-profile", keywords: "visual visual" },
+    { section: "performance", label: t.performanceEffects, hint: t.performanceEffectsHint, target: "performance-effects", keywords: "effects extras efectos rendimiento" },
+    { section: "performance", label: t.neonFrame, target: "performance-neon", keywords: "neon frame neon rendimiento" },
+    { section: "performance", label: t.transparency, target: "performance-transparency", keywords: "transparency transparencia rendimiento" },
+    { section: "performance", label: t.animations, target: "performance-animations", keywords: "animations animaciones animacion" },
+    { section: "performance", label: t.startupAnimation, target: "performance-animations", keywords: "startup inicio animacion" },
+    { section: "performance", label: t.shutdownAnimation, target: "performance-animations", keywords: "shutdown apagado animacion" },
+    { section: "performance", label: t.galleryAnimation, target: "performance-gallery", keywords: "gallery galeria animacion" },
+    { section: "performance", label: t.desktop, target: "performance-desktop", keywords: "desktop escritorio rendimiento" },
+    { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
+    { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
+    { section: "general", label: t.autostart, target: "general", keywords: "autostart inicio windows" },
+    { section: "general", label: t.replaceTaskbar, target: "general", keywords: "taskbar barra tareas windows" },
+    { section: "general", label: t.reserveSpace, target: "general", keywords: "reserve reserve space area trabajo" },
+    { section: "general", label: t.audio, target: "audio", keywords: "audio sound sonido volumen brillo" },
+    { section: "general", label: t.maxVolume, target: "audio", keywords: "volume volumen max" },
+    { section: "general", label: t.audioStep, target: "audio", keywords: "audio step paso volumen" },
+    { section: "general", label: t.brightnessStep, target: "audio", keywords: "brightness step paso brillo" },
+    { section: "general", label: t.wallpaperDir, target: "wallpaper-dir", keywords: "wallpaper folder carpeta fondos" },
+    { section: "general", label: t.updates, target: "updates", keywords: "updates update actualizaciones actualizar" },
+    { section: "general", label: t.checkUpdates, target: "updates", keywords: "check updates buscar actualizaciones" },
+    { section: "general", label: t.autoUpdate, target: "updates", keywords: "auto update actualizar automatico" },
+    { section: "general", label: t.reset, target: "reset", keywords: "reset restore restablecer restaurar" },
+    { section: "about", label: t.navAbout, target: "about", keywords: "about version github repository" },
+    { section: "about", label: t.checkNow, target: "about", keywords: "check now buscar actualizacion" },
+    { section: "about", label: t.repository, target: "about", keywords: "github repository repositorio" },
+    ...Object.entries(t.entryNames as Record<string, string>).map(([id, label]) => ({
+      section: "bar" as Section, label, target: "bar-elements", keywords: `bar item ${id}`,
+    })),
+    ...Object.entries(t.statusNames as Record<string, string>).map(([id, label]) => ({
+      section: "bar" as Section, label, target: "bar-status", keywords: `status ${id}`,
+    })),
+  ];
+  const query = normalizeText(search.trim());
+  const tokens = query.split(/\s+/).filter(Boolean);
+  const matchScore = (entry: SearchEntry) => {
+    const label = normalizeText(entry.label);
+    if (label === query) return 4;
+    if (label.startsWith(query)) return 3;
+    if (label.includes(query)) return 2;
+    return 1;
+  };
+  const searchResults = tokens.length === 0 ? [] : searchEntries
+    .filter((entry) => tokens.every((token) => normalizeText(
+      [entry.label, entry.hint ?? "", entry.keywords ?? "", sectionLabel(t, entry.section)].join(" "),
+    ).includes(token)))
+    .sort((a, b) => matchScore(b) - matchScore(a))
+    .slice(0, 14);
+
   const pages: Record<Section, ReactNode> = {
     style: <>
       <div className="hero">
@@ -229,7 +499,10 @@ export function App() {
             .map((role) => <span key={role} className="swatch" title={role} style={{ background: palette[role] }} />)}
         </div> : null}
       </div>
-      <Card title={t.colourSource}>
+      <Card id="quick-actions" title={t.quickActions}>
+        <QuickActions t={t} config={config} change={change} />
+      </Card>
+      <Card id="theme-colour" title={t.colourSource}>
         <Row label={t.colourSource} hint={t.colourSourceHint} stacked>
           <Segmented label={t.colourSource} value={config.theme.source}
             options={[
@@ -281,8 +554,8 @@ export function App() {
           </div>
         </Row>
       </Card>
-      <WallpaperGallery texts={t} onApplied={setWallpaper} />
-      <Card title={t.transparency}>
+      <div id="wallpaper"><WallpaperGallery texts={t} onApplied={setWallpaper} /></div>
+      <Card id="transparency" title={t.transparency}>
         <Row label={t.transparency} hint={t.transparencyHint}>
           <Toggle label={t.transparency} checked={config.appearance.transparency.enabled}
             onChange={(enabled) => change({ appearance: { transparency: { enabled } } })} />
@@ -300,7 +573,7 @@ export function App() {
       </Card>
     </>,
     bar: <>
-      <Card>
+      <Card id="bar-position">
         <Row label={t.barPersistent} hint={t.barPersistentHint}>
           <Toggle label={t.barPersistent} checked={config.bar.persistent}
             onChange={(persistent) => change({ bar: { persistent } })} />
@@ -324,7 +597,7 @@ export function App() {
             onChange={(centered) => change({ bar: { centered } })} />
         </Row>
       </Card>
-      <Card title={t.barLogo}>
+      <Card id="bar-logo" title={t.barLogo}>
         <div className="logo-picker">
           <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
             src={config.bar.logo ? customLogo ?? norbannerLogo : norbannerLogo} alt="" />
@@ -343,7 +616,7 @@ export function App() {
           </div>
         </div>
       </Card>
-      <Card title={t.barEntries}>
+      <Card id="bar-elements" title={t.barEntries}>
         {config.bar.entries.some((e) => e.id === "workspaces") && config.bar.entries.some((e) => e.id === "activeWindow") ? (
           <Row label={t.swapAppsName} hint={t.swapAppsNameHint}>
             <button type="button" className="tonal-button" onClick={() => {
@@ -358,7 +631,7 @@ export function App() {
         <ListEditor items={config.bar.entries} names={entryNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(entries) => change({ bar: { entries } })} />
       </Card>
-      <Card title={t.workspaces}>
+      <Card id="bar-workspaces" title={t.workspaces}>
         <Row label={t.workspacesShowWindows}>
           <Toggle label={t.workspacesShowWindows} checked={config.bar.workspaces.showWindows}
             onChange={(showWindows) => change({ bar: { workspaces: { showWindows } } })} />
@@ -368,7 +641,7 @@ export function App() {
             onChange={(maxWindowIcons) => change({ bar: { workspaces: { maxWindowIcons } } })} />
         </SubRow>
       </Card>
-      <Card title={t.clock}>
+      <Card id="bar-clock" title={t.clock}>
         <Row label={t.clockIcon}>
           <Toggle label={t.clockIcon} checked={config.bar.clock.showIcon}
             onChange={(showIcon) => change({ bar: { clock: { showIcon } } })} />
@@ -386,11 +659,11 @@ export function App() {
             onChange={(useTwelveHourClock) => change({ services: { useTwelveHourClock } })} />
         </Row>
       </Card>
-      <Card title={t.statusIcons}>
+      <Card id="bar-status" title={t.statusIcons}>
         <ListEditor items={config.bar.statusIcons} names={statusNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(statusIcons) => change({ bar: { statusIcons } })} />
       </Card>
-      <Card title={t.scroll}>
+      <Card id="bar-scroll" title={t.scroll}>
         <Row label={t.scrollWorkspaces}>
           <Toggle label={t.scrollWorkspaces} checked={config.bar.scrollActions.workspaces}
             onChange={(workspaces) => change({ bar: { scrollActions: { workspaces } } })} />
@@ -406,7 +679,7 @@ export function App() {
       </Card>
     </>,
     panels: <>
-      <Card title={t.desktop}>
+      <Card id="desktop" title={t.desktop}>
         <Row label={t.enabled} hint={t.desktopHint}>
           <Toggle label={t.desktop} checked={config.desktop?.enabled ?? true}
             onChange={(enabled) => change({ desktop: { enabled } })} />
@@ -422,6 +695,10 @@ export function App() {
           <Toggle label={t.desktopWallpaper} checked={config.desktop?.wallpaper ?? true}
             onChange={(wallpaper) => change({ desktop: { wallpaper } })} />
         </SubRow>
+        <SubRow open={config.desktop?.enabled ?? true} label={t.desktopSampleScreen}>
+          <Toggle label={t.desktopSampleScreen} checked={config.desktop?.sampleScreen ?? true}
+            onChange={(sampleScreen) => change({ desktop: { sampleScreen } })} />
+        </SubRow>
         <SubRow open={config.desktop?.enabled ?? true} label={t.hoverEffect}>
           <Select label={t.hoverEffect} value={config.desktop?.hoverEffect ?? "lift"}
             options={HOVER_EFFECTS.map((value) => ({ value, label: hoverLabel(t, value) }))}
@@ -429,13 +706,13 @@ export function App() {
         </SubRow>
       </Card>
       {(config.desktop?.enabled ?? true) && (
-        <Card title={t.desktopThemes}>
+        <Card id="desktop-themes" title={t.desktopThemes}>
           <Row label={t.desktopThemes} hint={t.desktopThemesHint} stacked>
             <DesktopThemes t={t} config={config} change={change} />
           </Row>
         </Card>
       )}
-      <Card title={t.dashboard}>
+      <Card id="dashboard" title={t.dashboard}>
         <Row label={t.enabled} hint={t.dashboardHint}>
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
@@ -507,7 +784,7 @@ export function App() {
           label={t.dashboardMascot} hint={t.dashboardMascotHint} browse={t.dashboardMascotBrowse}
           reset={t.dashboardMascotReset} onSave={(mascot) => change({ dashboard: { mascot } })} />
       </Card>
-      <Card title={t.launcher}>
+      <Card id="launcher" title={t.launcher}>
         <Row label={t.enabled} hint={t.launcherHint}>
           <Toggle label={t.launcher} checked={config.launcher.enabled}
             onChange={(enabled) => change({ launcher: { enabled } })} />
@@ -549,7 +826,7 @@ export function App() {
             onChange={(galleryAnimation) => change({ launcher: { galleryAnimation } })} />
         </Row>
       </Card>
-      <Card title={t.osd}>
+      <Card id="osd" title={t.osd}>
         <Row label={t.enabled} hint={t.osdHint}>
           <Toggle label={t.osd} checked={config.osd.enabled}
             onChange={(enabled) => change({ osd: { enabled } })} />
@@ -567,7 +844,7 @@ export function App() {
             onChange={(enableMixer) => change({ osd: { enableMixer } })} />
         </Row>
       </Card>
-      <Card title={t.session}>
+      <Card id="session" title={t.session}>
         <Row label={t.enabled} hint={t.sessionHint}>
           <Toggle label={t.session} checked={config.session.enabled}
             onChange={(enabled) => change({ session: { enabled } })} />
@@ -580,7 +857,7 @@ export function App() {
       </Card>
     </>,
     look: <>
-      <Card title={t.border}>
+      <Card id="border" title={t.border}>
         <Row label={t.borderThickness}>
           <Slider label={t.borderThickness} min={2} max={40} value={config.border.thickness}
             onChange={(thickness) => change({ border: { thickness } })} />
@@ -594,7 +871,7 @@ export function App() {
             onChange={(smoothing) => change({ border: { smoothing } })} />
         </Row>
       </Card>
-      <Card title={t.scale}>
+      <Card id="scale" title={t.scale}>
         {([
           ["rounding", t.scaleRounding],
           ["spacing", t.scaleSpacing],
@@ -610,8 +887,58 @@ export function App() {
             onChange={(v) => change({ appearance: { font: { size: { scale: v / 100 } } } })} />
         </Row>
       </Card>
-      <Card title={t.animations}>
-        <Row label={t.animations} hint={t.animationsHint}>
+      <Card id="neon" title={t.neonFrame}>
+        <Row id="neon-toggle" label={t.enabled} hint={t.neonFrameHint}>
+          <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
+            onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
+        </Row>
+        {(config.appearance.neonFrame ?? true) ? <>
+          <Row id="neon-speed" label={t.neonSpeed} hint={t.neonSpeedHint}>
+            <Slider label={t.neonSpeed} min={25} max={400} value={Math.round((config.appearance.neonSpeed ?? 1) * 100)}
+              format={(v) => `${(v / 100).toFixed(2)}×`}
+              onChange={(v) => change({ appearance: { neonSpeed: v / 100 } })} />
+          </Row>
+          <Row id="neon-width" label={t.neonWidth} hint={t.neonWidthHint}>
+            <Slider label={t.neonWidth} unit="%" min={25} max={400} value={Math.round((config.appearance.neonWidth ?? 1) * 100)}
+              onChange={(v) => change({ appearance: { neonWidth: v / 100 } })} />
+          </Row>
+          <Row id="neon-height" label={t.neonHeight} hint={t.neonHeightHint}>
+            <Slider label={t.neonHeight} unit="%" min={25} max={400} value={Math.round((config.appearance.neonHeight ?? 1) * 100)}
+              onChange={(v) => change({ appearance: { neonHeight: v / 100 } })} />
+          </Row>
+          <Row id="neon-expand" label={t.neonExpand} hint={t.neonExpandHint}>
+            <Slider label={t.neonExpand} unit="%" min={0} max={300} value={Math.round((config.appearance.neonExpand ?? 1) * 100)}
+              onChange={(v) => change({ appearance: { neonExpand: v / 100 } })} />
+          </Row>
+          <Row id="neon-intensity" label={t.neonIntensity} hint={t.neonIntensityHint}>
+            <Slider label={t.neonIntensity} unit="%" min={20} max={200} value={Math.round((config.appearance.neonIntensity ?? 1) * 100)}
+              onChange={(v) => change({ appearance: { neonIntensity: v / 100 } })} />
+          </Row>
+        </> : null}
+      </Card>
+      <Card id="fonts" title={t.fonts}>
+        <FontRow label={t.fontSans} value={config.appearance.font.family.sans}
+          onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
+        <FontRow label={t.fontMono} value={config.appearance.font.family.mono}
+          onChange={(mono) => change({ appearance: { font: { family: { mono } } } })} />
+      </Card>
+    </>,
+    performance: <>
+      <Card id="performance-profile" title={t.performance} hint={t.performanceIntro}>
+        <div className="performance-choices">
+          <VisualChoices label={t.performance} hideLabel value={config.appearance.performance ?? "balanced"}
+            columns={3}
+            options={[
+              { value: "max", label: t.performanceMax, preview: <Glyph name="bolt" size={22} /> },
+              { value: "balanced", label: t.performanceBalanced, preview: <Glyph name="balance" size={22} /> },
+              { value: "visual", label: t.performanceVisual, preview: <Glyph name="sparkles" size={22} /> },
+            ]}
+            onChange={(performance) => change({ appearance: { performance } })} />
+          <p className="card-note">{t.performanceHint}</p>
+        </div>
+      </Card>
+      <Card id="performance-animations" title={t.animations} hint={t.animationsHint}>
+        <Row label={t.animations}>
           <Slider label={t.animations} min={0} max={300} value={Math.round(config.appearance.animScale * 100)}
             format={(v) => (v === 0 ? "—" : `${(v / 100).toFixed(1)}×`)}
             onChange={(v) => change({ appearance: { animScale: v / 100 } })} />
@@ -624,33 +951,49 @@ export function App() {
           <Toggle label={t.shutdownAnimation} checked={config.appearance.shutdownAnimation ?? true}
             onChange={(shutdownAnimation) => change({ appearance: { shutdownAnimation } })} />
         </Row>
-        <Row label={t.performance} hint={t.performanceHint}>
-          <Segmented label={t.performance} value={config.appearance.performance ?? "balanced"}
-            options={[
-              { value: "max", label: t.performanceMax },
-              { value: "balanced", label: t.performanceBalanced },
-              { value: "visual", label: t.performanceVisual },
-            ]}
-            onChange={(performance) => change({ appearance: { performance } })} />
-        </Row>
-        <Row label={t.neonFrame} hint={t.neonFrameHint}>
+      </Card>
+      <Card id="performance-effects" title={t.performanceEffects} hint={t.performanceEffectsHint}>
+        <Row id="performance-neon" label={t.neonFrame} hint={t.neonFrameHint}>
           <Toggle label={t.neonFrame} checked={config.appearance.neonFrame ?? true}
             onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
         </Row>
-      </Card>
-      <Card title={t.fonts}>
-        <Row label={t.fontSans}>
-          <input className="text-input" value={config.appearance.font.family.sans} aria-label={t.fontSans}
-            onChange={(e) => change({ appearance: { font: { family: { sans: e.target.value } } } })} />
+        <Row id="performance-transparency" label={t.transparency} hint={t.transparencyHint}>
+          <Toggle label={t.transparency} checked={config.appearance.transparency.enabled}
+            onChange={(enabled) => change({ appearance: { transparency: { enabled } } })} />
         </Row>
-        <Row label={t.fontMono}>
-          <input className="text-input" value={config.appearance.font.family.mono} aria-label={t.fontMono}
-            onChange={(e) => change({ appearance: { font: { family: { mono: e.target.value } } } })} />
+        <Row id="performance-gallery" label={t.galleryAnimation}>
+          <Toggle label={t.galleryAnimation} checked={config.launcher.galleryAnimation}
+            onChange={(galleryAnimation) => change({ launcher: { galleryAnimation } })} />
+        </Row>
+        <Row id="performance-desktop" label={t.desktop} hint={t.desktopHint}>
+          <Toggle label={t.desktop} checked={config.desktop?.enabled ?? true}
+            onChange={(enabled) => change({ desktop: { enabled } })} />
+        </Row>
+        <SubRow id="performance-desktop-wallpaper" open={config.desktop?.enabled ?? true} label={t.desktopWallpaper}>
+          <Toggle label={t.desktopWallpaper} checked={config.desktop?.wallpaper ?? true}
+            onChange={(wallpaper) => change({ desktop: { wallpaper } })} />
+        </SubRow>
+      </Card>
+      <Card id="performance-quick" title={t.quickActions}>
+        <Row label={t.performanceMax} hint={t.performanceHint}>
+          <button type="button" className="tonal-button" disabled={(config.appearance.performance ?? "balanced") === "max"}
+            onClick={() => change({ appearance: { performance: "max" } })}>{t.performanceMax}</button>
+        </Row>
+        <Row label={t.performanceDisableEffects} hint={t.performanceEffectsHint}>
+          <button type="button" className="tonal-button" onClick={() => change({
+            appearance: {
+              neonFrame: false,
+              transparency: { enabled: false },
+              startupAnimation: false,
+              shutdownAnimation: false,
+            },
+            launcher: { galleryAnimation: false },
+          })}>{t.performanceDisableEffects}</button>
         </Row>
       </Card>
     </>,
     general: <>
-      <Card>
+      <Card id="general">
         <Row label={t.language}>
           <Select label={t.language} value={config.general.language}
             options={[{ value: "system", label: t.languageSystem }, ...LANGUAGE_OPTIONS]}
@@ -672,7 +1015,7 @@ export function App() {
             onChange={(reserveSpace) => change({ general: { reserveSpace } })} />
         </Row>
       </Card>
-      <Card title={t.audio}>
+      <Card id="audio" title={t.audio}>
         <Row label={t.maxVolume}>
           <Slider label={t.maxVolume} unit="%" min={10} max={100} value={Math.round(config.services.maxVolume * 100)}
             onChange={(v) => change({ services: { maxVolume: v / 100 } })} />
@@ -686,14 +1029,14 @@ export function App() {
             format={(v) => `${v} %`} onChange={(v) => change({ services: { brightnessIncrement: v / 100 } })} />
         </Row>
       </Card>
-      <Card title={t.wallpaperDir}>
+      <Card id="wallpaper-dir" title={t.wallpaperDir}>
         <Row label={t.wallpaperDir} hint={t.wallpaperDirHint} stacked>
           <input className="text-input wide" value={config.paths.wallpaperDir} aria-label={t.wallpaperDir}
             placeholder="C:\Users\…\Pictures\Wallpapers"
             onChange={(e) => change({ paths: { wallpaperDir: e.target.value } })} />
         </Row>
       </Card>
-      <Card title={t.updates}>
+      <Card id="updates" title={t.updates}>
         <Row label={t.checkUpdates}>
           <Toggle label={t.checkUpdates} checked={config.general.checkUpdates}
             onChange={(checkUpdates) => change({ general: { checkUpdates } })} />
@@ -703,12 +1046,12 @@ export function App() {
             onChange={(autoUpdate) => change({ general: { autoUpdate } })} />
         </SubRow>
       </Card>
-      <div className="danger-zone">
+      <div id="reset" className="danger-zone">
         <button type="button" className="text-button" onClick={reset}>{t.reset}</button>
       </div>
     </>,
     about: <>
-      <Card>
+      <Card id="about">
         <div className="about">
           <img className="about-logo brand-logo" src={norbannerLogo} alt="" />
           <div>
@@ -740,15 +1083,91 @@ export function App() {
         </div>
         {SECTIONS.map((id) => (
           <button key={id} type="button" className="nav-item" aria-current={section === id ? "page" : undefined}
-            onClick={() => setSection(id)}>
+            onClick={() => { setSection(id); setSearchOpen(false); setSearch(""); setJump(null); }}>
             <NavIcon section={id} />
             <span>{sectionLabel(t, id)}</span>
           </button>
         ))}
+        <div className="nav-foot" data-tauri-drag-region>
+          <span className="nav-foot-dot" />
+          <span>Norbanner{version ? ` v${version}` : ""}</span>
+        </div>
       </nav>
       <main className="content">
         <header className="content-header" data-tauri-drag-region>
-          <h1 data-tauri-drag-region>{sectionLabel(t, section)}</h1>
+          <div className="header-title" data-tauri-drag-region>
+            <span className="header-eyebrow" data-tauri-drag-region>{t.title}</span>
+            <h1 data-tauri-drag-region>{sectionLabel(t, section)}</h1>
+          </div>
+          <div className="header-search" ref={searchWrap}>
+            <div className={searchOpen ? "search-box is-open" : "search-box"}>
+              <Glyph name="search" size={17} />
+              <input
+                ref={searchInput}
+                value={search}
+                placeholder={t.searchPlaceholder}
+                aria-label={t.searchPlaceholder}
+                spellCheck={false}
+                onChange={(event) => { setSearch(event.target.value); setSearchOpen(true); setSearchIndex(0); }}
+                onFocus={() => setSearchOpen(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setSearchOpen(false);
+                    setSearch("");
+                    searchInput.current?.blur();
+                  } else if (query && searchResults.length > 0) {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setSearchIndex((current) => (current + 1) % searchResults.length);
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setSearchIndex((current) => (current - 1 + searchResults.length) % searchResults.length);
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      const result = searchResults[searchIndex] ?? searchResults[0];
+                      if (result) jumpTo(result.section, result.target);
+                    }
+                  }
+                }}
+              />
+              <kbd>Ctrl K</kbd>
+            </div>
+            {searchOpen ? (
+              <div className="search-popover" role="dialog" aria-label={t.searchPlaceholder}
+                onMouseDown={(event) => event.preventDefault()}>
+                {query === "" ? <>
+                  <p className="search-heading">{t.quickActions}</p>
+                  <QuickActions t={t} config={config} change={change} />
+                  <p className="search-heading">{t.searchSections}</p>
+                  <div className="search-sections">
+                    {SECTIONS.map((id) => (
+                      <button key={id} type="button" className="search-section" onClick={() => jumpTo(id)}>
+                        <NavIcon section={id} />
+                        <span>{sectionLabel(t, id)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </> : searchResults.length ? (
+                  <div className="search-results">
+                    {searchResults.map((result, index) => (
+                      <button key={`${result.section}-${result.label}-${result.target ?? ""}`} type="button"
+                        className="search-result" data-active={index === Math.min(searchIndex, searchResults.length - 1)}
+                        onMouseEnter={() => setSearchIndex(index)}
+                        onClick={() => jumpTo(result.section, result.target)}>
+                        <span className="search-result-icon"><NavIcon section={result.section} /></span>
+                        <span className="search-result-text">
+                          <strong>{result.label}</strong>
+                          {result.hint ? <small>{result.hint}</small> : null}
+                        </span>
+                        <span className="search-result-section">{sectionLabel(t, result.section)}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : <p className="search-empty">{t.searchNoResults}</p>}
+              </div>
+            ) : null}
+          </div>
           <span className="window-buttons">
             <button type="button" aria-label="—" onClick={() => void getCurrentWindow().minimize()}>—</button>
             <button type="button" aria-label="✕" onClick={() => void getCurrentWindow().close()}>✕</button>
@@ -765,7 +1184,7 @@ export function App() {
             onNotes={() => { if (update.notes) void openReleaseNotes(update.notes); }} />
         ) : null}
         {error ? <p className="error" role="alert">{error}</p> : null}
-        <div className="page">{pages[section]}</div>
+        <div className="page" key={section}>{pages[section]}</div>
       </main>
     </div>
   );

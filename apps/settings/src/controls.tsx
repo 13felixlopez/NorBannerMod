@@ -3,20 +3,28 @@ import { useId, type ReactNode } from "react";
 interface CardProps {
   /** Heading above the group, as macOS System Settings labels its groups. */
   title?: string;
+  /** Optional line under the heading. */
+  hint?: string;
+  /** Anchor used by the settings search to jump here. */
+  id?: string;
   children: ReactNode;
 }
 
-export function Card({ title, children }: CardProps) {
-  if (!title) return <section className="card">{children}</section>;
+export function Card({ title, hint, id, children }: CardProps) {
+  if (!title) return <section id={id} className="card">{children}</section>;
   return (
-    <section className="card-group" aria-label={title}>
-      <h2 className="card-title">{title}</h2>
+    <section id={id} className="card-group" aria-label={title}>
+      <div className="card-heading">
+        <h2 className="card-title">{title}</h2>
+        {hint ? <p className="card-hint">{hint}</p> : null}
+      </div>
       <div className="card">{children}</div>
     </section>
   );
 }
 
 interface RowProps {
+  id?: string;
   label: string;
   hint?: string;
   icon?: ReactNode;
@@ -24,9 +32,9 @@ interface RowProps {
   children: ReactNode;
 }
 
-export function Row({ label, hint, icon, stacked, children }: RowProps) {
+export function Row({ id, label, hint, icon, stacked, children }: RowProps) {
   return (
-    <div className={stacked ? "row row-stacked" : "row"}>
+    <div id={id} className={stacked ? "row row-stacked" : "row"}>
       {icon ? <span className="row-icon">{icon}</span> : null}
       <div className="row-text">
         <span className="row-label">{label}</span>
@@ -47,9 +55,9 @@ interface SubRowProps extends Omit<RowProps, "icon"> {
  * mounted so it can fold open and shut, and is `inert` while folded so the
  * keyboard and screen readers skip it.
  */
-export function SubRow({ open, ...row }: SubRowProps) {
+export function SubRow({ open, id, ...row }: SubRowProps) {
   return (
-    <div className="row-sub" data-open={open} inert={!open}>
+    <div id={id} className="row-sub" data-open={open} inert={!open}>
       <div className="row-sub-clip">
         <Row {...row} />
       </div>

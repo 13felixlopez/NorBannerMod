@@ -16,6 +16,7 @@ use windows::Win32::{
 };
 
 use super::{App, Work, wake};
+
 use crate::{
     actions::{Action, Desk},
     desktop::{DesktopLayer, Drag, Grab},
@@ -25,6 +26,18 @@ use crate::{
     tokens::Tokens,
     ui::{HitKind, Ui},
 };
+
+/// Balances a successful COM apartment initialization on this worker thread.
+struct ComApartment;
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        // SAFETY: This guard is created only after CoInitializeEx succeeds.
+        unsafe {
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+}
 
 const COLORS: [&str; 3] = ["primary", "secondary", "tertiary"];
 const BACKGROUNDS: [&str; 4] = ["glass", "liquid", "solid", "none"];
@@ -188,12 +201,14 @@ impl App {
             .name("desktop-items".into())
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
-                let _ = unsafe {
+                let _com = unsafe {
                     windows::Win32::System::Com::CoInitializeEx(
                         None,
                         windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
                     )
-                };
+                }
+                .ok()
+                .map(|()| ComApartment);
                 let items = desktop_items::list();
                 let layout = if first {
                     desktop_items::windows_layout()
@@ -773,7 +788,22 @@ impl App {
                     .find(|h| h.rect.contains(x, y))
                     .map(|h| h.rect)
             });
-            if before != after {
+            // Entering or leaving a box redraws it too: an auto-hidden box
+            // expands while the pointer is over it and rolls up when it
+            // leaves.
+            let fence_before = desk.pointer.and_then(|(x, y)| {
+                desk.fences
+                    .iter()
+                    .find(|(_, r)| r.contains(x, y))
+                    .map(|(key, _)| key.clone())
+            });
+            let fence_after = logical.and_then(|(x, y)| {
+                desk.fences
+                    .iter()
+                    .find(|(_, r)| r.contains(x, y))
+                    .map(|(key, _)| key.clone())
+            });
+            if before != after || fence_before != fence_after {
                 desk.dirty = true;
             }
             desk.pointer = logical;
@@ -817,6 +847,21 @@ impl App {
 
     pub(super) fn desk_mouse_move(&mut self, i: usize, x: i32, y: i32) {
         let (lx, ly) = self.desks[i].to_logical(x, y);
+        let fence_before = self.desks[i].pointer.and_then(|(px, py)| {
+            self.desks[i]
+                .fences
+                .iter()
+                .find(|(_, r)| r.contains(px, py))
+                .map(|(key, _)| key.clone())
+        });
+        let fence_after = self.desks[i]
+            .fences
+            .iter()
+            .find(|(_, r)| r.contains(lx, ly))
+            .map(|(key, _)| key.clone());
+        if fence_before != fence_after {
+            self.desks[i].dirty = true;
+        }
         self.desks[i].pointer = Some((lx, ly));
         if self.drag_band(i, (lx, ly)) || self.drag_fence(i, (lx, ly)) {
             return;
@@ -924,6 +969,10 @@ impl App {
                 });
                 return;
             }
+            // A box's title or corner comes first, even over an icon.
+            if self.press_fence(i, (lx, ly)) {
+                return;
+            }
             let icon = self.desks[i]
                 .icons
                 .iter()
@@ -931,7 +980,6 @@ impl App {
                 .map(|(id, _)| id.clone());
             match icon {
                 Some(id) => self.press_icon(i, id, (lx, ly)),
-                None if self.press_fence(i, (lx, ly)) => {}
                 None => self.press_empty(i, (lx, ly)),
             }
             return;
@@ -1010,6 +1058,26 @@ impl App {
             // A click elsewhere ends writing.
             self.finish_note();
         }
+    }
+
+    /// Scrolls the box under the pointer on desktop `i` (the wheel's
+    /// coordinates are the screen's, not the window's).
+    pub(super) fn desk_scroll(&mut self, i: usize, x: i32, y: i32, delta: i32) {
+        let rect = self.desks[i].rect;
+        let (lx, ly) = self.desks[i].to_logical(x - rect.left, y - rect.top);
+        let Some((key, _)) = self.desks[i]
+            .fences
+            .iter()
+            .find(|(_, r)| r.contains(lx, ly))
+            .cloned()
+        else {
+            return;
+        };
+        // A notch of the wheel moves a row; the layout clamps the rest.
+        let step = -delta as f32 / 120.0 * widgets::CELL.1;
+        let offset = self.fence_scroll.entry(key).or_insert(0.0);
+        *offset = (*offset + step).max(0.0);
+        self.desks[i].dirty = true;
     }
 
     /// A right-click on the desktop: the menu of the widget or item under
