@@ -24,12 +24,12 @@ use windows::{
         System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentProcessId},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, FindWindowW, GA_ROOT,
-            GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetWindow, GetWindowLongPtrW,
-            GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindowVisible,
-            LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
-            WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+            GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetLayeredWindowAttributes,
+            GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP,
+            IsIconic, IsWindowVisible, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
         },
     },
     core::{BOOL, w},
@@ -364,12 +364,25 @@ impl DesktopLayer {
             work,
             covered: false,
             pid: unsafe { GetCurrentProcessId() },
+            by: String::new(),
         };
         // SAFETY: The callback only reads windows; `search` outlives it.
         unsafe {
             let _ = EnumWindows(Some(cover_proc), LPARAM(&raw mut search as isize));
         }
         let changed = search.covered != self.covered;
+        if changed {
+            // Widgets stop updating while covered: say by what, so a false
+            // cover can be told from the log.
+            norbanner_shell::log::line(&if search.covered {
+                format!(
+                    "desktop: covered by a `{}` window; widgets pause",
+                    search.by
+                )
+            } else {
+                "desktop: shows again; widgets resume".to_string()
+            });
+        }
         self.covered = search.covered;
         if changed && !self.covered {
             self.dirty = true;
@@ -423,6 +436,36 @@ struct Cover {
     work: RECT,
     covered: bool,
     pid: u32,
+    /// The window's class that covers it, for the log.
+    by: String,
+}
+
+/// Click-through, or always on top without being an app window.
+fn overlay_style(ex: u32) -> bool {
+    ex & WS_EX_TRANSPARENT.0 != 0
+        || (ex & WS_EX_TOPMOST.0 != 0 && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0)
+}
+
+/// Whether a window with extended style `ex` is an overlay rather than an
+/// application: click-through layers, always-on-top tool windows and fully
+/// transparent layers (the GPU's overlay, Xbox Game Bar, recorders) can
+/// span the whole screen without hiding anything.
+fn is_overlay(hwnd: HWND, ex: u32) -> bool {
+    if overlay_style(ex) {
+        return true;
+    }
+    if ex & WS_EX_LAYERED.0 != 0 {
+        let mut alpha = 255u8;
+        let mut flags = Default::default();
+        // SAFETY: Read-only query into locals.
+        let read = unsafe {
+            GetLayeredWindowAttributes(hwnd, None, Some(&raw mut alpha), Some(&raw mut flags))
+        };
+        if read.is_ok() && flags & LWA_ALPHA == LWA_ALPHA && alpha == 0 {
+            return true;
+        }
+    }
+    false
 }
 
 unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -466,10 +509,15 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         {
             // The desktop itself, or a wallpaper program's window (Wallpaper
             // Engine, Lively): those are the wallpaper, not an app on top.
-            if matches!(class_of(hwnd).as_str(), "Progman" | "WorkerW") || is_wallpaper_program(pid)
-            {
+            let class = class_of(hwnd);
+            if matches!(class.as_str(), "Progman" | "WorkerW") || is_wallpaper_program(pid) {
                 return BOOL(1);
             }
+            // An overlay over the whole screen hides nothing.
+            if is_overlay(hwnd, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32) {
+                return BOOL(1);
+            }
+            search.by = class;
             search.covered = true;
             return BOOL(0);
         }
@@ -547,5 +595,23 @@ fn desktop_host() -> Option<HWND> {
             after = Some(worker);
         }
         found.or(progman)
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn overlays_do_not_cover_the_desktop() {
+        // A GPU overlay: layered, click-through, topmost tool window.
+        let gpu = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0;
+        assert!(overlay_style(gpu));
+        // Always on top without taking focus (Game Bar style).
+        assert!(overlay_style(WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0));
+        // A maximized app: an ordinary window, which does cover it.
+        assert!(!overlay_style(0x100));
+        // A topmost app window (a player kept on top) still covers it.
+        assert!(!overlay_style(WS_EX_TOPMOST.0));
     }
 }
