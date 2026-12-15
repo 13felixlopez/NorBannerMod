@@ -18,7 +18,7 @@ export type Section = "style" | "bar" | "panels" | "look" | "performance" | "gen
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
-unction DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
+function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
   value: string; label: string; hint: string; browse: string; reset: string; onSave: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
