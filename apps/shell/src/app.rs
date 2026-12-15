@@ -1320,7 +1320,12 @@ impl App {
                         }
                     }
                     std::thread::sleep(Duration::from_millis(120));
-                    let image = wallpaper::capture(rect, full_side.unwrap_or(1920));
+                    // The capture is of this rect: scale it to its own
+                    // size, not the largest monitor's.
+                    let side = (rect.right - rect.left)
+                        .max(rect.bottom - rect.top)
+                        .max(640) as u32;
+                    let image = wallpaper::capture(rect, side);
                     for layer in &layers {
                         // SAFETY: As above.
                         unsafe {
@@ -1331,6 +1336,12 @@ impl App {
                     // size; the panels get the blurred copy derived below.
                     if let Some(captured) = &image {
                         let _ = tx.send(Work::Wallpaper(generation, captured.clone()));
+                        // The theme's colours come from this same capture,
+                        // taken with our own layers out of the way.
+                        let pixels = wallpaper::pixels_of(captured);
+                        if let Some(source) = norbanner_theme::source_from_pixels(&pixels) {
+                            let _ = tx.send(Work::Theme(generation, source));
+                        }
                         wake(control);
                     }
                     image
@@ -1362,28 +1373,21 @@ impl App {
         // is seen; without it, the screen is (a wallpaper program draws its
         // own picture, which no file has).
         let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
-        let rect = self
-            .screens
-            .iter()
-            .find(|s| s.rect.left == 0 && s.rect.top == 0)
-            .or(self.screens.first())
-            .map_or(windows::Win32::Foundation::RECT::default(), |s| s.rect);
         let _ = thread::Builder::new()
             .name("wallpaper-colours".into())
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 use norbanner_shell::wallpaper;
-                let source = if from_screen {
-                    wallpaper::capture(rect, 128).map(|image| wallpaper::pixels_of(&image))
-                } else {
-                    // Wallpaper Engine's wallpaper is what the user sees;
-                    // the static one behind it is the fallback.
-                    wallpaper::engine()
-                        .and_then(|path| wallpaper::pixels(&path))
-                        .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
+                if from_screen {
+                    // The colours come from the capture load_backdrop takes,
+                    // with our layers hidden - not from a second one.
+                    return;
                 }
-                .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
+                let source = wallpaper::engine()
+                    .and_then(|path| wallpaper::pixels(&path))
+                    .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
+                    .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
                 if let Some(source) = source {
                     let _ = tx.send(Work::Theme(generation, source));
                     // SAFETY: As in `start_workers`.
