@@ -267,7 +267,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     result
 }
 
-unsafe extern "system" fn keyboard_inner(
+unsafe fn keyboard_inner(
     code: i32,
     wparam: WPARAM,
     lparam: LPARAM,
