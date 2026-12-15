@@ -267,7 +267,11 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     result
 }
 
-unsafe extern "system" fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT, bool) {
+unsafe extern "system" fn keyboard_inner(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> (LRESULT, bool) {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
