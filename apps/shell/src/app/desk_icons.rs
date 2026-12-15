@@ -132,6 +132,8 @@ impl App {
             cols: u32,
             size: (f32, f32),
             setting: FenceSetting,
+            /// Drawn as its title only this frame.
+            rolled: bool,
         }
         let groups: Vec<Group> = DESK_GROUPS
             .into_iter()
@@ -163,10 +165,21 @@ impl App {
                 };
                 let rows = n.div_ceil(cols as usize) as u32;
                 let w = (cols as f32 * CELL.0 + FENCE_PAD * 2.0).max(150.0);
-                let h = if setting.collapsed {
+                // A box that auto-hides rolls up unless the pointer is over
+                // it (its place in the last frame decides that).
+                let hovered = desk.pointer.is_some_and(|(px, py)| {
+                    desk.fences
+                        .iter()
+                        .any(|(key, r)| key == group.key() && r.contains(px, py))
+                });
+                let rolled = setting.collapsed || (setting.auto_hide && !hovered);
+                // A full box stops at the screen and scrolls: the wheel over
+                // it moves its rows.
+                let max_h = (work.h - FENCE_PAD * 2.0).max(FENCE_HEAD + CELL.1);
+                let h = if rolled {
                     FENCE_HEAD
                 } else {
-                    FENCE_HEAD + rows as f32 * CELL.1 + FENCE_PAD
+                    (FENCE_HEAD + rows as f32 * CELL.1 + FENCE_PAD).min(max_h)
                 };
                 Some(Group {
                     group,
@@ -174,6 +187,7 @@ impl App {
                     cols,
                     size: (w, h),
                     setting,
+                    rolled,
                 })
             })
             .collect();
@@ -229,18 +243,36 @@ impl App {
         let mut fences = Vec::new();
         for (g, rect) in groups.iter().zip(rects) {
             let Some(rect) = rect else { continue };
-            if !g.setting.collapsed {
+            if !g.rolled {
+                let view = Rect::new(
+                    rect.x,
+                    rect.y + FENCE_HEAD,
+                    rect.w,
+                    (rect.h - FENCE_HEAD - FENCE_PAD).max(0.0),
+                );
+                let content = g.members.len().div_ceil(g.cols as usize) as f32 * CELL.1;
+                let offset = self
+                    .fence_scroll
+                    .get(g.group.key())
+                    .copied()
+                    .unwrap_or(0.0)
+                    .min((content - view.h).max(0.0));
                 for (k, item) in g.members.iter().enumerate() {
                     let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
+                    let icon = Rect::new(
+                        rect.x + FENCE_PAD + c as f32 * CELL.0,
+                        rect.y + FENCE_HEAD + r as f32 * CELL.1 - offset,
+                        CELL.0,
+                        CELL.1,
+                    );
+                    // Only what the box shows is drawn (and clickable).
+                    if icon.bottom() <= view.y || icon.y >= view.bottom() {
+                        continue;
+                    }
                     icons.push(DeskIcon {
                         id: item.id.clone(),
                         name: item.name.clone(),
-                        rect: Rect::new(
-                            rect.x + FENCE_PAD + c as f32 * CELL.0,
-                            rect.y + FENCE_HEAD + r as f32 * CELL.1,
-                            CELL.0,
-                            CELL.1,
-                        ),
+                        rect: icon,
                         selected: selected(&item.id),
                         folder: item.kind == desktop_items::Kind::Folder,
                     });
@@ -271,6 +303,17 @@ impl App {
         };
         if at.0 > rect.right() - 30.0 {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
+            return true;
+        }
+        // Locked: the press is taken but no move starts (the title's menu
+        // still opens on a right click).
+        if self
+            .config
+            .desktop
+            .fences
+            .get(&key)
+            .is_some_and(|f| f.locked)
+        {
             return true;
         }
         self.desk_fence_drag = Some(FenceDrag {
@@ -444,6 +487,21 @@ impl App {
                 word("place_automatically").into(),
                 crate::icons::CACHED,
             ),
+            Entry::Icon(
+                912,
+                word(if setting.locked { "unlock" } else { "lock" }).into(),
+                crate::icons::LOCK,
+            ),
+            Entry::Icon(
+                913,
+                word(if setting.auto_hide {
+                    "auto_hide_off"
+                } else {
+                    "auto_hide"
+                })
+                .into(),
+                crate::icons::EXPAND_LESS,
+            ),
             Entry::Separator,
             self.organize_entry(),
         ];
@@ -459,6 +517,8 @@ impl App {
                 f.x = -1.0;
                 f.y = -1.0;
             }),
+            912 => self.edit_fence(key, |f| f.locked = !f.locked),
+            913 => self.edit_fence(key, |f| f.auto_hide = !f.auto_hide),
             n => {
                 self.organize(n);
             }

@@ -506,6 +506,29 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("columns", ["Columns", "Columnas", "Colonnes", "Colunas"]),
+    ("lock", ["Lock", "Bloquear", "Verrouiller", "Bloquear"]),
+    (
+        "unlock",
+        ["Unlock", "Desbloquear", "Déverrouiller", "Desbloquear"],
+    ),
+    (
+        "auto_hide",
+        [
+            "Auto-hide",
+            "Autoocultar",
+            "Masquer auto",
+            "Ocultar automático",
+        ],
+    ),
+    (
+        "auto_hide_off",
+        [
+            "Always show",
+            "Mostrar siempre",
+            "Toujours afficher",
+            "Mostrar sempre",
+        ],
+    ),
     (
         "columns_auto",
         ["Automatic", "Automáticas", "Automatiques", "Automáticas"],

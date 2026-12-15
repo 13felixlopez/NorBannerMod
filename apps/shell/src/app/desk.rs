@@ -1012,6 +1012,26 @@ impl App {
         }
     }
 
+    /// Scrolls the box under the pointer on desktop `i` (the wheel's
+    /// coordinates are the screen's, not the window's).
+    pub(super) fn desk_scroll(&mut self, i: usize, x: i32, y: i32, delta: i32) {
+        let rect = self.desks[i].rect;
+        let (lx, ly) = self.desks[i].to_logical(x - rect.left, y - rect.top);
+        let Some((key, _)) = self.desks[i]
+            .fences
+            .iter()
+            .find(|(_, r)| r.contains(lx, ly))
+            .cloned()
+        else {
+            return;
+        };
+        // A notch of the wheel moves a row; the layout clamps the rest.
+        let step = -delta as f32 / 120.0 * widgets::CELL.1;
+        let offset = self.fence_scroll.entry(key).or_insert(0.0);
+        *offset = (*offset + step).max(0.0);
+        self.desks[i].dirty = true;
+    }
+
     /// A right-click on the desktop: the menu of the widget or item under
     /// the pointer, or the desktop's own.
     fn desk_menu(&mut self, i: usize, lx: f32, ly: f32, x: i32, y: i32) {

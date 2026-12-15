@@ -700,6 +700,10 @@ section!(
         columns: u32 = 0,
         /// Only the title shows.
         collapsed: bool = false,
+        /// Kept where it is: no dragging.
+        locked: bool = false,
+        /// Rolls up to its title unless the pointer is over it.
+        auto_hide: bool = false,
     }
 );
 

@@ -1,9 +1,11 @@
-//! Fonts the user installed for themselves (Windows' "Install" on a font
-//! file), so widgets can use them; Windows' own fonts are not listed.
+//! Fonts installed on the computer, so the family pickers and widgets can
+//! use them: the user's own (Windows' "Install" on a font file) and, for the
+//! pickers, the machine's as well.
 
 use windows::{
     Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumValueW,
+        RegOpenKeyExW,
     },
     core::{PWSTR, w},
 };
@@ -11,13 +13,29 @@ use windows::{
 /// Family names of the fonts installed for this user, sorted.
 #[must_use]
 pub fn installed() -> Vec<String> {
+    families(HKEY_CURRENT_USER)
+}
+
+/// Family names of every font on the computer (the machine's and this
+/// user's), sorted.
+#[must_use]
+pub fn all_installed() -> Vec<String> {
+    let mut names = families(HKEY_LOCAL_MACHINE);
+    names.extend(families(HKEY_CURRENT_USER));
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
+/// Family names under one `Fonts` key.
+fn families(root: HKEY) -> Vec<String> {
     let mut names = Vec::new();
     // SAFETY: Reads value names of a key this function opens and closes;
     // the buffer has the length passed.
     unsafe {
         let mut key = HKEY::default();
         if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
+            root,
             w!(r"Software\Microsoft\Windows NT\CurrentVersion\Fonts"),
             None,
             KEY_READ,

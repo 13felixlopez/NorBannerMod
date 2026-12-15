@@ -765,6 +765,8 @@ pub struct App {
     desks: Vec<crate::desktop::DesktopLayer>,
     /// The desktop is being edited.
     desk_editing: bool,
+    /// How far each box is scrolled, by category key (not saved).
+    fence_scroll: std::collections::BTreeMap<String, f32>,
     /// The notes widget being written in.
     desk_note: Option<usize>,
     /// The widget the editor's inspector shows.
@@ -962,6 +964,7 @@ impl App {
             screens: Vec::new(),
             desks: Vec::new(),
             desk_editing: false,
+            fence_scroll: std::collections::BTreeMap::new(),
             desk_note: None,
             desk_focus: None,
             theme_other: Theme::default(),
@@ -3832,7 +3835,8 @@ impl App {
                 return self.desk_mouse_up(i, x, y, right);
             }
             Event::Wheel { hwnd, x, y, delta } if let Some(i) = self.desk_index(hwnd) => {
-                return self.desk_wheel(i, x, y, delta);
+                self.desk_wheel(i, x, y, delta);
+                self.desk_scroll(i, x, y, delta);
             }
             Event::Deactivated { hwnd } if self.desk_index(hwnd).is_some() => {
                 return self.finish_note();
