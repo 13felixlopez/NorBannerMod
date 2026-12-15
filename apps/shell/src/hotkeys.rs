@@ -196,6 +196,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             let up = message == WM_KEYUP || message == WM_SYSKEYUP;
             let win_before = WIN_DOWN.load(Ordering::Relaxed);
+            let async_key = unsafe { GetAsyncKeyState(i32::from(vk)) };
             let async_left = unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) };
             let async_right = unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) };
             let arrow_with_win =
@@ -214,6 +215,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 down,
                 up,
                 win_before,
+                async_key,
                 async_left,
                 async_right,
                 snapshot,
@@ -227,11 +229,13 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     // existing shortcut behavior unchanged.
     let (result, swallowed) = unsafe { keyboard_inner(code, wparam, lparam) };
 
-    if let Some((vk, flags, down, up, win_before, async_left, async_right, snapshot)) = trace {
+    if let Some((vk, flags, down, up, win_before, async_key, async_left, async_right, snapshot)) =
+        trace
+    {
         let win_after = WIN_DOWN.load(Ordering::Relaxed);
         let decision = if swallowed { "swallow" } else { "pass" };
         norbanner_shell::log::line(&format!(
-            "key-trace vk=0x{vk:02X} flags=0x{flags:02X} injected={} extended={} action={} WIN_DOWN={win_before}->{win_after} async_lwin=0x{:04X} async_rwin=0x{:04X} decision={decision} callback_us={}",
+            "key-trace vk=0x{vk:02X} flags=0x{flags:02X} injected={} extended={} action={} WIN_DOWN={win_before}->{win_after} async_vk=0x{:04X} async_lwin=0x{:04X} async_rwin=0x{:04X} decision={decision} callback_us={}",
             flags & LLKHF_INJECTED.0 != 0,
             flags & 0x01 != 0,
             if down {
@@ -241,6 +245,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             } else {
                 "other"
             },
+            async_key as u16,
             async_left as u16,
             async_right as u16,
             started.elapsed().as_micros()
