@@ -428,15 +428,87 @@ fn battery_click_outside(
 /// Whether a full-screen app (a game, a presentation) is in front: the
 /// screen then shows it, not the wallpaper behind the card.
 fn full_screen_app() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
     use windows::Win32::UI::Shell::{
         QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
     };
-    // SAFETY: a plain query with no pointers involved.
-    let state = unsafe { SHQueryUserNotificationState() };
-    matches!(
-        state,
-        Ok(QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
-    )
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowRect,
+    };
+    // SAFETY: plain queries; the monitor info is filled by Windows.
+    unsafe {
+        // Exclusive full screen and presentations are reported...
+        if matches!(
+            SHQueryUserNotificationState(),
+            Ok(QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        ) {
+            return true;
+        }
+        // ...but borderless full screen is not: a foreground window that
+        // covers its monitor whole, and is not the desktop, the bar or one
+        // of ours, counts as one.
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Norbanner"
+        ) {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+/// The desktop layers, hidden for a capture and shown again when this goes
+/// out of scope - even if the capture panics midway.
+struct HiddenLayers {
+    layers: Vec<isize>,
+}
+
+impl HiddenLayers {
+    fn hide(layers: Vec<isize>) -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        for &layer in &layers {
+            // SAFETY: Hides our own windows only.
+            unsafe {
+                let _ = ShowWindow(HWND(layer as *mut _), SW_HIDE);
+            }
+        }
+        Self { layers }
+    }
+}
+
+impl Drop for HiddenLayers {
+    fn drop(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+        for &layer in &self.layers {
+            // SAFETY: Shows our own windows only.
+            unsafe {
+                let _ = ShowWindow(HWND(layer as *mut _), SW_SHOWNOACTIVATE);
+            }
+        }
+    }
 }
 
 fn first_decodable<T>(
@@ -597,6 +669,8 @@ impl UpdateCheck {
 
 /// How often Norbanner looks whether Wallpaper Engine started or closed.
 const ENGINE_CHECK: Duration = Duration::from_secs(3);
+/// How often the screen sample behind the glass is taken again.
+const CAPTURE_REFRESH: Duration = Duration::from_secs(10);
 
 /// How long "Later" puts the update bubble off.
 const UPDATE_SNOOZE: Duration = Duration::from_secs(6 * 60 * 60);
@@ -847,6 +921,7 @@ pub struct App {
     engine_wallpaper: Option<PathBuf>,
     /// When Wallpaper Engine's running was last looked at.
     engine_checked: Instant,
+    captured_at: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
     /// When the mouse last moved, when the pointer was last looked at, and
@@ -1027,6 +1102,7 @@ impl App {
             engine_watch: None,
             engine_wallpaper: None,
             engine_checked: Instant::now(),
+            captured_at: Instant::now(),
             spectrum: None,
             pointer_seen: Instant::now(),
             pointer_polled: None,
@@ -1242,7 +1318,7 @@ impl App {
             None
         };
         let engine_same = engine == self.engine_wallpaper;
-        if stamp == self.wallpaper_stamp && engine_same && (!force || self.state.engine) {
+        if stamp == self.wallpaper_stamp && engine_same && !force {
             return;
         }
         self.engine_wallpaper = engine;
@@ -1310,15 +1386,7 @@ impl App {
                     if full_screen_app() {
                         return;
                     }
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
-                    };
-                    for layer in &layers {
-                        // SAFETY: Hides and shows our own windows only.
-                        unsafe {
-                            let _ = ShowWindow(HWND(*layer as *mut _), SW_HIDE);
-                        }
-                    }
+                    let layers = HiddenLayers::hide(layers);
                     std::thread::sleep(Duration::from_millis(120));
                     // The capture is of this rect: scale it to its own
                     // size, not the largest monitor's.
@@ -1326,12 +1394,7 @@ impl App {
                         .max(rect.bottom - rect.top)
                         .max(640) as u32;
                     let image = wallpaper::capture(rect, side);
-                    for layer in &layers {
-                        // SAFETY: As above.
-                        unsafe {
-                            let _ = ShowWindow(HWND(*layer as *mut _), SW_SHOWNOACTIVATE);
-                        }
-                    }
+                    drop(layers);
                     // The lens refracts the sharp capture at full monitor
                     // size; the panels get the blurred copy derived below.
                     if let Some(captured) = &image {
@@ -4253,6 +4316,16 @@ impl App {
                     if folder.is_some() != self.state.engine {
                         self.engine_changed(folder);
                     }
+                }
+                // The screen sample ages: take it again now and then, unless
+                // something full-screen is in front.
+                if self.config.desktop.sample_screen
+                    && !self.config.desktop.wallpaper
+                    && self.captured_at.elapsed() >= CAPTURE_REFRESH
+                    && !full_screen_app()
+                {
+                    self.captured_at = Instant::now();
+                    self.wallpaper_changed(true);
                 }
             }
             Event::Timer(TIMER_WINDOWS) => {
