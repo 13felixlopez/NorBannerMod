@@ -637,56 +637,12 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let resources_x = calendar.right() + gap;
     let resources = Rect::new(resources_x, row_y, media_x - gap - resources_x, row_h);
     let media = Rect::new(media_x, area.y, l.media_w, area.h);
-    dashboard_weather(ui, weather);
-    user_card(ui, user);
     super::weather::summary(ui, weather);
+    user_card(ui, user);
     date_card(ui, date);
     calendar_card(ui, calendar, dash);
     short_resources(ui, resources, dash);
     dashboard_media(ui, media);
-}
-
-fn dashboard_weather(ui: &mut Ui, rect: Rect) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    ui.card(rect, t.rounding.extra_large);
-    let inner = rect.inset(t.padding.small);
-    let condition_h = t.font.smaller * 1.5;
-    let weather_chip = Rect::new(inner.x, inner.y, inner.w, (inner.h - condition_h).max(1.0));
-    super::weather::chip(ui, weather_chip, false);
-    if let Some(report) = ui.state.weather.report.as_ref() {
-        let condition = word(crate::weather::label_key(crate::weather::kind(report.code)));
-        ui.p.text(
-            condition,
-            Rect::new(
-                inner.x + t.padding.large,
-                inner.bottom() - condition_h,
-                (inner.w - t.padding.large * 2.0).max(1.0),
-                t.font.smaller * 1.4,
-            ),
-            TextStyle::new(t.font.smaller).center(),
-            pal.on_surface_variant,
-        );
-    } else {
-        let status = if ui.state.weather.loading {
-            word("weather_loading")
-        } else if ui.state.weather.error.is_some() {
-            word("weather_retry")
-        } else {
-            word("weather_loading")
-        };
-        ui.p.text(
-            status,
-            Rect::new(
-                inner.x + t.padding.small,
-                inner.bottom() - condition_h,
-                (inner.w - t.padding.small * 2.0).max(1.0),
-                t.font.smaller * 1.4,
-            ),
-            TextStyle::new(t.font.smaller * 0.9).center(),
-            pal.on_surface_variant,
-        );
-    }
 }
 
 fn media_page(ui: &mut Ui, area: Rect) {
@@ -1134,7 +1090,7 @@ fn short_resources(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let pal = *ui.pal;
     ui.card(rect, t.rounding.large);
     let usage = ui.state.usage;
-     let targets = [
+    let targets = [
         usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
         (usage.memory_total > 0).then_some(usage.memory().clamp(0.0, 1.0)),
         (usage.disk_total > 0).then_some(usage.disk().clamp(0.0, 1.0)),
