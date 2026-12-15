@@ -103,6 +103,8 @@ export interface Config {
     enabled: boolean;
     /** Draw the wallpaper behind the desktop (off shows the real one). */
     wallpaper?: boolean;
+    /** Read the colours from the screen itself instead of the wallpaper file. */
+    sampleScreen?: boolean;
     /** What an icon does under the pointer. */
     hoverEffect?: HoverEffect;
     /** Folders in the theme's colours instead of Windows' yellow. */

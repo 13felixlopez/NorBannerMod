@@ -730,6 +730,10 @@ section!(
         /// Draw the wallpaper behind the desktop. Off, the real one shows
         /// through (Wallpaper Engine's included).
         wallpaper: bool = true,
+        /// Take the colours and the glass from the screen itself, so they
+        /// match what a wallpaper program draws; off, from the wallpaper
+        /// file (cheaper, but only as faithful as its preview).
+        sample_screen: bool = true,
         /// Show the Desktop folder's files and shortcuts.
         icons: bool = true,
         /// What an icon does under the pointer: `lift`, `glow`, `tile` or

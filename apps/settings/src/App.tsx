@@ -410,6 +410,10 @@ export function App() {
           <Toggle label={t.desktopWallpaper} checked={config.desktop?.wallpaper ?? true}
             onChange={(wallpaper) => change({ desktop: { wallpaper } })} />
         </SubRow>
+        <SubRow open={config.desktop?.enabled ?? true} label={t.desktopSampleScreen}>
+          <Toggle label={t.desktopSampleScreen} checked={config.desktop?.sampleScreen ?? true}
+            onChange={(sampleScreen) => change({ desktop: { sampleScreen } })} />
+        </SubRow>
         <SubRow open={config.desktop?.enabled ?? true} label={t.hoverEffect}>
           <Select label={t.hoverEffect} value={config.desktop?.hoverEffect ?? "lift"}
             options={HOVER_EFFECTS.map((value) => ({ value, label: hoverLabel(t, value) }))}

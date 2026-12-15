@@ -924,6 +924,10 @@ impl App {
                 });
                 return;
             }
+            // A box's title or corner comes first, even over an icon.
+            if self.press_fence(i, (lx, ly)) {
+                return;
+            }
             let icon = self.desks[i]
                 .icons
                 .iter()
@@ -931,7 +935,6 @@ impl App {
                 .map(|(id, _)| id.clone());
             match icon {
                 Some(id) => self.press_icon(i, id, (lx, ly)),
-                None if self.press_fence(i, (lx, ly)) => {}
                 None => self.press_empty(i, (lx, ly)),
             }
             return;

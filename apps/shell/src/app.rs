@@ -425,6 +425,20 @@ fn battery_click_outside(
     !content.contains(point.0, point.1) && action != Some(&Action::ToggleBattery)
 }
 
+/// Whether a full-screen app (a game, a presentation) is in front: the
+/// screen then shows it, not the wallpaper behind the card.
+fn full_screen_app() -> bool {
+    use windows::Win32::UI::Shell::{
+        QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+    };
+    // SAFETY: a plain query with no pointers involved.
+    let state = unsafe { SHQueryUserNotificationState() };
+    matches!(
+        state,
+        Ok(QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+    )
+}
+
 fn first_decodable<T>(
     engine: Option<PathBuf>,
     current: Option<PathBuf>,
@@ -1245,8 +1259,9 @@ impl App {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
         // The desktop shows the wallpaper itself, at the largest screen's
-        // size.
-        let full_side = (self.config.desktop.enabled && !self.state.engine).then(|| {
+        // size - and the liquid glass lens needs it sharp even when a
+        // wallpaper program draws its own.
+        let full_side = self.config.desktop.enabled.then(|| {
             self.screens
                 .iter()
                 .map(|s| (s.rect.right - s.rect.left).max(s.rect.bottom - s.rect.top))
@@ -1254,6 +1269,22 @@ impl App {
                 .unwrap_or(1920)
                 .max(640) as u32
         });
+        // The screen itself is the source when the desktop does not paint
+        // the wallpaper: a wallpaper program draws its own picture, and a
+        // preview can look nothing like it.
+        let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
+        let rect = self
+            .screens
+            .iter()
+            .find(|s| s.rect.left == 0 && s.rect.top == 0)
+            .or(self.screens.first())
+            .map_or(windows::Win32::Foundation::RECT::default(), |s| s.rect);
+        // Our own layers, out of the way while the screen is captured.
+        let layers: Vec<isize> = if from_screen {
+            self.desks.iter().map(|desk| desk.hwnd.0 as isize).collect()
+        } else {
+            Vec::new()
+        };
         let _ = thread::Builder::new()
             .name("backdrop".into())
             .spawn(move || {
@@ -1262,7 +1293,10 @@ impl App {
                 use norbanner_shell::wallpaper;
                 let engine = wallpaper::engine();
                 let current = wallpaper::current();
-                if let Some(side) = full_side
+                // From the screen there is a sharp capture for the lens, so
+                // the file (often a tiny project preview) is not needed.
+                if !from_screen
+                    && let Some(side) = full_side
                     && let Some(full) = first_decodable(engine.clone(), current.clone(), |path| {
                         wallpaper::full(path, side)
                     })
@@ -1270,9 +1304,40 @@ impl App {
                     let _ = tx.send(Work::Wallpaper(generation, full));
                     wake(control);
                 }
-                let Some(mut image) =
+                let glass = if from_screen {
+                    // A game in front is not what is behind the card: keep
+                    // the last picture instead of photographing it.
+                    if full_screen_app() {
+                        return;
+                    }
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
+                    };
+                    for layer in &layers {
+                        // SAFETY: Hides and shows our own windows only.
+                        unsafe {
+                            let _ = ShowWindow(HWND(*layer as *mut _), SW_HIDE);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(120));
+                    let image = wallpaper::capture(rect, full_side.unwrap_or(1920));
+                    for layer in &layers {
+                        // SAFETY: As above.
+                        unsafe {
+                            let _ = ShowWindow(HWND(*layer as *mut _), SW_SHOWNOACTIVATE);
+                        }
+                    }
+                    // The lens refracts the sharp capture at full monitor
+                    // size; the panels get the blurred copy derived below.
+                    if let Some(captured) = &image {
+                        let _ = tx.send(Work::Wallpaper(generation, captured.clone()));
+                        wake(control);
+                    }
+                    image
+                } else {
                     first_decodable(engine, current, |path| wallpaper::thumbnail(path, 360))
-                else {
+                };
+                let Some(mut image) = glass else {
                     return;
                 };
                 let radius = (image.width.max(image.height) / 30).max(2) as usize;
@@ -1293,18 +1358,32 @@ impl App {
     fn compute_wallpaper_source(&self, generation: u64) {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
+        // With the desktop painting the wallpaper itself, the file is what
+        // is seen; without it, the screen is (a wallpaper program draws its
+        // own picture, which no file has).
+        let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
+        let rect = self
+            .screens
+            .iter()
+            .find(|s| s.rect.left == 0 && s.rect.top == 0)
+            .or(self.screens.first())
+            .map_or(windows::Win32::Foundation::RECT::default(), |s| s.rect);
         let _ = thread::Builder::new()
             .name("wallpaper-colours".into())
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 use norbanner_shell::wallpaper;
-                // Wallpaper Engine's wallpaper is what the user sees; the
-                // static one behind it is the fallback.
-                let source = wallpaper::engine()
-                    .and_then(|path| wallpaper::pixels(&path))
-                    .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
-                    .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
+                let source = if from_screen {
+                    wallpaper::capture(rect, 128).map(|image| wallpaper::pixels_of(&image))
+                } else {
+                    // Wallpaper Engine's wallpaper is what the user sees;
+                    // the static one behind it is the fallback.
+                    wallpaper::engine()
+                        .and_then(|path| wallpaper::pixels(&path))
+                        .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
+                }
+                .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
                 if let Some(source) = source {
                     let _ = tx.send(Work::Theme(generation, source));
                     // SAFETY: As in `start_workers`.

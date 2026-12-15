@@ -157,7 +157,7 @@ impl App {
                     .unwrap_or_default();
                 let n = members.len();
                 let cols = if setting.columns > 0 {
-                    setting.columns.min(n as u32).max(1)
+                    setting.columns.max(1)
                 } else {
                     (match n {
                         1..=2 => n,
@@ -178,12 +178,9 @@ impl App {
                 // A full box stops at the screen and scrolls: the wheel over
                 // it moves its rows.
                 let max_h = (work.h - FENCE_PAD * 2.0).max(FENCE_HEAD + CELL.1);
-                // The user can stop a box at a number of rows; 0 fits all.
-                let shown_rows = if setting.rows > 0 {
-                    setting.rows.clamp(1, rows)
-                } else {
-                    rows
-                };
+                // The user can stop a box at any number of rows (even with
+                // room to spare): 0 fits the content.
+                let shown_rows = if setting.rows > 0 { setting.rows } else { rows };
                 let h = if rolled {
                     FENCE_HEAD
                 } else {
@@ -362,7 +359,7 @@ impl App {
             // Columns and rows from where the corner is dragged.
             let cols = (((at.0 - drag.start.x) - FENCE_PAD * 2.0) / widgets::CELL.0)
                 .round()
-                .clamp(1.0, 8.0) as u32;
+                .clamp(1.0, 16.0) as u32;
             let rows = ((at.1 - drag.start.y - FENCE_HEAD - FENCE_PAD) / widgets::CELL.1)
                 .round()
                 .max(1.0) as u32;
@@ -510,7 +507,7 @@ impl App {
             Entry::SubIcon(
                 word("background").into(),
                 crate::icons::APPS,
-                ["glass", "liquid", "solid", "none"]
+                ["glass", "liquid", "frosted", "dark", "solid", "none"]
                     .iter()
                     .enumerate()
                     .map(|(n, name)| {
@@ -569,8 +566,10 @@ impl App {
             }),
             912 => self.edit_fence(key, |f| f.locked = !f.locked),
             913 => self.edit_fence(key, |f| f.auto_hide = !f.auto_hide),
-            n @ 920..=923 => self.edit_fence(key, |f| {
-                f.background = ["glass", "liquid", "solid", "none"][(n - 920) as usize].to_string();
+            n @ 920..=925 => self.edit_fence(key, |f| {
+                f.background = ["glass", "liquid", "frosted", "dark", "solid", "none"]
+                    [(n - 920) as usize]
+                    .to_string();
             }),
             n => {
                 self.organize(n);

@@ -209,22 +209,113 @@ pub fn full(path: &Path, side: u32) -> Option<IconImage> {
 /// Material You source colour. Requires COM on the thread.
 #[must_use]
 pub fn pixels(path: &Path) -> Option<Vec<u32>> {
-    let image = thumbnail(path, 128)?;
-    Some(
+    thumbnail(path, 128).map(|image| pixels_of(&image))
+}
+
+/// The image's pixels as 0xRRGGBB, unscaling premultiplied alpha.
+#[must_use]
+pub fn pixels_of(image: &IconImage) -> Vec<u32> {
+    image
+        .bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[3] > 0)
+        .map(|px| {
+            // Undo premultiplication for partly transparent images.
+            let a = u32::from(px[3]);
+            let un = |c: u8| (u32::from(c) * 255 / a).min(255);
+            (un(px[2]) << 16) | (un(px[1]) << 8) | un(px[0])
+        })
+        .collect()
+}
+
+/// The screen's picture of `rect` (screen pixels), scaled to `side`×`side`:
+/// colours that match what is shown when a wallpaper program draws its own
+/// wallpaper instead of setting Windows'.
+#[must_use]
+pub fn capture(rect: windows::Win32::Foundation::RECT, side: u32) -> Option<IconImage> {
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ, ReleaseDC, SRCCOPY,
+        SelectObject, SetStretchBltMode, StretchBlt,
+    };
+    let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+    if w <= 0 || h <= 0 || side == 0 {
+        return None;
+    }
+    // Keep the screen's aspect: the glass draws the image over the whole
+    // rect, so a square capture would be stretched and shifted there.
+    let scale = side as f64 / w.max(h) as f64;
+    let dw = ((w as f64) * scale).round().max(1.0) as i32;
+    let dh = ((h as f64) * scale).round().max(1.0) as i32;
+    // SAFETY: every GDI object made here is released before returning, and
+    // the pixels are copied out of the DIB section while it is alive.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: dw,
+                // Negative: rows top to bottom.
+                biHeight: -dh,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let section = CreateDIBSection(
+            Some(screen),
+            &raw const info,
+            DIB_RGB_COLORS,
+            &raw mut bits,
+            None,
+            0,
+        );
+        let mut image = None;
+        if let Ok(section) = section
+            && !bits.is_null()
+        {
+            let old = SelectObject(memory, HGDIOBJ(section.0));
+            SetStretchBltMode(memory, HALFTONE);
+            if StretchBlt(
+                memory,
+                0,
+                0,
+                dw,
+                dh,
+                Some(screen),
+                rect.left,
+                rect.top,
+                w,
+                h,
+                SRCCOPY | CAPTUREBLT,
+            )
+            .as_bool()
+            {
+                let len = (dw * dh * 4) as usize;
+                let mut bgra = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
+                // GDI leaves alpha undefined; the screen is opaque.
+                for px in bgra.as_chunks_mut::<4>().0 {
+                    px[3] = 255;
+                }
+                image = Some(IconImage {
+                    width: dw as u32,
+                    height: dh as u32,
+                    bgra,
+                });
+            }
+            SelectObject(memory, old);
+            let _ = DeleteObject(HGDIOBJ(section.0));
+        }
+        let _ = DeleteDC(memory);
+        let _ = ReleaseDC(None, screen);
         image
-            .bgra
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[3] > 0)
-            .map(|px| {
-                // Undo premultiplication for partly transparent images.
-                let a = u32::from(px[3]);
-                let un = |c: u8| (u32::from(c) * 255 / a).min(255);
-                (un(px[2]) << 16) | (un(px[1]) << 8) | un(px[0])
-            })
-            .collect(),
-    )
+    }
 }
 
 /// Sets `path` as the wallpaper of every monitor. Requires COM.

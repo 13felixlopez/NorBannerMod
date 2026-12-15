@@ -1505,6 +1505,8 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Tertiary", "Terciario", "Tertiaire", "Terciária"],
     ),
     ("glass", ["Glass", "Vidrio", "Verre", "Vidro"]),
+    ("frosted", ["Frosted", "Escarchado", "Givré", "Gelado"]),
+    ("dark", ["Dark", "Oscuro", "Sombre", "Escuro"]),
     ("background", ["Background", "Fondo", "Fond", "Fundo"]),
     ("solid", ["Solid", "Sólido", "Plein", "Sólido"]),
     ("none", ["None", "Ninguno", "Aucun", "Nenhum"]),
