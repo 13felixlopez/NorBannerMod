@@ -63,6 +63,7 @@ pub fn set_star_play(waiting: bool) {
 /// The volume keys change the volume through the shell (see the top).
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
+static TRACE_ARROW_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 /// Workspace (1-based) asked for with Win+digit, switched to once Windows
 /// key is released (switching sends Ctrl+Win+arrows, which must not mix
@@ -128,7 +129,7 @@ fn key_trace_enabled() -> bool {
 }
 
 fn is_trace_key(vk: u16) -> bool {
-    matches!(vk, 0x5B | 0x5C | 0x25..=0x28 | 0x10 | 0x11 | 0x12)
+    matches!(vk, 0x5B | 0x5C | 0x25..=0x28 | 0x10..=0x12 | 0xA0..=0xA5)
 }
 
 /// Captures the foreground window and its monitor work area. Called only
@@ -199,7 +200,14 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             let async_right = unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) };
             let arrow_with_win =
                 matches!(vk, 0x25..=0x28) && (win_before || async_left < 0 || async_right < 0);
-            let snapshot = (arrow_with_win && down).then(foreground_snapshot);
+            let snapshot = if matches!(vk, 0x25..=0x28) && up {
+                TRACE_ARROW_DOWN.store(false, Ordering::Relaxed);
+                None
+            } else if arrow_with_win && down && !TRACE_ARROW_DOWN.swap(true, Ordering::Relaxed) {
+                Some(foreground_snapshot())
+            } else {
+                None
+            };
             (
                 vk,
                 info.flags.0,
@@ -477,7 +485,10 @@ mod tests {
 
     #[test]
     fn key_trace_filter_covers_modifiers_and_navigation_keys_only() {
-        for key in [0x5B, 0x5C, 0x25, 0x26, 0x27, 0x28, 0x10, 0x11, 0x12] {
+        for key in [
+            0x5B, 0x5C, 0x25, 0x26, 0x27, 0x28, 0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4,
+            0xA5,
+        ] {
             assert!(is_trace_key(key), "missing trace key 0x{key:02X}");
         }
         for key in [0x31, 0x41, 0x5A, 0xA0, 0xA1, 0xA2, 0xA3] {
