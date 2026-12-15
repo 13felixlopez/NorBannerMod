@@ -6,15 +6,17 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [0.1.86]
+## [0.1.87]
 
 ### English
 
 - **Swap the app icons and the app's name on the bar**: right-click an empty spot of the bar and choose "Swap app icons and name", or use the new button in Settings → Bar. The icons move to where the name was and the name to where the icons were. It works with the bar on any edge (left, right, top or bottom), and choosing it again puts them back.
+- **Releases no longer fail when the build machine's antivirus is still starting**: the release check now waits for Microsoft Defender to come on before analyzing the files. The analysis is still required.
 
 ### Español
 
 - **Intercambia los iconos y el nombre de la app en la barra**: clic derecho en un espacio vacío de la barra y elige "Intercambiar iconos y nombre de la app", o usa el botón nuevo en Configuración → Barra. Los iconos pasan a donde estaba el nombre y el nombre a donde estaban los iconos. Funciona con la barra en cualquier borde (izquierda, derecha, arriba o abajo), y elegirlo otra vez los devuelve a su sitio.
+- **Las publicaciones ya no fallan cuando el antivirus de la máquina de compilación aún está arrancando**: la revisión espera a que Microsoft Defender se encienda antes de analizar los archivos. El análisis sigue siendo obligatorio.
 
 ## [0.1.85]
 
