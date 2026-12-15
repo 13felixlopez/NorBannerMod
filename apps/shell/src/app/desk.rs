@@ -17,6 +17,16 @@ use windows::Win32::{
 
 use super::{App, Work, wake};
 
+use crate::{
+    actions::{Action, Desk},
+    desktop::{DesktopLayer, Drag, Grab},
+    menu::Entry,
+    modules::widgets::{self, CELL, DeskIcon, DeskView, GRID},
+    strings::{self, word},
+    tokens::Tokens,
+    ui::{HitKind, Ui},
+};
+
 /// Balances a successful COM apartment initialization on this worker thread.
 struct ComApartment;
 
@@ -28,16 +38,6 @@ impl Drop for ComApartment {
         }
     }
 }
-
-use crate::{
-    actions::{Action, Desk},
-    desktop::{DesktopLayer, Drag, Grab},
-    menu::Entry,
-    modules::widgets::{self, CELL, DeskIcon, DeskView, GRID},
-    strings::{self, word},
-    tokens::Tokens,
-    ui::{HitKind, Ui},
-};
 
 const COLORS: [&str; 3] = ["primary", "secondary", "tertiary"];
 const BACKGROUNDS: [&str; 4] = ["glass", "liquid", "solid", "none"];
