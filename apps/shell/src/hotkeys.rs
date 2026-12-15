@@ -18,10 +18,21 @@
 //! to Windows: Windows would show its own indicator for a frame or two
 //! before the shell could hide it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    env,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    },
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
@@ -31,8 +42,9 @@ use windows::Win32::{
             VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
-            CallNextHookEx, GetClassNameW, GetForegroundWindow, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
-            LLKHF_INJECTED, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
+            CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+            HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, SetWindowsHookExW,
+            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
             WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         },
     },
@@ -113,7 +125,137 @@ fn taskbar_in_front() -> bool {
     name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd"
 }
 
+fn key_trace_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| env::var("NORBANNER_KEY_TRACE").is_ok_and(|value| value == "1"))
+}
+
+fn is_trace_key(vk: u16) -> bool {
+    matches!(vk, 0x5B | 0x5C | 0x25..=0x28 | 0x10 | 0x11 | 0x12)
+}
+
+/// Captures the foreground window and its monitor work area. Called only
+/// when key tracing is explicitly enabled.
+fn foreground_snapshot() -> String {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return "foreground=none".to_string();
+    }
+
+    let mut class = [0u16; 128];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    let mut title = [0u16; 512];
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
+    let mut rect = RECT::default();
+    let rect_text = if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+        format!(
+            "{},{},{},{}",
+            rect.left, rect.top, rect.right, rect.bottom
+        )
+    } else {
+        "unavailable".to_string()
+    };
+
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let work_text = if monitor.is_invalid() {
+        "unavailable".to_string()
+    } else {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            format!(
+                "{},{},{},{}",
+                info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom
+            )
+        } else {
+            "unavailable".to_string()
+        }
+    };
+
+    format!(
+        "hwnd={} class={:?} title={:?} rect={} work={}",
+        hwnd.0 as isize,
+        String::from_utf16_lossy(&class[..class_len]),
+        String::from_utf16_lossy(&title[..title_len]),
+        rect_text,
+        work_text
+    )
+}
+
+/// Tracing wraps the real callback so timing and decisions include every
+/// early-return path without changing the hook's input handling.
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let started = std::time::Instant::now();
+    let tracing = key_trace_enabled();
+    let trace = if tracing && code == HC_ACTION as i32 {
+        // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
+        let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let vk = info.vkCode as u16;
+        is_trace_key(vk).then(|| {
+            let message = wparam.0 as u32;
+            let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+            let win_before = WIN_DOWN.load(Ordering::Relaxed);
+            let async_left = unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) };
+            let async_right = unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) };
+            let arrow_with_win = matches!(vk, 0x25..=0x28)
+                && (win_before || async_left < 0 || async_right < 0);
+            let snapshot = (arrow_with_win && down).then(foreground_snapshot);
+            (
+                vk,
+                info.flags.0,
+                down,
+                up,
+                win_before,
+                async_left,
+                async_right,
+                snapshot,
+            )
+        })
+    } else {
+        None
+    };
+
+    // SAFETY: The original callback owns the hook event and handles all
+    // existing shortcut behavior unchanged.
+    let result = unsafe { keyboard_inner(code, wparam, lparam) };
+
+    if let Some((vk, flags, down, up, win_before, async_left, async_right, snapshot)) = trace {
+        let win_after = WIN_DOWN.load(Ordering::Relaxed);
+        let decision = if result.0 == 1 { "swallow" } else { "pass" };
+        norbanner_shell::log::line(&format!(
+            "key-trace vk=0x{vk:02X} flags=0x{flags:02X} injected={} extended={} action={} WIN_DOWN={win_before}->{win_after} async_lwin=0x{:04X} async_rwin=0x{:04X} decision={decision} callback_us={}",
+            flags & LLKHF_INJECTED.0 != 0,
+            flags & 0x01 != 0,
+            if down { "down" } else if up { "up" } else { "other" },
+            async_left as u16,
+            async_right as u16,
+            started.elapsed().as_micros()
+        ));
+        if let Some(before) = snapshot {
+            norbanner_shell::log::line(&format!("key-trace snap-before {before}"));
+            let _ = thread::Builder::new()
+                .name("norbanner-key-trace".into())
+                .spawn(|| {
+                    thread::sleep(Duration::from_millis(300));
+                    norbanner_shell::log::line(&format!(
+                        "key-trace snap-after {}",
+                        foreground_snapshot()
+                    ));
+                });
+        }
+    }
+
+    result
+}
+
+unsafe extern "system" fn keyboard_inner(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
