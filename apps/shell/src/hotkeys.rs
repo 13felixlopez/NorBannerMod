@@ -187,8 +187,11 @@ fn foreground_snapshot() -> String {
 /// Tracing wraps the real callback so timing and decisions include every
 /// early-return path without changing the hook's input handling.
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if !key_trace_enabled() {
+        // SAFETY: Tracing is disabled; use the original callback directly.
+        return unsafe { keyboard_inner(code, wparam, lparam) };
+    }
     let started = std::time::Instant::now();
-    let tracing = key_trace_enabled();
     let trace = if tracing && code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -474,6 +477,16 @@ mod tests {
             Some((MOD_NOREPEAT | MOD_CONTROL, u32::from(b'X')))
         );
         assert_eq!(parse("ctrl+banana"), None);
+    }
+
+    #[test]
+    fn key_trace_filter_covers_modifiers_and_navigation_keys_only() {
+        for key in [0x5B, 0x5C, 0x25, 0x26, 0x27, 0x28, 0x10, 0x11, 0x12] {
+            assert!(is_trace_key(key), "missing trace key 0x{key:02X}");
+        }
+        for key in [0x31, 0x41, 0x5A, 0xA0, 0xA1, 0xA2, 0xA3] {
+            assert!(!is_trace_key(key), "unexpected trace key 0x{key:02X}");
+        }
     }
 
     #[test]
