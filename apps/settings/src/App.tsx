@@ -18,6 +18,29 @@ export type Section = "style" | "bar" | "panels" | "look" | "general" | "about";
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
+function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
+  value: string; label: string; hint: string; browse: string; reset: string; onSave: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return <Row label={label} hint={hint} stacked>
+    <div className="mascot-source">
+      <input className="text-input wide" value={draft} aria-label={label}
+        placeholder="https://… or local file path" onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => { if (draft !== value) onSave(draft); }}
+        onKeyDown={(e) => { if (e.key === "Enter") { onSave(draft); e.currentTarget.blur(); } }} />
+      <div className="mascot-source-actions">
+        <button type="button" className="tonal-button" onClick={() => {
+          void pickLogo(browse).then((path) => {
+            if (path) { setDraft(path); onSave(path); }
+          });
+        }}>{browse}</button>
+        <button type="button" className="text-link" onClick={() => { setDraft(""); onSave(""); }}>{reset}</button>
+      </div>
+    </div>
+  </Row>;
+}
+
 const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "general", "about"];
 
 /** Line icons for the navigation pane, drawn on a 24-unit grid. */
@@ -417,6 +440,24 @@ export function App() {
           <Toggle label={t.dashboard} checked={config.dashboard.enabled}
             onChange={(enabled) => change({ dashboard: { enabled } })} />
         </Row>
+        <SubRow open={config.dashboard.enabled} label={t.dashboardSections}>
+          <div className="dashboard-sections">
+            {([
+              ["dashboard", t.dashboard], ["media", t.dashboardMedia], ["performance", t.dashboardPerformance],
+              ["weather", t.dashboardWeather], ["workspaces", t.dashboardWorkspaces], ["terminal", t.dashboardTerminal],
+            ] as const).map(([id, label]) => {
+              const enabledSections = config.dashboard.sections ?? ["dashboard", "media", "performance", "weather", "workspaces"];
+              const enabled = enabledSections.includes(id);
+              return <Row key={id} label={label}>
+                <Toggle label={label} checked={enabled}
+                  disabled={enabled && enabledSections.length <= 1}
+                  onChange={(next) => change({ dashboard: { sections: next
+                    ? [...enabledSections, id]
+                    : enabledSections.filter((section) => section !== id) } })} />
+              </Row>;
+            })}
+          </div>
+        </SubRow>
         <SubRow open={config.dashboard.enabled} label={t.showOnHover}>
           <Toggle label={t.showOnHover} checked={config.dashboard.showOnHover}
             onChange={(showOnHover) => change({ dashboard: { showOnHover } })} />
@@ -453,6 +494,18 @@ export function App() {
             ]}
             onChange={(mediaStyle) => change({ dashboard: { mediaStyle: mediaStyle as "front" | "classic" } })} />
         </Row>
+        <Row label={t.performanceLayout} hint={t.performanceLayoutHint}>
+          <Select label={t.performanceLayout} value={config.dashboard.performanceStyle ?? "rings"}
+            options={[
+              { value: "rings", label: t.performanceOrbit },
+              { value: "tiles", label: t.performanceTiles },
+              { value: "caelestia", label: t.performanceCaelestia },
+            ]}
+            onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
+        </Row>
+        <DashboardMascotSource value={config.dashboard.mascot ?? ""}
+          label={t.dashboardMascot} hint={t.dashboardMascotHint} browse={t.dashboardMascotBrowse}
+          reset={t.dashboardMascotReset} onSave={(mascot) => change({ dashboard: { mascot } })} />
       </Card>
       <Card title={t.launcher}>
         <Row label={t.enabled} hint={t.launcherHint}>

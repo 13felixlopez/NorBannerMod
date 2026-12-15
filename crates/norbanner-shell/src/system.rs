@@ -89,12 +89,43 @@ pub fn input_language() -> Option<String> {
 #[must_use]
 pub fn is_windows_11() -> bool {
     static WINDOWS_11: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *WINDOWS_11.get_or_init(|| windows_build().is_none_or(|build| build >= 22000))
+    *WINDOWS_11.get_or_init(|| windows_build_number().is_none_or(|build| build >= 22000))
+}
+
+/// The installed Windows edition, with its product generation inferred from
+/// the build number (the registry's ProductName can still say "Windows 10").
+#[must_use]
+pub fn windows_name() -> Option<String> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let edition = registry_string(w!("EditionID"))?;
+        let edition = match edition.as_str() {
+            "Professional" => "Pro",
+            "ProfessionalN" => "Pro N",
+            "Core" => "Home",
+            "CoreN" => "Home N",
+            "Enterprise" => "Enterprise",
+            "EnterpriseN" => "Enterprise N",
+            "Education" => "Education",
+            "EducationN" => "Education N",
+            other => other,
+        };
+        let generation = if is_windows_11() { 11 } else { 10 };
+        Some(format!("Windows {generation} {edition}"))
+    })
+    .clone()
+}
+
+/// The Windows build number, read once from the version registry key.
+#[must_use]
+pub fn windows_build_number() -> Option<u32> {
+    static BUILD: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(read_windows_build)
 }
 
 /// The Windows build number, e.g. 26100. Windows reports "10.0" for both
 /// Windows 10 and 11; only the build tells them apart.
-fn windows_build() -> Option<u32> {
+fn read_windows_build() -> Option<u32> {
     let mut buffer = [0u16; 16];
     let mut size = size_of_val(&buffer) as u32;
     // SAFETY: `buffer` and `size` describe a valid buffer for the string.
@@ -116,6 +147,31 @@ fn windows_build() -> Option<u32> {
         .position(|&unit| unit == 0)
         .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..len]).parse().ok()
+}
+
+fn registry_string(value_name: PCWSTR) -> Option<String> {
+    let mut buffer = [0u16; 128];
+    let mut size = size_of_val(&buffer) as u32;
+    // SAFETY: The registry call writes only within the provided UTF-16 buffer.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            value_name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
+    let len = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    let value = String::from_utf16_lossy(&buffer[..len]);
+    (!value.is_empty()).then_some(value)
 }
 
 /// A DWORD from the user's personalization settings.

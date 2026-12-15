@@ -69,13 +69,17 @@ export interface Config {
     popouts: { activeWindow: boolean; tray: boolean; statusIcons: boolean };
   };
   dashboard: {
-    enabled: boolean; showOnHover: boolean; dragThreshold: number; resourceUpdateInterval: number;
+    enabled: boolean; sections?: string[]; showOnHover: boolean; dragThreshold: number; resourceUpdateInterval: number;
     /** The screen edge the dashboard opens from. */
     side: "left" | "right" | "top" | "bottom";
     /** The lyrics island, how its lyrics move, and the dashboard's size (1 = normal). */
     lyrics: boolean; lyricsAnimation: LyricsAnimation; scale: number;
     /** How the playing song looks: the cover filling the card, or round. */
     mediaStyle?: "front" | "classic";
+    /** Arrangement of the Performance page gauges. */
+    performanceStyle?: "rings" | "tiles" | "caelestia";
+    /** Local GIF/image path or an HTTPS URL for the Dashboard mascot. */
+    mascot?: string;
   };
   launcher: {
     enabled: boolean; showOnHover: boolean; dragThreshold: number; maxShown: number;

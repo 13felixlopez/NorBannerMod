@@ -37,6 +37,7 @@ pub enum Event {
         vk: u16,
         ctrl: bool,
         shift: bool,
+        win: bool,
     },
     Char(char),
     Deactivated {

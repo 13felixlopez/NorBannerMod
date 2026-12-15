@@ -11,6 +11,7 @@ pub mod drip;
 pub mod launcher;
 pub mod lyric_fx;
 pub mod lyrics;
+pub mod mascot;
 pub mod mixer;
 pub mod neon;
 pub mod osd;

@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[cfg(debug_assertions)]
+use std::net::{SocketAddr, TcpStream};
+
 use anyhow::{Context, Result};
 use norbanner_config::{Config, Mode, SchemeSource, Side};
 use norbanner_shell::{
@@ -148,6 +151,7 @@ enum Work {
     ),
     Avatar(IconImage),
     Logo(IconImage),
+    Mascot(u64, Option<Vec<IconImage>>),
     Backdrop(u64, IconImage),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
@@ -501,6 +505,20 @@ fn settings_exe() -> Option<PathBuf> {
         .filter(|path| path.is_file())
 }
 
+/// In debug builds the Settings WebView needs the Vite server. When it is not
+/// running, open the shell config directly instead of a dead localhost page.
+fn settings_dev_server_available() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        let address = SocketAddr::from(([127, 0, 0, 1], 1420));
+        TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        true
+    }
+}
+
 /// How long between background looks for a newer version.
 const UPDATE_EVERY: Duration = Duration::from_secs(20 * 60 * 60);
 /// How long without input counts as the user being away (an install
@@ -833,6 +851,9 @@ pub struct App {
     engine_checked: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
+    /// Dashboard mascot animation advances only while its page is visible.
+    dashboard_cat_tick: Instant,
+    dashboard_mascot_generation: u64,
     /// When the mouse last moved, when the pointer was last looked at, and
     /// whether a look is due shortly.
     pointer_seen: Instant,
@@ -1011,6 +1032,8 @@ impl App {
             engine_wallpaper: None,
             engine_checked: Instant::now(),
             spectrum: None,
+            dashboard_cat_tick: Instant::now(),
+            dashboard_mascot_generation: 0,
             pointer_seen: Instant::now(),
             pointer_polled: None,
             pointer_timer: false,
@@ -1140,6 +1163,7 @@ impl App {
             }
         };
         self.load_backdrop(self.wallpaper_generation);
+        self.load_dashboard_mascot(self.config.dashboard.mascot.clone());
         // Apps, the account picture and the logo, once.
         let tx = self.work_tx.clone();
         let logo_path = self.config.bar.logo.clone();
@@ -1470,7 +1494,6 @@ impl App {
         self.refresh_lock_keys();
         self.refresh_desktops();
         self.refresh_active();
-        self.state.usage = self.sampler.sample();
     }
 
     fn refresh_lock_keys(&mut self) {
@@ -1733,6 +1756,7 @@ impl App {
             return;
         }
         let theme_changed = config.theme != self.config.theme;
+        let mascot_changed = config.dashboard.mascot != self.config.dashboard.mascot;
         if config.bar.logo != self.config.bar.logo {
             let tx = self.work_tx.clone();
             let control = self.control.0 as isize;
@@ -1759,6 +1783,9 @@ impl App {
         }
         let desktop_changed = config.desktop != self.config.desktop;
         self.config = config;
+        if mascot_changed {
+            self.load_dashboard_mascot(self.config.dashboard.mascot.clone());
+        }
         if desktop_changed {
             self.desk_note = None;
             self.sync_desks();
@@ -2222,10 +2249,15 @@ impl App {
         }
     }
 
-    /// Whether lyrics are looked up: for the island, or for a lyrics widget
-    /// (or a music widget showing them) on the desktop.
+    /// Whether lyrics are looked up for the island, the visible Media page,
+    /// or a desktop widget that needs them.
     fn lyrics_wanted(&self) -> bool {
-        self.config.dashboard.lyrics || self.desk_wants_lyrics()
+        self.config.dashboard.lyrics
+            || self.desk_wants_lyrics()
+            || self.screens.iter().any(|screen| {
+                screen.dashboard.wanted
+                    && screen.dash_state.page == crate::modules::dashboard::Page::Media
+            })
     }
 
     /// Brings the lyrics island up to date with the playing song: looks the
@@ -2403,7 +2435,6 @@ impl App {
             screen.dashboard_pinned = false;
             screen.launcher.set(true, scale, now);
             self.launcher.clear();
-            self.state.usage = self.sampler.sample();
             self.launcher.refresh(&self.state.apps, &self.config);
             for item in
                 self.launcher.items.iter().take(
@@ -2652,6 +2683,27 @@ impl App {
             });
     }
 
+    fn load_dashboard_mascot(&mut self, source: String) {
+        self.dashboard_mascot_generation = self.dashboard_mascot_generation.wrapping_add(1);
+        let generation = self.dashboard_mascot_generation;
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("dashboard-mascot".into())
+            .spawn(move || {
+                let frames = crate::modules::mascot::load(&source).or_else(|| {
+                    if !source.is_empty() {
+                        norbanner_shell::log::line(
+                            "dashboard mascot could not be loaded; using the bundled animation",
+                        );
+                    }
+                    crate::modules::mascot::load("")
+                });
+                let _ = tx.send(Work::Mascot(generation, frames));
+                wake(control);
+            });
+    }
+
     /// Joins the open row's network, with the typed password if it asks
     /// for one (handed to Windows and dropped here).
     fn wifi_connect(&mut self) {
@@ -2764,7 +2816,9 @@ impl App {
         screen.dashboard_pinned = open;
         screen.dirty = true;
         if open {
-            self.state.usage = self.sampler.sample();
+            if screen.dash_state.page == crate::modules::dashboard::Page::Dashboard {
+                self.state.usage = self.sampler.sample();
+            }
             // Never both: asking for the dashboard puts the launcher away.
             if launcher_open {
                 self.close_keyboard_drawers();
@@ -2773,6 +2827,11 @@ impl App {
             screen
                 .dash_state
                 .select(crate::modules::dashboard::Page::Dashboard, now);
+        }
+        self.keep_spectrum();
+        self.sync_lyrics();
+        if open && self.weather_stale() {
+            self.weather_work();
         }
     }
 
@@ -2813,7 +2872,6 @@ impl App {
         screen.dashboard.set(true, scale, now);
         screen.dashboard_pinned = true;
         screen.dirty = true;
-        self.state.usage = self.sampler.sample();
         if self.weather_stale() {
             self.weather_work();
         }
@@ -2984,8 +3042,28 @@ impl App {
                     return;
                 };
                 let now = Instant::now();
+                let visible = self.screens[i].dashboard.wanted;
                 self.screens[i].dash_state.select(page, now);
+                if visible
+                    && matches!(
+                        page,
+                        crate::modules::dashboard::Page::Dashboard
+                            | crate::modules::dashboard::Page::Performance
+                    )
+                {
+                    self.state.usage = self.sampler.sample();
+                }
                 self.screens[i].dirty = true;
+                if visible {
+                    self.keep_spectrum();
+                    self.sync_lyrics();
+                }
+                if visible
+                    && page == crate::modules::dashboard::Page::Weather
+                    && self.weather_stale()
+                {
+                    self.weather_work();
+                }
             }
             Action::OpenWeather => self.open_weather(),
             Action::RefreshWeather => self.weather_work(),
@@ -3500,16 +3578,23 @@ impl App {
                     // Found: its button in the launcher stops glowing.
                     self.save_config(|c| c.launcher.settings_seen = true);
                 }
-                match settings_exe() {
-                    Some(path) => {
-                        if let Err(error) = std::process::Command::new(path).spawn() {
-                            norbanner_shell::log::line(&format!(
-                                "could not open Settings: {error}"
-                            ));
-                            open_uri(&self.config_path.display().to_string());
+                if !settings_dev_server_available() {
+                    norbanner_shell::log::line(
+                        "Settings dev server is unavailable; opening shell configuration",
+                    );
+                    open_uri(&self.config_path.display().to_string());
+                } else {
+                    match settings_exe() {
+                        Some(path) => {
+                            if let Err(error) = std::process::Command::new(path).spawn() {
+                                norbanner_shell::log::line(&format!(
+                                    "could not open Settings: {error}"
+                                ));
+                                open_uri(&self.config_path.display().to_string());
+                            }
                         }
+                        None => open_uri(&self.config_path.display().to_string()),
                     }
-                    None => open_uri(&self.config_path.display().to_string()),
                 }
             }
             Action::StarPlay => {
@@ -3738,6 +3823,11 @@ impl App {
                 }
             }
             Slider::Brightness(monitor) => self.set_brightness(monitor, value),
+            Slider::MediaSeek => {
+                if let (Some(watch), Some(track)) = (&self.media, &self.state.media) {
+                    watch.seek(track, value);
+                }
+            }
             Slider::App(id) => {
                 if let Some(app) = self.state.mixer.iter_mut().find(|a| a.id == id) {
                     app.level = value;
@@ -4009,7 +4099,12 @@ impl App {
                 }
             }
             Event::MouseLeave { .. } => {}
-            Event::Key { vk, ctrl, shift } => self.key(vk, ctrl, shift),
+            Event::Key {
+                vk,
+                ctrl,
+                shift,
+                win,
+            } => self.key(vk, ctrl, shift, win),
             Event::Char(c) => {
                 if self.screens.iter().any(|s| s.wifi.wanted) {
                     let view = &mut self.state.wifi;
@@ -4106,14 +4201,50 @@ impl App {
                 self.desk_poll();
             }
             Event::Timer(TIMER_POLL) => {
+                let now = Instant::now();
+                let dashboard_visible = self.screens.iter().any(|screen| {
+                    screen.dashboard.wanted
+                        && !screen.is_fullscreen
+                        && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+                });
+                if dashboard_visible
+                    && now.duration_since(self.dashboard_cat_tick) >= Duration::from_millis(100)
+                {
+                    self.dashboard_cat_tick = now;
+                    for screen in &mut self.screens {
+                        if screen.dashboard.wanted
+                            && !screen.is_fullscreen
+                            && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+                        {
+                            screen.dirty = true;
+                        }
+                    }
+                }
                 // The sound, for the visualizers and the neon frame (the
                 // desktop's widgets redraw on their own while music plays).
                 if let Some(spectrum) = &self.spectrum {
                     self.state.spectrum = spectrum.frame();
                     // Not behind a full-screen app, where it doesn't show.
-                    if self.config.appearance.neon() || self.bar_music() {
+                    let dashboard_music = self.screens.iter().any(|screen| {
+                        screen.dashboard.wanted
+                            && matches!(
+                                screen.dash_state.page,
+                                crate::modules::dashboard::Page::Dashboard
+                                    | crate::modules::dashboard::Page::Media
+                            )
+                    });
+                    let neon = self.config.appearance.neon();
+                    let bar_music = self.bar_music();
+                    if neon || bar_music || dashboard_music {
                         for screen in &mut self.screens {
-                            screen.dirty |= !screen.is_fullscreen;
+                            let music_page = screen.dashboard.wanted
+                                && matches!(
+                                    screen.dash_state.page,
+                                    crate::modules::dashboard::Page::Dashboard
+                                        | crate::modules::dashboard::Page::Media
+                                );
+                            screen.dirty |=
+                                !screen.is_fullscreen && (music_page || neon || bar_music);
                         }
                     }
                 }
@@ -4292,7 +4423,12 @@ impl App {
             });
     }
 
-    fn key(&mut self, vk: u16, ctrl: bool, shift: bool) {
+    fn key(&mut self, vk: u16, ctrl: bool, shift: bool, win: bool) {
+        // Windows owns Win+Arrow for Snap and virtual desktop navigation.
+        // Do not let an active keyboard drawer treat those arrows as UI input.
+        if is_windows_arrow(vk, win) {
+            return;
+        }
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
         let shown = self.config.launcher.max_shown as usize;
@@ -4438,6 +4574,16 @@ impl App {
     fn receive_work(&mut self) {
         while let Ok(work) = self.work_rx.try_recv() {
             match work {
+                Work::Mascot(generation, frames) => {
+                    if generation != self.dashboard_mascot_generation {
+                        continue;
+                    }
+                    if let Some(frames) = frames {
+                        self.state.dashboard_mascot = frames.into_iter().map(Arc::new).collect();
+                        self.state.dashboard_mascot_version = generation;
+                    }
+                    self.mark_all_dirty();
+                }
                 Work::Theme(generation, source) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -4725,11 +4871,21 @@ impl App {
     }
 
     /// Starts the sound's analysis while a song plays and an audio
-    /// visualizer or the neon frame shows it; stops it otherwise.
+    /// visualizer, the neon frame, or a visible Dashboard music panel needs
+    /// it; stops it otherwise.
     fn keep_spectrum(&mut self) {
         let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
+        let dashboard_music = self.screens.iter().any(|screen| {
+            screen.dashboard.wanted
+                && matches!(
+                    screen.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Media
+                )
+        });
         let shown = self.config.appearance.neon()
             || (self.bar_music() && self.config.appearance.glass())
+            || dashboard_music
             || self
                 .config
                 .desktop
@@ -4751,6 +4907,34 @@ impl App {
     }
 
     fn second(&mut self) {
+        // Media progress changes at one-second precision in the dashboard.
+        // Invalidate only that page on its visible tick; the renderer does
+        // not need an animation frame for every playing track.
+        let now = Instant::now();
+        let media_visible = self.screens.iter().any(|screen| {
+            screen.dashboard.wanted
+                && matches!(
+                    screen.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Media
+                )
+        });
+        let media_advancing = media_visible
+            && self
+                .state
+                .media
+                .as_ref()
+                .and_then(|track| track.timeline)
+                .is_some_and(|timeline| timeline.advancing(now));
+        if media_advancing {
+            for screen in &mut self.screens {
+                if screen.dashboard.wanted
+                    && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                {
+                    screen.dirty = true;
+                }
+            }
+        }
         self.keep_spectrum();
         // The volume mixer's list, kept fresh (it paces itself).
         self.mixer_tick();
@@ -4809,15 +4993,28 @@ impl App {
             self.state.battery = battery;
             self.mark_all_dirty();
         }
-        let dashboard_open = self
-            .screens
-            .iter()
-            .any(|s| s.dashboard.wanted || s.launcher.wanted);
-        if dashboard_open {
-            self.state.usage = self.sampler.sample();
-            for screen in &mut self.screens {
-                if screen.dashboard.wanted || screen.launcher.wanted {
-                    screen.dirty = true;
+        let resources_visible = self.screens.iter().any(|screen| {
+            screen.dashboard.wanted
+                && matches!(
+                    screen.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Performance
+                )
+        });
+        if resources_visible {
+            let usage = self.sampler.sample();
+            if usage != self.state.usage {
+                self.state.usage = usage;
+                for screen in &mut self.screens {
+                    if screen.dashboard.wanted
+                        && matches!(
+                            screen.dash_state.page,
+                            crate::modules::dashboard::Page::Dashboard
+                                | crate::modules::dashboard::Page::Performance
+                        )
+                    {
+                        screen.dirty = true;
+                    }
                 }
             }
         }
@@ -4962,9 +5159,6 @@ impl App {
                 } else if inside != screen.dashboard.wanted {
                     screen.dashboard.set(inside, scale, now);
                     screen.dirty = true;
-                    if inside {
-                        self.state.usage = self.sampler.sample();
-                    }
                 }
             }
             // OSD: the right edge beside it, the drawer itself, or a recent
@@ -5129,14 +5323,18 @@ impl App {
     /// needed right away (something is animating).
     pub fn render(&mut self) -> bool {
         let now = Instant::now();
-        let dashboard_open = self
-            .screens
-            .iter()
-            .any(|s| s.dashboard.wanted || s.launcher.wanted);
+        let media_dashboard_visible = self.screens.iter().any(|s| {
+            s.dashboard.wanted
+                && matches!(
+                    s.dash_state.page,
+                    crate::modules::dashboard::Page::Dashboard
+                        | crate::modules::dashboard::Page::Media
+                )
+        });
         // The lyrics follow the song's position too.
         let lyrics_on = self.config.dashboard.lyrics && self.state.media.is_some();
         // The desktop's music and lyrics widgets follow the position too.
-        let progress = dashboard_open
+        let progress = media_dashboard_visible
             || lyrics_on
             || (self.state.media.is_some() && (self.desk_shows_media() || self.lyrics_wanted()));
         if progress != self.media_progress {
@@ -5169,12 +5367,6 @@ impl App {
         self.draw_desks(now);
         self.keep_desk_animating(now);
         let mut animating = false;
-        let playing = self
-            .state
-            .media
-            .as_ref()
-            .and_then(|track| track.timeline)
-            .is_some_and(|timeline| timeline.advancing(now));
         for screen in &mut self.screens {
             let moving = screen.animating(now);
             if !(screen.dirty || moving) {
@@ -5199,8 +5391,6 @@ impl App {
             }
             animating |= screen.animating(now);
         }
-        // The progress arc moves smoothly while a dashboard shows it.
-        animating |= dashboard_open && playing;
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
         animating |= line_moving && island;
@@ -5230,11 +5420,6 @@ impl App {
                 } else {
                     let _ = KillTimer(Some(self.control), TIMER_WAVE);
                 }
-            }
-        }
-        if dashboard_open && playing {
-            for screen in &mut self.screens {
-                screen.dirty |= screen.dashboard.wanted || screen.launcher.wanted;
             }
         }
         // The intro or the Game Over: every screen, every frame, until it
@@ -5307,6 +5492,11 @@ impl App {
         let poll = NO_RAW_MOUSE.load(Ordering::Relaxed)
             || now.duration_since(self.pointer_seen) < POINTER_LINGER
             || self.spectrum.is_some()
+            || self.screens.iter().any(|screen| {
+                screen.dashboard.wanted
+                    && !screen.is_fullscreen
+                    && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
+            })
             || self.state.plug.is_some_and(|(_, at)| {
                 at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
             })
@@ -5345,6 +5535,10 @@ impl App {
         let now = Instant::now();
         self.screens.iter().any(|s| s.dirty || s.animating(now)) || self.desk_wants_frame()
     }
+}
+
+fn is_windows_arrow(vk: u16, win: bool) -> bool {
+    win && matches!(vk, 0x25..=0x28)
 }
 
 impl Drop for App {
@@ -5442,6 +5636,16 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn win_arrows_are_left_to_windows() {
+        assert!(is_windows_arrow(0x25, true));
+        assert!(is_windows_arrow(0x26, true));
+        assert!(is_windows_arrow(0x27, true));
+        assert!(is_windows_arrow(0x28, true));
+        assert!(!is_windows_arrow(0x25, false));
+        assert!(!is_windows_arrow(0x41, true));
+    }
 
     #[test]
     fn only_path_backed_apps_can_run_as_admin() {

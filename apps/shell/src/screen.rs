@@ -24,7 +24,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
-                TrackMouseEvent, VK_CONTROL, VK_SHIFT,
+                TrackMouseEvent, VK_CONTROL, VK_LWIN, VK_RWIN, VK_SHIFT,
             },
             WindowsAndMessaging::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -140,16 +140,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             // SAFETY: Reads modifier state for this key message.
-            let (ctrl, shift) = unsafe {
+            let (ctrl, shift, win) = unsafe {
                 (
                     GetKeyState(i32::from(VK_CONTROL.0)) < 0,
                     GetKeyState(i32::from(VK_SHIFT.0)) < 0,
+                    GetKeyState(i32::from(VK_LWIN.0)) < 0 || GetKeyState(i32::from(VK_RWIN.0)) < 0,
                 )
             };
             events::push(Event::Key {
                 vk: wparam.0 as u16,
                 ctrl,
                 shift,
+                win,
             });
             LRESULT(0)
         }
@@ -609,10 +611,11 @@ impl Screen {
 
         // The dashboard has its own size (Settings → Panels).
         let dash_tokens = Tokens::for_dashboard(config, self.scale);
-        let (dw, dh) = dashboard::size(&Ctx {
+        let dash_ctx = Ctx {
             t: &dash_tokens,
             ..*ctx
-        });
+        };
+        let (dw, dh) = dashboard::animated_size(&dash_ctx, &self.dash_state, now);
         let (lw, lh) = launcher::size(ctx, launcher_state);
         let (sw, sh) = session::size(ctx);
         let (ow, oh) = osd::size(ctx, self.monitor);

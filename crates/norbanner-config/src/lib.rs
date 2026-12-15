@@ -315,6 +315,8 @@ section!(
     /// The drawer at the top: date, calendar, media, resources.
     Dashboard {
         enabled: bool = true,
+        /// Ordered dashboard tabs. `terminal` is available but hidden by default.
+        sections: Vec<String> = vec!["dashboard".into(), "media".into(), "performance".into(), "weather".into(), "workspaces".into()],
         show_on_hover: bool = true,
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: top (the default), bottom, left or right.
@@ -332,6 +334,10 @@ section!(
         /// How the playing song looks: `front` (the cover fills the card,
         /// the title over it) or `classic` (a round cover in a progress arc).
         media_style: String = "front".into(),
+        /// Performance page arrangement: `rings`, `tiles` or `caelestia`.
+        performance_style: String = "rings".into(),
+        /// Local image/GIF path or an HTTPS URL for the Dashboard mascot.
+        mascot: String = String::new(),
         /// Size of the dashboard, 1 = normal.
         scale: f32 = 1.0,
     }
@@ -854,6 +860,7 @@ impl Config {
         if !matches!(self.dashboard.media_style.as_str(), "front" | "classic") {
             self.dashboard.media_style = "front".into();
         }
+        self.dashboard.mascot = self.dashboard.mascot.trim().chars().take(2048).collect();
         if !matches!(
             self.desktop.hover_effect.as_str(),
             "lift" | "glow" | "tile" | "none"
@@ -1078,6 +1085,8 @@ mod tests {
         assert!(config.bar.clock.show_date);
         assert!(config.bar.clock.show_icon);
         assert_eq!(config.bar.entries.len(), 11);
+        assert_eq!(config.dashboard.sections.len(), 5);
+        assert!(!config.dashboard.sections.iter().any(|id| id == "terminal"));
         Ok(())
     }
 
