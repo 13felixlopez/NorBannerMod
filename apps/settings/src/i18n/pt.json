@@ -70,6 +70,9 @@
   },
   "moveUp": "Subir",
   "moveDown": "Descer",
+  "swapAppsName": "Trocar ícones e nome",
+  "swapAppsNameHint": "Coloca o nome do app onde estão os ícones, e os ícones onde estava o nome. Funciona em qualquer borda.",
+  "swapAppsNameButton": "Trocar",
   "statusIcons": "Ícones de status",
   "statusNames": {
     "lockStatus": "Caps Lock / Num Lock",

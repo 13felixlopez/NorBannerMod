@@ -70,6 +70,9 @@
   },
   "moveUp": "Subir",
   "moveDown": "Bajar",
+  "swapAppsName": "Intercambiar iconos y nombre",
+  "swapAppsNameHint": "Pone el nombre de la app donde están los iconos, y los iconos donde estaba el nombre. Funciona en cualquier borde.",
+  "swapAppsNameButton": "Intercambiar",
   "statusIcons": "Iconos de estado",
   "statusNames": {
     "lockStatus": "Bloq Mayús / Bloq Num",
