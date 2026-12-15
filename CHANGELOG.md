@@ -6,6 +6,33 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.89]
+
+### English
+
+- **A unified, more compact dashboard**: the user header, clock, month, CPU, memory and disk meters, weather and currently playing song appear together again without category tabs. Click the weather summary to open the full forecast. The large workspace strip has been removed from the dashboard.
+- **Desktop widgets and category boxes**: boxes now respect screen height and support scrolling, resizing by dragging the bottom-right corner, locking, rolling up and selecting different surface styles.
+- **Screen-aware glass effects**: a new screen-sampling option in Settings → Panels → Desktop samples screen colours every 10 seconds to better match wallpapers and applications such as Wallpaper Engine. Sampling pauses while an application is full screen.
+- **Improved font selection**: Settings → Appearance → Fonts now lists installed font families with a live preview, while retaining a text-field fallback.
+- **Redesigned Settings application**: updated glass styling, clearer navigation, a redesigned header, quick actions for appearance and performance, and Ctrl+K search to find settings directly.
+- **Customizable neon frame**: new controls for rhythm, width, height, beat expansion and brightness are available in Settings → Appearance.
+- **Dedicated Performance page**: new Maximum Performance, Balanced and Visual profiles, animation controls, switches for demanding effects and one-click performance actions.
+- **Improved bar positioning controls**: the position selector in Settings → Bar now retains its proper layout and remains visible.
+- **Reliability and safety improvements**: improved desktop widget handling, wallpaper file size validation and COM apartment lifecycle management.
+
+### Español
+
+- **Un panel unificado y más compacto**: la cabecera del usuario, el reloj, el mes, los indicadores de CPU, memoria y disco, el tiempo y la canción actual vuelven a mostrarse juntos, sin pestañas de categorías. Al pulsar el resumen del tiempo se abre el pronóstico completo. Se eliminó la gran franja de espacios de trabajo del panel.
+- **Widgets y cajas del escritorio**: las cajas ahora respetan la altura de la pantalla y permiten desplazamiento, cambio de tamaño arrastrando la esquina inferior derecha, bloqueo, modo plegado y selección de distintos estilos de superficie.
+- **Efectos de cristal adaptados a la pantalla**: una nueva opción en Configuración → Paneles → Escritorio toma muestras de los colores de la pantalla cada 10 segundos para adaptarse mejor a fondos y aplicaciones como Wallpaper Engine. El muestreo se pausa cuando una aplicación está a pantalla completa.
+- **Selección de fuentes mejorada**: Configuración → Apariencia → Fuentes ahora muestra las familias instaladas con una vista previa en directo y conserva un campo de texto como alternativa.
+- **Aplicación de Configuración renovada**: nuevo estilo de cristal, navegación más clara, cabecera rediseñada, acciones rápidas de apariencia y rendimiento, y búsqueda con Ctrl+K para encontrar ajustes directamente.
+- **Marco neón configurable**: ahora hay controles de ritmo, ancho, altura, expansión con el ritmo e intensidad en Configuración → Apariencia.
+- **Página dedicada al Rendimiento**: nuevos perfiles Rendimiento máximo, Equilibrado y Visual, controles de animación, interruptores para efectos exigentes y acciones de rendimiento con un solo clic.
+- **Controles de posición de la barra mejorados**: el selector de posición en Configuración → Barra conserva ahora su diseño y permanece visible.
+- **Mejoras de fiabilidad y seguridad**: gestión mejorada de los widgets del escritorio, validación del tamaño de los archivos de fondos y gestión del ciclo de vida de los apartamentos COM.
+
+
 ## [0.1.88]
 
 ### English
