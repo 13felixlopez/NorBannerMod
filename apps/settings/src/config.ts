@@ -103,6 +103,8 @@ export interface Config {
     enabled: boolean;
     /** Draw the wallpaper behind the desktop (off shows the real one). */
     wallpaper?: boolean;
+    /** Read the colours from the screen itself instead of the wallpaper file. */
+    sampleScreen?: boolean;
     /** What an icon does under the pointer. */
     hoverEffect?: HoverEffect;
     /** Folders in the theme's colours instead of Windows' yellow. */
@@ -153,6 +155,8 @@ export const clearWallpaper = async () => {
   wallpaperRequest = undefined;
   wallpaperSelectionRequest = undefined;
 };
+/** The font families installed on the computer. */
+export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
 export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
 export const getAutostart = () => invoke<boolean>("get_autostart");

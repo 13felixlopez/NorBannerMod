@@ -715,6 +715,14 @@ section!(
         columns: u32 = 0,
         /// Only the title shows.
         collapsed: bool = false,
+        /// Kept where it is: no dragging.
+        locked: bool = false,
+        /// Rows of icons shown before it scrolls; 0 fits the content.
+        rows: u32 = 0,
+        /// What its surface looks like: `glass`, `liquid`, `solid` or `none`.
+        background: String = "glass".into(),
+        /// Rolls up to its title unless the pointer is over it.
+        auto_hide: bool = false,
     }
 );
 
@@ -737,6 +745,10 @@ section!(
         /// Draw the wallpaper behind the desktop. Off, the real one shows
         /// through (Wallpaper Engine's included).
         wallpaper: bool = true,
+        /// Take the colours and the glass from the screen itself, so they
+        /// match what a wallpaper program draws; off, from the wallpaper
+        /// file (cheaper, but only as faithful as its preview).
+        sample_screen: bool = true,
         /// Show the Desktop folder's files and shortcuts.
         icons: bool = true,
         /// What an icon does under the pointer: `lift`, `glow`, `tile` or

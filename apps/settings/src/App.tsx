@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, logoPreview, merge,
+  checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
   HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
@@ -19,6 +19,28 @@ export type Section = "style" | "bar" | "panels" | "look" | "general" | "about";
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
 const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "general", "about"];
+
+/** A font family picker (every font installed) with a preview of the one
+ * chosen. */
+function FontRow({ label, value, onChange }: { label: string; value: string; onChange: (font: string) => void }) {
+  const [fonts, setFonts] = useState<string[]>([]);
+  useEffect(() => {
+    listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
+  }, []);
+  // The configured font may not be installed: keep it visible as the choice.
+  const options = fonts.includes(value) || !value ? fonts : [value, ...fonts];
+  return <Row label={label} stacked>
+    {fonts.length === 0
+      ? <input className="text-input" value={value} aria-label={label}
+        onChange={(event) => onChange(event.target.value)} />
+      : <Select label={label} value={value}
+        options={options.map((font) => ({ value: font, label: font }))}
+        onChange={onChange} />}
+    <span className="font-preview" style={{ fontFamily: `"${value}", sans-serif` }} aria-hidden="true">
+      Aa Bb Cc · 0123 · The quick brown fox
+    </span>
+  </Row>;
+}
 
 /** Line icons for the navigation pane, drawn on a 24-unit grid. */
 function NavIcon({ section }: { section: Section }) {
@@ -399,6 +421,10 @@ export function App() {
           <Toggle label={t.desktopWallpaper} checked={config.desktop?.wallpaper ?? true}
             onChange={(wallpaper) => change({ desktop: { wallpaper } })} />
         </SubRow>
+        <SubRow open={config.desktop?.enabled ?? true} label={t.desktopSampleScreen}>
+          <Toggle label={t.desktopSampleScreen} checked={config.desktop?.sampleScreen ?? true}
+            onChange={(sampleScreen) => change({ desktop: { sampleScreen } })} />
+        </SubRow>
         <SubRow open={config.desktop?.enabled ?? true} label={t.hoverEffect}>
           <Select label={t.hoverEffect} value={config.desktop?.hoverEffect ?? "lift"}
             options={HOVER_EFFECTS.map((value) => ({ value, label: hoverLabel(t, value) }))}
@@ -586,14 +612,10 @@ export function App() {
         </Row>
       </Card>
       <Card title={t.fonts}>
-        <Row label={t.fontSans}>
-          <input className="text-input" value={config.appearance.font.family.sans} aria-label={t.fontSans}
-            onChange={(e) => change({ appearance: { font: { family: { sans: e.target.value } } } })} />
-        </Row>
-        <Row label={t.fontMono}>
-          <input className="text-input" value={config.appearance.font.family.mono} aria-label={t.fontMono}
-            onChange={(e) => change({ appearance: { font: { family: { mono: e.target.value } } } })} />
-        </Row>
+        <FontRow label={t.fontSans} value={config.appearance.font.family.sans}
+          onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
+        <FontRow label={t.fontMono} value={config.appearance.font.family.mono}
+          onChange={(mono) => change({ appearance: { font: { family: { mono } } } })} />
       </Card>
     </>,
     general: <>
