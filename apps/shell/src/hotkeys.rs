@@ -189,7 +189,7 @@ fn foreground_snapshot() -> String {
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if !key_trace_enabled() {
         // SAFETY: Tracing is disabled; use the original callback directly.
-        return unsafe { keyboard_inner(code, wparam, lparam) };
+        return unsafe { keyboard_inner(code, wparam, lparam).0 };
     }
     let started = std::time::Instant::now();
     let trace = if code == HC_ACTION as i32 {
