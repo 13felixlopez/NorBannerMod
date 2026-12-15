@@ -7,12 +7,18 @@ $reportDir = Join-Path $root 'report'
 Set-Content -LiteralPath $fixture -Value 'test-owned inert bytes'
 $verifier = Join-Path $PSScriptRoot 'Assert-ReleaseAntivirus.ps1'
 . $verifier -Path $fixture -ReportDirectory $reportDir
-$state = @{ enabled = $true; age = 0; scan = 'clean'; calls = 0 }
+$state = @{ enabled = $true; age = 0; scan = 'clean'; calls = 0; offFor = 0; looks = 0; updates = 0 }
 function Get-MpComputerStatus {
-    [pscustomobject]@{ AMServiceEnabled = $state.enabled; AntivirusEnabled = $state.enabled
+    $state.looks++
+    $on = $state.enabled -and $state.looks -gt $state.offFor
+    [pscustomobject]@{ AMServiceEnabled = $on; AntivirusEnabled = $on; AMRunningMode = 'Normal'
         AntivirusSignatureAge = $state.age; AMEngineVersion = 'test-engine'; AntivirusSignatureVersion = 'test-definitions' }
 }
 function Get-ReleaseDefenderScanner { 'test-only scanner' }
+function Get-Service { [pscustomobject]@{ Status = 'Running' } }
+function Start-Service { throw 'Offline tests never start services.' }
+function Start-Sleep { }
+function Update-MpSignature { $state.updates++ }
 function Invoke-ReleaseDefenderScan([string]$Scanner, [string]$File) {
     if ($Scanner -ne 'test-only scanner') { throw 'A real scanner must never run in offline tests.' }
     $state.calls++
@@ -52,8 +58,22 @@ try {
     Assert-Rejected 'disabled antivirus cannot pass' { Assert-ReleaseAntivirus -Path $fixture -ReportDirectory $reportDir }
     if ($state.calls -ne $calls) { throw 'A disabled engine was used.' }
     $state.enabled = $true
+    # Defender still starting on a fresh runner: wait, then scan.
+    $state.looks = 0
+    $state.offFor = 3
+    Assert-ReleaseAntivirus -Path $fixture -ReportDirectory $reportDir -ReadyAttempts 5 -ReadyDelaySeconds 0
+    if (-not (Read-Report).passed -or $state.looks -lt 4) { throw 'A Defender that becomes ready was not waited for.' }
+    Write-Host 'PASS: waits for Defender to finish starting'
+    $state.looks = 0
+    $state.offFor = 10
+    $calls = $state.calls
+    Assert-Rejected 'Defender that never starts cannot pass' { Assert-ReleaseAntivirus -Path $fixture -ReportDirectory $reportDir -ReadyAttempts 3 -ReadyDelaySeconds 0 }
+    if ($state.calls -ne $calls) { throw 'A Defender that never started was used.' }
+    $state.offFor = 0
     $state.age = 2
+    $updates = $state.updates
     Assert-Rejected 'stale definitions cannot pass' { Assert-ReleaseAntivirus -Path $fixture -ReportDirectory $reportDir }
+    if ($state.updates -le $updates) { throw 'Stale definitions were not updated before rejecting.' }
     $state.age = $null
     Assert-Rejected 'unknown definitions cannot pass' { Assert-ReleaseAntivirus -Path $fixture -ReportDirectory $reportDir }
     $state.age = 0
