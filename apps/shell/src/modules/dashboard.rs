@@ -28,9 +28,10 @@ use norbanner_core::{calendar, geom::Rect};
 pub enum Page {
     #[default]
     Dashboard,
-    /// The full forecast, opened from the summary or the bar's weather item.
+    Media,
+    Performance,
     Weather,
-   Workspaces,
+    Workspaces,
     Terminal,
 }
 
@@ -92,7 +93,8 @@ impl Page {
                 title: "tab_terminal",
                 icon: icons::TERMINAL,
                 draw: |ui, area, _| terminal_page(ui, area),
-            },        }
+            },
+        }
     }
 }
 
@@ -352,8 +354,9 @@ fn size_for_page(ui: &Ctx, page: Page) -> (f32, f32) {
 
 pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
+    let gap = t.spacing.medium;
     let area = rect.inset(t.padding.large);
-   let pages = visible_pages(ui.config);
+    let pages = visible_pages(ui.config);
     let active = if pages.contains(&dash.page) {
         dash.page
     } else {
@@ -369,11 +372,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
         active,
     );
     let head = tabs_height(&t);
-    let body = Rect::new(area.x, area.y + head + gap, area.w, area.h - head - gap);    let (progress, direction) = dash.transition(ui.now);
+    let body = Rect::new(area.x, area.y + head + gap, area.w, area.h - head - gap);
+    let (progress, direction) = dash.transition(ui.now);
     let before = ui.p.opacity;
     ui.p.opacity *= progress;
     let body = Rect::new(
-       body.x + direction * (1.0 - progress) * t.spacing.large_increased,
+        body.x + direction * (1.0 - progress) * t.spacing.large_increased,
         body.y,
         body.w,
         body.h,
