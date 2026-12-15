@@ -47,7 +47,14 @@ fn playing<'a>(state: &'a SystemState, app: &DesktopApp) -> Option<&'a Track> {
 
 pub fn size(ui: &Ctx, app: Option<&DesktopApp>) -> (f32, f32) {
     let t = ui.t;
-    let w = 380.0 * (t.bar_inner / 44.0) + t.padding.medium * 2.0;
+    // Narrower out of a top or bottom bar: it rises over the windows, and
+    // a wide panel there reads as a strip across the screen.
+    let horizontal = matches!(
+        ui.config.bar.side,
+        norbanner_config::Side::Top | norbanner_config::Side::Bottom
+    );
+    let base = if horizontal { 310.0 } else { 380.0 };
+    let w = base * (t.bar_inner / 44.0) + t.padding.medium * 2.0;
     // The playing app: its name and the player, no window pictures.
     let body = if app.and_then(|a| playing(ui.state, a)).is_some() {
         controls_height(ui) + t.spacing.small

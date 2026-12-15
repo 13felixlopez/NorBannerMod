@@ -901,6 +901,9 @@ pub struct App {
     /// When the Bluetooth panel last looked.
     bluetooth_looked: Option<Instant>,
     pub quit: bool,
+    /// Quitting to go back to Windows: the taskbar is given back and File
+    /// Explorer restarted on the way out.
+    return_to_windows: bool,
 }
 
 impl App {
@@ -1045,6 +1048,7 @@ impl App {
             weather_error_logged: None,
             bluetooth_looked: None,
             quit: false,
+            return_to_windows: false,
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -1971,6 +1975,27 @@ impl App {
         });
     }
 
+    /// Pins a program or shortcut chosen by its path (a game's launcher),
+    /// unless it already is.
+    fn pin_path(&mut self, path: &str) {
+        if self
+            .pins
+            .iter()
+            .any(|p| p.id.eq_ignore_ascii_case(path) || p.owns(path))
+        {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let path = path.to_string();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new().name("pin".into()).spawn(move || {
+            // SAFETY: COM for this worker thread only.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let _ = tx.send(Work::Pinned(norbanner_shell::pins::Pin::new(&path)));
+            wake(control);
+        });
+    }
+
     /// The right-click menu of the app under the pointer, in the bar or the
     /// launcher: pin or unpin it, open another window, close its windows.
     /// (`lx`, `ly`) is the pointer in logical pixels, (`x`, `y`) in the
@@ -2026,14 +2051,26 @@ impl App {
                         // Nothing under the pointer: the menu Windows'
                         // taskbar offers on a right-click of empty space.
                         const TASK_MANAGER: u32 = 1;
+                        const PIN_SHORTCUT: u32 = 2;
                         let s = strings::text();
-                        let items: Vec<crate::menu::Item> =
-                            vec![Some((TASK_MANAGER, s.task_manager))];
+                        let items: Vec<crate::menu::Item> = vec![
+                            Some((PIN_SHORTCUT, strings::word("pin_shortcut"))),
+                            Some((TASK_MANAGER, s.task_manager)),
+                        ];
                         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
-                        if crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items)
-                            == Some(TASK_MANAGER)
-                        {
-                            self.perform(Action::TaskManager);
+                        match crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items) {
+                            Some(TASK_MANAGER) => self.perform(Action::TaskManager),
+                            // Any program or shortcut (a game's launcher):
+                            // it joins the bar's pins, at the end.
+                            Some(PIN_SHORTCUT) => {
+                                if let Some(path) = crate::picker::program(
+                                    owner,
+                                    strings::word("pin_shortcut_title"),
+                                ) {
+                                    self.pin_path(&path);
+                                }
+                            }
+                            _ => {}
                         }
                         self.mark_all_dirty();
                         return;
@@ -3571,6 +3608,16 @@ impl App {
                 self.close_keyboard_drawers();
             }
             Action::Quit => self.quit = true,
+            Action::ReturnToWindows => {
+                self.close_keyboard_drawers();
+                if confirm(
+                    strings::word("return_windows_title"),
+                    strings::word("return_windows_body"),
+                ) {
+                    self.return_to_windows = true;
+                    self.quit = true;
+                }
+            }
             Action::ToggleNeon => {
                 let on = !self.config.appearance.neon_frame;
                 self.save_config(|c| c.appearance.neon_frame = on);
@@ -5293,11 +5340,47 @@ impl Drop for App {
         // Work area first: giving the taskbar back then lets Explorer
         // reserve the taskbar's strip itself.
         workarea::restore_all();
-        if self.config.general.replace_taskbar {
+        if self.return_to_windows {
+            // Windows' own taskbar back whatever the settings, then File
+            // Explorer restarted so it is the desktop again, fresh.
+            taskbar::give_back();
+            restart_explorer();
+        } else if self.config.general.replace_taskbar {
             taskbar::give_back_on_exit();
         }
         // SAFETY: Ends the message loop if it is still running.
         unsafe { PostQuitMessage(0) };
+    }
+}
+
+/// Asks a yes/no question in Windows' own dialog.
+fn confirm(title: &str, body: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    };
+    let (title, body) = (HSTRING::from(title), HSTRING::from(body));
+    // SAFETY: The strings outlive the modal dialog.
+    unsafe {
+        MessageBoxW(
+            None,
+            &body,
+            &title,
+            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+/// Ends File Explorer and starts it again: with no other shell running,
+/// the new one becomes the desktop and taskbar.
+fn restart_explorer() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = std::process::Command::new("taskkill.exe")
+        .args(["/f", "/im", "explorer.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+    if let Err(error) = std::process::Command::new("explorer.exe").spawn() {
+        norbanner_shell::log::line(&format!("could not start File Explorer again: {error}"));
     }
 }
 

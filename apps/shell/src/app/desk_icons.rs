@@ -769,6 +769,21 @@ impl App {
                 groups,
             ));
         }
+        // A program or shortcut (a game's launcher) can join the bar.
+        const PIN: u32 = 700;
+        let pinnable = ids.len() == 1 && {
+            let lower = ids[0].to_lowercase();
+            [".exe", ".lnk", ".url", ".bat", ".cmd"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+        };
+        if pinnable {
+            ours.push(Entry::Icon(
+                PIN,
+                crate::strings::text().pin_to_bar.into(),
+                crate::icons::ADD,
+            ));
+        }
         let target = if ids.len() == 1 {
             crate::menu::ShellTarget::Item(&ids[0])
         } else {
@@ -786,6 +801,7 @@ impl App {
         match choice {
             crate::menu::ShellChoice::Rename => desktop_items::properties(&ids[0]),
             crate::menu::ShellChoice::Ours(899) => self.set_category(&ids, None),
+            crate::menu::ShellChoice::Ours(PIN) => self.pin_path(&ids[0]),
             crate::menu::ShellChoice::Ours(n)
                 if (800..800 + DESK_GROUPS.len() as u32).contains(&n) =>
             {

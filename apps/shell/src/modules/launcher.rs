@@ -41,6 +41,11 @@ pub struct Item {
     pub subtitle: String,
     pub glyph: char,
     pub preview: Option<Arc<norbanner_shell::icons::IconImage>>,
+    /// A command's id, shown as what to type (`>neon`); empty otherwise.
+    pub tag: &'static str,
+    /// A command's group (appearance, desktop, tools, session, ending the
+    /// session), for the dividers and colours; 0 otherwise.
+    pub group: u8,
 }
 
 #[derive(Default)]
@@ -204,6 +209,8 @@ fn command(name: &str, desc: &str, glyph: char, kind: Kind) -> Item {
         subtitle: desc.to_string(),
         glyph,
         preview: None,
+        tag: "",
+        group: 0,
     }
 }
 
@@ -389,6 +396,8 @@ impl LauncherState {
             subtitle: String::new(),
             glyph: icons::APPS,
             preview: None,
+            tag: "",
+            group: 0,
         };
         let mut alphabetical: Vec<&App> = apps.iter().collect();
         alphabetical.sort_by_key(|app| app.name.to_lowercase());
@@ -516,6 +525,9 @@ impl LauncherState {
         let query = self.query.clone();
         self.home = query.trim().is_empty();
         if self.home {
+            // Back home (the drawer opened again, or the query was erased)
+            // after `>wallpaper `: the apps are not slides.
+            self.leave_slider();
             self.build_home(apps);
             self.items = self.pinned.clone();
             self.selected = self.selected.min(self.items.len().saturating_sub(1));
@@ -536,6 +548,8 @@ impl LauncherState {
                     subtitle: String::new(),
                     glyph: icons::TRAVEL_EXPLORE,
                     preview: None,
+                    tag: "",
+                    group: 0,
                 };
                 items.extend(fuzzy::rank(&query, apps, |a| &a.search).into_iter().map(
                     |(app, _)| Item {
@@ -544,6 +558,8 @@ impl LauncherState {
                         subtitle: String::new(),
                         glyph: icons::APPS,
                         preview: None,
+                        tag: "",
+                        group: 0,
                     },
                 ));
                 items.push(web);
@@ -570,17 +586,26 @@ impl LauncherState {
             }
             self.slide.set((self.selected as f32, None));
         }
-        if !slider && self.slider {
-            // Done with the slider: its pictures go.
-            for path in self.thumbs.keys() {
-                crate::render::paint::forget_image(state::image_key(&format!(
-                    "wallthumb:{}",
-                    path.display()
-                )));
-            }
-            self.thumbs.clear();
+        if !slider {
+            self.leave_slider();
         }
         self.slider = slider;
+    }
+
+    /// Done with the wallpaper slider: its pictures go, and the home view
+    /// or the results draw as themselves again.
+    fn leave_slider(&mut self) {
+        if !self.slider {
+            return;
+        }
+        for path in self.thumbs.keys() {
+            crate::render::paint::forget_image(state::image_key(&format!(
+                "wallthumb:{}",
+                path.display()
+            )));
+        }
+        self.thumbs.clear();
+        self.slider = false;
     }
 
     /// Paths whose previews are not cached yet. Marking them pending keeps
@@ -649,6 +674,8 @@ fn calc_item(expression: &str) -> Item {
         subtitle: text().copy_result.to_string(),
         glyph: icons::CALCULATE,
         preview: None,
+        tag: "",
+        group: 0,
     }
 }
 
@@ -691,125 +718,180 @@ fn commands(
                     },
                     glyph: icons::PALETTE,
                     preview: None,
+                    tag: "",
+                    group: 0,
                 })
                 .collect();
         }
         _ => {}
     }
+    // Grouped: 1 appearance, 2 desktop, 3 tools, 4 session, 5 ending the
+    // session (drawn in the error colour). Ids in English work in every
+    // language ("wall", "shut").
     let all = [
-        command(
-            s.action_calc,
-            s.action_calc_desc,
-            icons::CALCULATE,
-            Kind::Complete("calc ".into()),
+        (
+            "dark",
+            1,
+            command(
+                s.action_dark,
+                s.action_dark_desc,
+                icons::DARK_MODE,
+                Kind::Run(Action::SetMode(true)),
+            ),
         ),
-        command(
-            s.action_wallpaper,
-            s.action_wallpaper_desc,
-            icons::WALLPAPER,
-            Kind::Complete("wallpaper ".into()),
+        (
+            "light",
+            1,
+            command(
+                s.action_light,
+                s.action_light_desc,
+                icons::LIGHT_MODE,
+                Kind::Run(Action::SetMode(false)),
+            ),
         ),
-        command(
-            s.action_variant,
-            s.action_variant_desc,
-            icons::PALETTE,
-            Kind::Complete("variant ".into()),
+        (
+            "wallpaper",
+            1,
+            command(
+                s.action_wallpaper,
+                s.action_wallpaper_desc,
+                icons::WALLPAPER,
+                Kind::Complete("wallpaper ".into()),
+            ),
         ),
-        command(
-            s.action_desktop,
-            s.action_desktop_desc,
-            icons::SCHEDULE,
-            Kind::Run(Action::Desk(crate::actions::Desk::Edit(true))),
+        (
+            "variant",
+            1,
+            command(
+                s.action_variant,
+                s.action_variant_desc,
+                icons::PALETTE,
+                Kind::Complete("variant ".into()),
+            ),
         ),
-        command(
-            s.action_dark,
-            s.action_dark_desc,
-            icons::DARK_MODE,
-            Kind::Run(Action::SetMode(true)),
+        (
+            "neon",
+            1,
+            command(
+                crate::strings::word("neon_frame"),
+                crate::strings::word(if config.appearance.neon_frame {
+                    "neon_turn_off"
+                } else {
+                    "neon_turn_on"
+                }),
+                icons::BRIGHTNESS_HIGH,
+                Kind::Run(Action::ToggleNeon),
+            ),
         ),
-        command(
-            s.action_light,
-            s.action_light_desc,
-            icons::LIGHT_MODE,
-            Kind::Run(Action::SetMode(false)),
+        (
+            "widgets",
+            2,
+            command(
+                s.action_desktop,
+                s.action_desktop_desc,
+                icons::SCHEDULE,
+                Kind::Run(Action::Desk(crate::actions::Desk::Edit(true))),
+            ),
         ),
-        command(
-            crate::strings::word("neon_frame"),
-            crate::strings::word(if config.appearance.neon_frame {
-                "neon_turn_off"
-            } else {
-                "neon_turn_on"
-            }),
-            icons::LIGHT_MODE,
-            Kind::Run(Action::ToggleNeon),
+        (
+            "calc",
+            3,
+            command(
+                s.action_calc,
+                s.action_calc_desc,
+                icons::CALCULATE,
+                Kind::Complete("calc ".into()),
+            ),
         ),
-        command(
-            s.action_lock,
-            s.action_lock_desc,
-            icons::LOCK,
-            Kind::Run(Action::Session(session::Action::Lock)),
+        (
+            "settings",
+            3,
+            command(
+                s.action_settings,
+                s.action_settings_desc,
+                icons::SETTINGS,
+                Kind::Run(Action::OpenSettings),
+            ),
         ),
-        command(
-            s.action_logout,
-            s.action_logout_desc,
-            icons::LOGOUT,
-            Kind::Run(Action::Session(session::Action::Logout)),
+        (
+            "lock",
+            4,
+            command(
+                s.action_lock,
+                s.action_lock_desc,
+                icons::LOCK,
+                Kind::Run(Action::Session(session::Action::Lock)),
+            ),
         ),
-        command(
-            s.action_sleep,
-            s.action_sleep_desc,
-            icons::BEDTIME,
-            Kind::Run(Action::Session(session::Action::Sleep)),
+        (
+            "sleep",
+            4,
+            command(
+                s.action_sleep,
+                s.action_sleep_desc,
+                icons::BEDTIME,
+                Kind::Run(Action::Session(session::Action::Sleep)),
+            ),
         ),
-        command(
-            s.action_shutdown,
-            s.action_shutdown_desc,
-            icons::POWER_SETTINGS_NEW,
-            Kind::Run(Action::Session(session::Action::Shutdown)),
+        (
+            "logout",
+            5,
+            command(
+                s.action_logout,
+                s.action_logout_desc,
+                icons::LOGOUT,
+                Kind::Run(Action::Session(session::Action::Logout)),
+            ),
         ),
-        command(
-            s.action_reboot,
-            s.action_reboot_desc,
-            icons::RESTART_ALT,
-            Kind::Run(Action::Session(session::Action::Reboot)),
+        (
+            "reboot",
+            5,
+            command(
+                s.action_reboot,
+                s.action_reboot_desc,
+                icons::RESTART_ALT,
+                Kind::Run(Action::Session(session::Action::Reboot)),
+            ),
         ),
-        command(
-            s.action_settings,
-            s.action_settings_desc,
-            icons::SETTINGS,
-            Kind::Run(Action::OpenSettings),
+        (
+            "shutdown",
+            5,
+            command(
+                s.action_shutdown,
+                s.action_shutdown_desc,
+                icons::POWER_SETTINGS_NEW,
+                Kind::Run(Action::Session(session::Action::Shutdown)),
+            ),
         ),
-        command(
-            s.action_quit,
-            s.action_quit_desc,
-            icons::CLOSE,
-            Kind::Run(Action::Quit),
+        (
+            "windows",
+            5,
+            command(
+                crate::strings::word("return_windows"),
+                crate::strings::word("return_windows_desc"),
+                icons::LOGOUT,
+                Kind::Run(Action::ReturnToWindows),
+            ),
         ),
-    ];
-    // Command ids in English work in every language ("wall", "shut").
-    let ids = [
-        "calc",
-        "wallpaper",
-        "variant",
-        "widgets",
-        "dark",
-        "light",
-        "neon",
-        "lock",
-        "logout",
-        "sleep",
-        "shutdown",
-        "reboot",
-        "settings",
-        "quit",
+        (
+            "quit",
+            5,
+            command(
+                s.action_quit,
+                s.action_quit_desc,
+                icons::CLOSE,
+                Kind::Run(Action::Quit),
+            ),
+        ),
     ];
     let query = fuzzy::fold(rest.trim());
     let mut ranked: Vec<(i32, Item)> = all
         .into_iter()
-        .zip(ids)
-        .filter_map(|(item, id)| {
+        .filter_map(|(id, group, mut item)| {
             let by_name = fuzzy::score(&query, &fuzzy::fold(&item.title));
             let by_id = fuzzy::score(&query, id);
+            item.tag = id;
+            item.group = group;
             by_name.max(by_id).map(|score| (score, item))
         })
         .collect();
@@ -854,6 +936,8 @@ fn wallpapers(
                 subtitle: path.display().to_string(),
                 glyph: icons::IMAGE,
                 preview,
+                tag: "",
+                group: 0,
             })
         })
         .collect()
@@ -1819,9 +1903,54 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     ui.click(r, action);
     let side = 28.0 * m.d;
     let icon = Rect::new(r.x + 8.0 * m.d, r.y + (r.h - side) / 2.0, side, side);
-    item_icon(ui, item, icon);
+    let mut right = r.right() - 6.0 * m.d;
+    if item.tag.is_empty() {
+        item_icon(ui, item, icon);
+    } else {
+        // A command: its glyph on a tinted tile (the error colour for
+        // those that end the session), and what to type on the right.
+        let ink = if item.group == 5 {
+            pal.error
+        } else {
+            pal.primary
+        };
+        ui.p.rect(
+            icon,
+            8.0 * m.d,
+            ink.with_alpha(if selected { 0.24 } else { 0.14 }),
+        );
+        let (cx, cy) = icon.center();
+        ui.p.icon(item.glyph, cx, cy, side * 0.62, 1.0, ink);
+        let label = format!(">{}", item.tag);
+        let style = TextStyle::new(t.font.small * 0.92).weight(600.0).mono();
+        let (w, _) = ui.p.measure(&label, style);
+        let chip_h = 20.0 * m.d;
+        let chip = Rect::new(
+            right - w - 14.0 * m.d,
+            r.y + (r.h - chip_h) / 2.0,
+            w + 14.0 * m.d,
+            chip_h,
+        );
+        ui.p.rect(
+            chip,
+            chip_h / 2.0,
+            pal.on_surface
+                .with_alpha(if selected { 0.12 } else { 0.06 }),
+        );
+        ui.p.text(
+            &label,
+            chip,
+            style.center(),
+            if selected {
+                pal.on_surface
+            } else {
+                pal.on_surface_variant
+            },
+        );
+        right = chip.x - 8.0 * m.d;
+    }
     let tx = icon.right() + 12.0 * m.d;
-    let tw = r.right() - tx - 6.0 * m.d;
+    let tw = right - tx;
     let style = TextStyle::new(t.font.smaller).weight(if selected { 600.0 } else { 500.0 });
     if item.subtitle.is_empty() {
         ui.p.text(
@@ -1871,6 +2000,18 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     for (row, index) in (launcher.first..launcher.items.len()).take(fit).enumerate() {
         let item = &launcher.items[index];
         let r = Rect::new(area.x, area.y + row as f32 * m.row, area.w, m.row).inset_xy(0.0, 1.0);
+        // Commands in groups: a thin line where a new group starts.
+        if row > 0
+            && item.group != 0
+            && launcher.items[index - 1].group != 0
+            && launcher.items[index - 1].group != item.group
+        {
+            ui.p.rect(
+                Rect::new(r.x + 44.0 * m.d, r.y - 1.0, r.w - 52.0 * m.d, 1.0),
+                0.0,
+                pal.outline_variant.with_alpha(0.6),
+            );
+        }
         app_row(
             ui,
             r,
@@ -2046,6 +2187,8 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
             Action::OpenPath(PathBuf::from("explorer.exe")),
         ),
         (icons::SETTINGS, Action::OpenSettings),
+        // Back to Windows as it was (asks first).
+        (icons::LOGOUT, Action::ReturnToWindows),
         (icons::POWER_SETTINGS_NEW, Action::ToggleSession),
     ];
     let gap = 4.0 * m.d;
@@ -2124,6 +2267,8 @@ mod tests {
             subtitle: String::new(),
             glyph: icons::IMAGE,
             preview: None,
+            tag: "",
+            group: 0,
         }
     }
 
@@ -2172,5 +2317,21 @@ mod tests {
         );
 
         assert!(launcher.items[0].preview.is_some());
+    }
+    #[test]
+    fn opening_again_after_the_wallpaper_command_shows_home() {
+        let mut launcher = LauncherState {
+            slider: true,
+            query: ">wallpaper ".into(),
+            ..Default::default()
+        };
+        launcher.thumbs.insert(PathBuf::from("wall.jpg"), None);
+
+        launcher.clear();
+        launcher.refresh(&[], &Config::default());
+
+        assert!(launcher.home);
+        assert!(!launcher.slider);
+        assert!(launcher.thumbs.is_empty());
     }
 }
