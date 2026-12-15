@@ -1,18 +1,14 @@
 //! The drawer at the top of the screen: who is signed in and for how long,
-//! a large clock, the month, resource meters and what is playing.
+//! a large clock, the month, resource meters, the weather and what is
+//! playing, all in one view.
 //!
 //! ```text
-//! ┌──────────────────────────────────────┬─────────┐
-//! │ user · uptime                        │         │
-//! ├────────┬────────────────┬────────────┤  media  │
-//! │ clock  │    calendar    │ resources  │         │
-//! └────────┴────────────────┴────────────┴─────────┘
+//! ┌────────────────────────────┬───────────┬─────────┐
+//! │ user · uptime              │  weather  │         │
+//! ├────────┬───────────────────┼───────────┤  media  │
+//! │ clock  │    calendar       │ resources │         │
+//! └──────────────────────────────────────────────────┘
 //! ```
-
-use std::{
-    sync::{Arc, Mutex, OnceLock},
-    time::{Duration, Instant},
-};
 
 use crate::{
     actions::Action,
@@ -23,6 +19,10 @@ use crate::{
     ui::{Ctx, Slider, Ui},
 };
 use norbanner_core::{calendar, geom::Rect};
+use std::{
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -527,7 +527,16 @@ fn weather_tab(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     let gap = t.spacing.medium;
-    let head = tabs_height(&t);
+    let head = t.font.normal * 2.6;
+    ui.icon_button(
+        Rect::new(area.x, area.y, head, head),
+        icons::CHEVRON_LEFT,
+        t.icon.medium,
+        0.0,
+        Some(pal.surface_container_high),
+        pal.on_surface_variant,
+        Action::DashboardPage(Page::Dashboard),
+    );
     ui.icon_button(
         Rect::new(area.right() - head, area.y, head, head),
         icons::CACHED,
@@ -539,6 +548,17 @@ fn weather_tab(ui: &mut Ui, area: Rect) {
         ),
         pal.on_surface_variant,
         Action::RefreshWeather,
+    );
+    ui.p.text(
+        word("tab_weather"),
+        Rect::new(
+            area.x + head + gap,
+            area.y,
+            area.w - head * 2.0 - gap * 2.0,
+            head,
+        ),
+        TextStyle::new(t.font.large).weight(600.0),
+        pal.on_surface,
     );
     let body = Rect::new(area.x, area.y + head + gap, area.w, area.h - head - gap);
     super::weather::page(ui, body);
@@ -617,55 +637,12 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let resources_x = calendar.right() + gap;
     let resources = Rect::new(resources_x, row_y, media_x - gap - resources_x, row_h);
     let media = Rect::new(media_x, area.y, l.media_w, area.h);
-    dashboard_weather(ui, weather);
+    super::weather::summary(ui, weather);
     user_card(ui, user);
     date_card(ui, date);
     calendar_card(ui, calendar, dash);
     short_resources(ui, resources, dash);
     dashboard_media(ui, media);
-}
-
-fn dashboard_weather(ui: &mut Ui, rect: Rect) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    ui.card(rect, t.rounding.extra_large);
-    let inner = rect.inset(t.padding.small);
-    let condition_h = t.font.smaller * 1.5;
-    let weather_chip = Rect::new(inner.x, inner.y, inner.w, (inner.h - condition_h).max(1.0));
-    super::weather::chip(ui, weather_chip, false);
-    if let Some(report) = ui.state.weather.report.as_ref() {
-        let condition = word(crate::weather::label_key(crate::weather::kind(report.code)));
-        ui.p.text(
-            condition,
-            Rect::new(
-                inner.x + t.padding.large,
-                inner.bottom() - condition_h,
-                (inner.w - t.padding.large * 2.0).max(1.0),
-                t.font.smaller * 1.4,
-            ),
-            TextStyle::new(t.font.smaller).center(),
-            pal.on_surface_variant,
-        );
-    } else {
-        let status = if ui.state.weather.loading {
-            word("weather_loading")
-        } else if ui.state.weather.error.is_some() {
-            word("weather_retry")
-        } else {
-            word("weather_loading")
-        };
-        ui.p.text(
-            status,
-            Rect::new(
-                inner.x + t.padding.small,
-                inner.bottom() - condition_h,
-                (inner.w - t.padding.small * 2.0).max(1.0),
-                t.font.smaller * 1.4,
-            ),
-            TextStyle::new(t.font.smaller * 0.9).center(),
-            pal.on_surface_variant,
-        );
-    }
 }
 
 fn media_page(ui: &mut Ui, area: Rect) {
@@ -1595,7 +1572,6 @@ fn workspaces_page(ui: &mut Ui, area: Rect) {
         }
     }
 }
-
 fn user_card(ui: &mut Ui, rect: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -2369,9 +2345,9 @@ mod tests {
         let now = Instant::now();
         let mut dash = DashState::default();
 
-        dash.select(Page::Media, now);
+        dash.select(Page::Weather, now);
 
-        assert_eq!(dash.page, Page::Media);
+        assert_eq!(dash.page, Page::Weather);
         assert!(dash.animating(now));
         assert!(!dash.animating(now + std::time::Duration::from_millis(300)));
     }

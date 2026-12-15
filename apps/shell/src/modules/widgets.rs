@@ -49,6 +49,12 @@ pub struct Fence {
     pub count: usize,
     /// Only the title shows.
     pub collapsed: bool,
+    /// `glass`, `liquid`, `solid` or `none`.
+    pub background: String,
+    /// Kept in place: no dragging or sizing.
+    pub locked: bool,
+    /// Rolls up unless hovered.
+    pub auto_hide: bool,
 }
 
 /// What the desktop draws under its widgets: the items, their category
@@ -239,7 +245,7 @@ pub fn draw(
     }
     let dragging = extras.dragged.is_some();
     for fence in extras.fences {
-        draw_fence(ui, fence, bounds);
+        draw_fence(ui, fence, bounds, extras.palettes);
         if dragging {
             // Every box takes items; the one under the pointer glows.
             let target = extras.drop_fence == Some(fence.key);
@@ -412,24 +418,67 @@ fn wallpaper(ui: &mut Ui, bounds: Rect) {
 }
 
 /// A category box: frosted glass with the category's icon, name and count.
-fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect) {
+fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Palette, bool)) {
     let p = *ui.pal;
     let r = fence.rect;
     let radius = 18.0;
-    match ui.state.backdrop.clone() {
-        Some((generation, image)) => {
-            let key = state::image_key(&format!("desk-glass:{generation}"));
-            ui.p.image_window(key, &image, bounds, r, radius);
-            ui.p.rect(r, radius, p.surface.with_alpha(0.42));
+    match fence.background.as_str() {
+        "none" => {}
+        "liquid" => liquid_glass(ui, r, radius, bounds),
+        "frosted" => {
+            // The reference's Frosted Glass: the same glass, veiled by the
+            // blurred picture.
+            liquid_glass(ui, r, radius, bounds);
+            if let Some((generation, image)) = ui.state.backdrop.clone() {
+                let key = state::image_key(&format!("desk-glass:{generation}"));
+                ui.p.faded(0.9, |painter| {
+                    painter.image_window(key, &image, bounds, r, radius)
+                });
+            }
         }
-        None => ui.p.rect(r, radius, p.surface_container.with_alpha(0.7)),
+        "dark" => {
+            // Frosted, darker (brightness -0.3), same blur.
+            liquid_glass(ui, r, radius, bounds);
+            if let Some((generation, image)) = ui.state.backdrop.clone() {
+                let key = state::image_key(&format!("desk-glass:{generation}"));
+                ui.p.faded(0.9, |painter| {
+                    painter.image_window(key, &image, bounds, r, radius)
+                });
+            }
+            ui.p.rect(r, radius, Color::rgba(0.0, 0.0, 0.0, 0.3));
+        }
+        "solid" => ui.p.rect(r, radius, p.surface_container.with_alpha(0.92)),
+        _ => {
+            match ui.state.backdrop.clone() {
+                Some((generation, image)) => {
+                    let key = state::image_key(&format!("desk-glass:{generation}"));
+                    ui.p.image_window(key, &image, bounds, r, radius);
+                    ui.p.rect(r, radius, p.surface.with_alpha(0.42));
+                }
+                None => ui.p.rect(r, radius, p.surface_container.with_alpha(0.7)),
+            }
+            ui.p.rect_vgradient(
+                r,
+                radius,
+                p.on_surface.with_alpha(0.06),
+                p.on_surface.with_alpha(0.0),
+            );
+        }
     }
-    ui.p.rect_vgradient(
-        r,
-        radius,
-        p.on_surface.with_alpha(0.06),
-        p.on_surface.with_alpha(0.0),
-    );
+    // The corner sizes it: short diagonal lines, as on a widget. Nothing to
+    // size while it is locked or rolls itself away.
+    if !fence.collapsed && !fence.locked && !fence.auto_hide {
+        let ink = p.on_surface.with_alpha(0.4);
+        for step in 0..3 {
+            let off = 5.0 + step as f32 * 5.0;
+            ui.p.line(
+                (r.right() - off, r.bottom() - 4.0),
+                (r.right() - 4.0, r.bottom() - off),
+                1.5,
+                ink,
+            );
+        }
+    }
     let head = Rect::new(r.x + 12.0, r.y + 4.0, r.w - 24.0, 28.0);
     ui.p.icon(
         fence.glyph,
@@ -442,6 +491,24 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect) {
     let style = TextStyle::new(13.0).weight(650.0);
     let count = fence.count.to_string();
     let (cw, _) = ui.p.measure(&count, style);
+    // Readable over whatever the box shows: the dark or the light palette,
+    // whichever stands out from the wallpaper under the title.
+    let (theme_p, other_p, dark) = palettes;
+    let (dark_p, light_p) = if dark {
+        (theme_p, other_p)
+    } else {
+        (other_p, theme_p)
+    };
+    let ink = if fence.background == "solid" {
+        p.on_surface
+    } else {
+        match backdrop_luma(ui, bounds, head) {
+            Some(l) if l < 0.55 => dark_p.on_surface,
+            Some(_) => light_p.on_surface,
+            None => p.on_surface,
+        }
+    };
+    let soft = ink.with_alpha(0.75);
     // The fold arrow at the end of the title; the title is the handle
     // that moves the box.
     let arrow = (head.right() - 8.0, head.y + head.h / 2.0);
@@ -454,11 +521,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect) {
             arrow.1,
             18.0,
             0.0,
-            if hovered {
-                p.primary
-            } else {
-                p.on_surface_variant
-            },
+            if hovered { p.primary } else { soft },
         );
     });
     let head = Rect::new(head.x, head.y, head.w - 22.0, head.h);
@@ -466,13 +529,13 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect) {
         &fence.title,
         Rect::new(head.x + 24.0, head.y, head.w - 24.0 - cw - 8.0, head.h),
         style,
-        p.on_surface,
+        ink,
     );
     ui.p.text(
         &count,
         Rect::new(head.right() - cw, head.y, cw, head.h),
         style.weight(500.0),
-        p.on_surface_variant,
+        soft,
     );
 }
 
@@ -708,23 +771,40 @@ fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
         bounds.w * zoom,
         bounds.h * zoom,
     );
-    match ui.state.wallpaper.clone() {
-        Some((generation, image)) => {
+    // What is behind, as fresh as it gets: the sharp picture when there is
+    // one (with a screen sample it is the capture itself, so it matches the
+    // screen), the blurred copy as the fallback.
+    let live = if let Some((g, i)) = ui.state.wallpaper.clone() {
+        Some((false, g, i))
+    } else {
+        ui.state.backdrop.clone().map(|(g, i)| (true, g, i))
+    };
+    match live {
+        Some((true, generation, image)) => {
+            // Only the blurred picture exists: it is the whole card.
+            let key = state::image_key(&format!("desk-glass:{generation}"));
+            ui.p.image_window(key, &image, bounds, r, radius);
+        }
+        Some((false, generation, image)) => {
             let key = state::image_key(&format!("desk-wallpaper:{generation}"));
+            // Magnified about the card's middle. The bevel's extra bend at
+            // the rim would need a real shader; one clean lens beats a
+            // rim band that does not line up with the middle.
             ui.p.image_window(key, &image, lens, r, radius);
         }
         None => {
             ui.p.rect(r, radius, ui.pal.surface_container.with_alpha(0.5))
         }
     }
-    // A little frost and the glass's own faint tint.
+    // A little frost and the glass's own faint tint: the least of it, so the
+    // refracted picture stays the star.
     if let Some((generation, image)) = ui.state.backdrop.clone() {
         let key = state::image_key(&format!("desk-glass:{generation}"));
-        ui.p.faded(0.35, |painter| {
+        ui.p.faded(0.07, |painter| {
             painter.image_window(key, &image, bounds, r, radius)
         });
     }
-    ui.p.rect(r, radius, white(0.06));
+    ui.p.rect(r, radius, white(0.04));
     // Light caught on the top and a shade towards the bottom.
     ui.p.rect_vgradient(
         Rect::new(r.x, r.y, r.w, r.h * 0.45),
@@ -738,15 +818,33 @@ fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
         black(0.0),
         black(0.14),
     );
-    // The rim: bright, with a darker line just inside it for thickness.
-    ui.p.outline(r.inset(0.5), radius, 1.3, white(0.55));
-    ui.p.outline(r.inset(2.0), radius - 1.5, 1.0, black(0.12));
-    // A sheen along the top-left edge.
+    // The rim, split like a prism: warm outside, cool inside, with a darker
+    // line under them for thickness.
+    ui.p.outline(
+        r.inset(0.5),
+        radius,
+        1.3,
+        Color::rgba(1.0, 0.62, 0.45, 0.42),
+    );
+    ui.p.outline(
+        r.inset(1.6),
+        radius - 1.1,
+        0.9,
+        Color::rgba(0.55, 0.78, 1.0, 0.45),
+    );
+    ui.p.outline(r.inset(2.6), radius - 2.0, 1.0, black(0.12));
+    // A sheen along the top-left edge, brightest at the corner.
     ui.p.rect_gradient(
         Rect::new(r.x + radius * 0.6, r.y + 2.0, r.w * 0.5, 2.0),
         1.0,
-        white(0.7),
+        white(0.85),
         white(0.0),
+    );
+    ui.p.glow(
+        Rect::new(r.x + 2.0, r.y + 2.0, r.w * 0.3, r.h * 0.15),
+        radius * 0.4,
+        white(0.10),
+        16.0,
     );
 }
 
