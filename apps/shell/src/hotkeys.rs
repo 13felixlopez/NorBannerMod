@@ -30,9 +30,7 @@ use std::{
 
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    },
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
@@ -44,8 +42,7 @@ use windows::Win32::{
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
             HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, SetWindowsHookExW,
-            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN,
-            WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
         },
     },
 };
@@ -148,10 +145,7 @@ fn foreground_snapshot() -> String {
     let title_len = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
     let mut rect = RECT::default();
     let rect_text = if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
-        format!(
-            "{},{},{},{}",
-            rect.left, rect.top, rect.right, rect.bottom
-        )
+        format!("{},{},{},{}", rect.left, rect.top, rect.right, rect.bottom)
     } else {
         "unavailable".to_string()
     };
@@ -203,8 +197,8 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             let win_before = WIN_DOWN.load(Ordering::Relaxed);
             let async_left = unsafe { GetAsyncKeyState(i32::from(VK_LWIN.0)) };
             let async_right = unsafe { GetAsyncKeyState(i32::from(VK_RWIN.0)) };
-            let arrow_with_win = matches!(vk, 0x25..=0x28)
-                && (win_before || async_left < 0 || async_right < 0);
+            let arrow_with_win =
+                matches!(vk, 0x25..=0x28) && (win_before || async_left < 0 || async_right < 0);
             let snapshot = (arrow_with_win && down).then(foreground_snapshot);
             (
                 vk,
@@ -232,7 +226,13 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             "key-trace vk=0x{vk:02X} flags=0x{flags:02X} injected={} extended={} action={} WIN_DOWN={win_before}->{win_after} async_lwin=0x{:04X} async_rwin=0x{:04X} decision={decision} callback_us={}",
             flags & LLKHF_INJECTED.0 != 0,
             flags & 0x01 != 0,
-            if down { "down" } else if up { "up" } else { "other" },
+            if down {
+                "down"
+            } else if up {
+                "up"
+            } else {
+                "other"
+            },
             async_left as u16,
             async_right as u16,
             started.elapsed().as_micros()
@@ -254,11 +254,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     result
 }
 
-unsafe extern "system" fn keyboard_inner(
-    code: i32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> (LRESULT, bool) {
+unsafe extern "system" fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT, bool) {
     if code == HC_ACTION as i32 {
         // SAFETY: For HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
