@@ -27,10 +27,12 @@ Direct2D et DirectComposition ; il partage le design de Caelestia, pas son code.
   et leurs applications, fenêtre active, icônes masquées, horloge verticale,
   état réseau/Bluetooth/batterie, bouton d'alimentation. La batterie ouvre
   un panneau avec le niveau, la charge et l'économiseur d'énergie.
-- **Tableau de bord** (bord haut) : utilisateur, grande horloge, calendrier,
-  ressources et lecture en cours. L'onglet **Météo** affiche les conditions
-  animées, la température, le ressenti, l'humidité, le vent, la pluie,
-  le lever/coucher du soleil, les prochaines heures et sept jours.
+- **Tableau de bord** (bord haut) : tout dans une seule vue — utilisateur,
+  météo actuelle (le résumé ouvre les prévisions complètes d'un clic), grande
+  horloge, calendrier, ressources et lecture en cours. La vue complète de la
+  météo affiche les conditions animées, la température, le ressenti,
+  l'humidité, le vent, la pluie, le lever/coucher du soleil, les prochaines
+  heures et sept jours.
 - **Lanceur** (touche Windows seule) : recherche floue des applications du
   menu Démarrer ; `>` pour les commandes (calculatrice, fonds d'écran,
   variantes de couleurs, clair/sombre, session).
@@ -52,15 +54,27 @@ juste devant le fond d'écran (Paramètres → Panneaux → *Bureau*).
   multiple, glisser-déposer, cases qui s'illuminent sous le pointeur.
 - **Menus modernes** qui gardent les commandes de Windows (Ouvrir avec,
   Propriétés…).
-- **Catégories** : des boîtes qui trient les icônes par type et se déplacent
-  comme des widgets.
+- **Catégories** : des boîtes qui trient les icônes par type, se déplacent et
+  se redimensionnent par leur coin. Les grandes boîtes s'arrêtent à l'écran et
+  font défiler leurs lignes à la molette ; leur menu permet de les verrouiller,
+  de les replier jusqu'au titre avec ouverture au survol, ou de choisir leur
+  surface (verre, liquide, dépoli, sombre, uni, aucun).
+- **Verre et couleurs de l'écran.** Avec *Échantillonner l'écran pour les
+  couleurs* activé (Réglages → Panneaux → Bureau), la lentille et les couleurs
+  du thème suivent ce qui est réellement à l'écran, y compris Wallpaper
+  Engine ; l'échantillonnage s'arrête devant une application plein écran.
 - **Widgets** : horloge, musique (cinq styles), paroles, calendrier, notes,
   système et votre usage de Claude Code (lu localement).
 - **Paroles Beautiful** façon Apple Music, chaque mot s'illuminant au
   moment où il est chanté, aussi dans l'îlot.
 - **Un éditeur** avec inspecteur : style, couleur, fond (verre, verre
-  liquide, uni, aucun), inclinaison 3D en direct, police, taille d'origine.
+  liquide, uni, aucun), inclinaison 3D en direct, police (parmi toutes les
+  familles installées, avec aperçu en direct dans les Réglages), taille
+  d'origine.
 - **Thèmes de bureau** : sept préréglages en un clic.
+- **Réglages.** Une fenêtre moderne avec actions rapides et une recherche
+  Ctrl+K qui mène directement à chaque option, des réglages du cadre néon
+  (rythme, largeur, hauteur, expansion, luminosité) et une page Performances.
 
 ## Captures d'écran
 

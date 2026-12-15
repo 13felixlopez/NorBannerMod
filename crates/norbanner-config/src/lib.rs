@@ -203,6 +203,16 @@ section!(
         /// A soft neon light around the windows' area, in the playing
         /// song's cover colour, beating with the music.
         neon_frame: bool = true,
+        /// How fast the neon wave travels (1 = the design's rhythm).
+        neon_speed: f32 = 1.0,
+        /// Thickness multiplier of the neon tube (1 = the design's width).
+        neon_width: f32 = 1.0,
+        /// How far the neon glow reaches inward (1 = the design's reach).
+        neon_height: f32 = 1.0,
+        /// How strongly the music expands the neon glow (0 = none).
+        neon_expand: f32 = 1.0,
+        /// Brightness multiplier of the neon light (1 = the design's).
+        neon_intensity: f32 = 1.0,
         /// How hard the shell works for its looks: `max` (performance
         /// first), `balanced` or `visual` (looks first). See
         /// `Appearance::performance`.
@@ -721,6 +731,14 @@ section!(
         columns: u32 = 0,
         /// Only the title shows.
         collapsed: bool = false,
+        /// Kept where it is: no dragging.
+        locked: bool = false,
+        /// Rows of icons shown before it scrolls; 0 fits the content.
+        rows: u32 = 0,
+        /// What its surface looks like: `glass`, `liquid`, `solid` or `none`.
+        background: String = "glass".into(),
+        /// Rolls up to its title unless the pointer is over it.
+        auto_hide: bool = false,
     }
 );
 
@@ -743,6 +761,10 @@ section!(
         /// Draw the wallpaper behind the desktop. Off, the real one shows
         /// through (Wallpaper Engine's included).
         wallpaper: bool = true,
+        /// Take the colours and the glass from the screen itself, so they
+        /// match what a wallpaper program draws; off, from the wallpaper
+        /// file (cheaper, but only as faithful as its preview).
+        sample_screen: bool = true,
         /// Show the Desktop folder's files and shortcuts.
         icons: bool = true,
         /// What an icon does under the pointer: `lift`, `glow`, `tile` or
@@ -806,6 +828,11 @@ impl Config {
         b.smoothing = b.smoothing.clamp(0.0, 80.0);
         let a = &mut self.appearance;
         a.anim_scale = a.anim_scale.clamp(0.0, 5.0);
+        a.neon_speed = a.neon_speed.clamp(0.25, 4.0);
+        a.neon_width = a.neon_width.clamp(0.25, 4.0);
+        a.neon_height = a.neon_height.clamp(0.25, 4.0);
+        a.neon_expand = a.neon_expand.clamp(0.0, 3.0);
+        a.neon_intensity = a.neon_intensity.clamp(0.2, 2.0);
         for scale in [
             &mut a.rounding,
             &mut a.spacing,
@@ -1123,11 +1150,21 @@ mod tests {
         config.appearance.anim_scale = -1.0;
         config.dashboard.scale = 9.0;
         config.dashboard.lyrics_animation = "spin".into();
+        config.appearance.neon_speed = 99.0;
+        config.appearance.neon_width = 0.0;
+        config.appearance.neon_height = 99.0;
+        config.appearance.neon_expand = -2.0;
+        config.appearance.neon_intensity = 99.0;
         let config = config.sanitized();
         assert_eq!(config.border.thickness, 60.0);
         assert_eq!(config.appearance.anim_scale, 0.0);
         assert_eq!(config.dashboard.scale, 1.5);
         assert_eq!(config.dashboard.lyrics_animation, "sweep");
+        assert_eq!(config.appearance.neon_speed, 4.0);
+        assert_eq!(config.appearance.neon_width, 0.25);
+        assert_eq!(config.appearance.neon_height, 4.0);
+        assert_eq!(config.appearance.neon_expand, 0.0);
+        assert_eq!(config.appearance.neon_intensity, 2.0);
     }
 
     #[test]
@@ -1142,6 +1179,20 @@ mod tests {
         )?;
         assert!(config.bar.clock.show_seconds);
         assert!(config.bar.clock.show_icon);
+        assert!(config.bar.persistent);
+        let _ = fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    #[test]
+    fn patch_changes_the_bar_side_without_losing_the_rest() -> Result<(), ConfigError> {
+        let dir =
+            env::temp_dir().join(format!("norbanner-config-side-test-{}", std::process::id()));
+        let path = dir.join("shell.json");
+        let _ = fs::remove_file(&path);
+        save(&path, &Config::default())?;
+        let config = patch(&path, serde_json::json!({"bar": {"side": "bottom"}}))?;
+        assert_eq!(config.bar.side, Side::Bottom);
         assert!(config.bar.persistent);
         let _ = fs::remove_dir_all(dir);
         Ok(())

@@ -990,12 +990,12 @@ impl Screen {
         // The neon frame along the whole edge, bubbles included; not where
         // there is no frame around the windows.
         let mut blob_scene = blob_scene;
-        if let Some((colour, reach)) = crate::modules::neon::light(config, state)
+        if let Some(light) = crate::modules::neon::light(config, state, now)
             && self.scene.inner.w > 0.0
         {
-            blob_scene.neon = colour;
-            blob_scene.neon_width = (1.6 * s).max(1.0);
-            blob_scene.neon_reach = reach * s;
+            blob_scene.neon = light.colour;
+            blob_scene.neon_width = (light.width * s).max(1.0);
+            blob_scene.neon_reach = light.reach * s;
         }
         let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.

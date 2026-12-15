@@ -47,6 +47,14 @@ test("patches merge into nested objects and replace lists", async () => {
   assert.equal(config.bar.clock.showDate, false);
 });
 
+test("cards in a scrollable page keep their height", () => {
+  // An untitled card is a flex child with `overflow: hidden`; without
+  // `flex: none` it collapses to its padding when the page is taller than
+  // the window, hiding the bar's position controls.
+  const css = readFileSync(path.join(source, "styles.css"), "utf8");
+  assert.match(css, /\.page > \*[^{]*\{[^}]*flex:\s*none/);
+});
+
 test("clearing the wallpaper invalidates the cached preview", async () => {
   let previews = 0;
   const invoke = async (name) => {

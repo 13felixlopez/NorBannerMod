@@ -429,6 +429,92 @@ fn battery_click_outside(
     !content.contains(point.0, point.1) && action != Some(&Action::ToggleBattery)
 }
 
+/// Whether a full-screen app (a game, a presentation) is in front: the
+/// screen then shows it, not the wallpaper behind the card.
+fn full_screen_app() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::Shell::{
+        QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowRect,
+    };
+    // SAFETY: plain queries; the monitor info is filled by Windows.
+    unsafe {
+        // Exclusive full screen and presentations are reported...
+        if matches!(
+            SHQueryUserNotificationState(),
+            Ok(QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        ) {
+            return true;
+        }
+        // ...but borderless full screen is not: a foreground window that
+        // covers its monitor whole, and is not the desktop, the bar or one
+        // of ours, counts as one.
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Norbanner"
+        ) {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return false;
+        }
+        let m = info.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+/// The desktop layers, hidden for a capture and shown again when this goes
+/// out of scope - even if the capture panics midway.
+struct HiddenLayers {
+    layers: Vec<isize>,
+}
+
+impl HiddenLayers {
+    fn hide(layers: Vec<isize>) -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        for &layer in &layers {
+            // SAFETY: Hides our own windows only.
+            unsafe {
+                let _ = ShowWindow(HWND(layer as *mut _), SW_HIDE);
+            }
+        }
+        Self { layers }
+    }
+}
+
+impl Drop for HiddenLayers {
+    fn drop(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+        for &layer in &self.layers {
+            // SAFETY: Shows our own windows only.
+            unsafe {
+                let _ = ShowWindow(HWND(layer as *mut _), SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+}
+
 fn first_decodable<T>(
     engine: Option<PathBuf>,
     current: Option<PathBuf>,
@@ -601,6 +687,8 @@ impl UpdateCheck {
 
 /// How often Norbanner looks whether Wallpaper Engine started or closed.
 const ENGINE_CHECK: Duration = Duration::from_secs(3);
+/// How often the screen sample behind the glass is taken again.
+const CAPTURE_REFRESH: Duration = Duration::from_secs(10);
 
 /// How long "Later" puts the update bubble off.
 const UPDATE_SNOOZE: Duration = Duration::from_secs(6 * 60 * 60);
@@ -783,6 +871,8 @@ pub struct App {
     desks: Vec<crate::desktop::DesktopLayer>,
     /// The desktop is being edited.
     desk_editing: bool,
+    /// How far each box is scrolled, by category key (not saved).
+    fence_scroll: std::collections::BTreeMap<String, f32>,
     /// The notes widget being written in.
     desk_note: Option<usize>,
     /// The widget the editor's inspector shows.
@@ -849,6 +939,7 @@ pub struct App {
     engine_wallpaper: Option<PathBuf>,
     /// When Wallpaper Engine's running was last looked at.
     engine_checked: Instant,
+    captured_at: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
     /// Dashboard mascot animation advances only while its page is visible.
@@ -983,6 +1074,7 @@ impl App {
             screens: Vec::new(),
             desks: Vec::new(),
             desk_editing: false,
+            fence_scroll: std::collections::BTreeMap::new(),
             desk_note: None,
             desk_focus: None,
             theme_other: Theme::default(),
@@ -1031,6 +1123,7 @@ impl App {
             engine_watch: None,
             engine_wallpaper: None,
             engine_checked: Instant::now(),
+            captured_at: Instant::now(),
             spectrum: None,
             dashboard_cat_tick: Instant::now(),
             dashboard_mascot_generation: 0,
@@ -1249,7 +1342,7 @@ impl App {
             None
         };
         let engine_same = engine == self.engine_wallpaper;
-        if stamp == self.wallpaper_stamp && engine_same && (!force || self.state.engine) {
+        if stamp == self.wallpaper_stamp && engine_same && !force {
             return;
         }
         self.engine_wallpaper = engine;
@@ -1266,8 +1359,9 @@ impl App {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
         // The desktop shows the wallpaper itself, at the largest screen's
-        // size.
-        let full_side = (self.config.desktop.enabled && !self.state.engine).then(|| {
+        // size - and the liquid glass lens needs it sharp even when a
+        // wallpaper program draws its own.
+        let full_side = self.config.desktop.enabled.then(|| {
             self.screens
                 .iter()
                 .map(|s| (s.rect.right - s.rect.left).max(s.rect.bottom - s.rect.top))
@@ -1275,6 +1369,22 @@ impl App {
                 .unwrap_or(1920)
                 .max(640) as u32
         });
+        // The screen itself is the source when the desktop does not paint
+        // the wallpaper: a wallpaper program draws its own picture, and a
+        // preview can look nothing like it.
+        let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
+        let rect = self
+            .screens
+            .iter()
+            .find(|s| s.rect.left == 0 && s.rect.top == 0)
+            .or(self.screens.first())
+            .map_or(windows::Win32::Foundation::RECT::default(), |s| s.rect);
+        // Our own layers, out of the way while the screen is captured.
+        let layers: Vec<isize> = if from_screen {
+            self.desks.iter().map(|desk| desk.hwnd.0 as isize).collect()
+        } else {
+            Vec::new()
+        };
         let _ = thread::Builder::new()
             .name("backdrop".into())
             .spawn(move || {
@@ -1283,7 +1393,10 @@ impl App {
                 use norbanner_shell::wallpaper;
                 let engine = wallpaper::engine();
                 let current = wallpaper::current();
-                if let Some(side) = full_side
+                // From the screen there is a sharp capture for the lens, so
+                // the file (often a tiny project preview) is not needed.
+                if !from_screen
+                    && let Some(side) = full_side
                     && let Some(full) = first_decodable(engine.clone(), current.clone(), |path| {
                         wallpaper::full(path, side)
                     })
@@ -1291,9 +1404,38 @@ impl App {
                     let _ = tx.send(Work::Wallpaper(generation, full));
                     wake(control);
                 }
-                let Some(mut image) =
+                let glass = if from_screen {
+                    // A game in front is not what is behind the card: keep
+                    // the last picture instead of photographing it.
+                    if full_screen_app() {
+                        return;
+                    }
+                    let layers = HiddenLayers::hide(layers);
+                    std::thread::sleep(Duration::from_millis(120));
+                    // The capture is of this rect: scale it to its own
+                    // size, not the largest monitor's.
+                    let side = (rect.right - rect.left)
+                        .max(rect.bottom - rect.top)
+                        .max(640) as u32;
+                    let image = wallpaper::capture(rect, side);
+                    drop(layers);
+                    // The lens refracts the sharp capture at full monitor
+                    // size; the panels get the blurred copy derived below.
+                    if let Some(captured) = &image {
+                        let _ = tx.send(Work::Wallpaper(generation, captured.clone()));
+                        // The theme's colours come from this same capture,
+                        // taken with our own layers out of the way.
+                        let pixels = wallpaper::pixels_of(captured);
+                        if let Some(source) = norbanner_theme::source_from_pixels(&pixels) {
+                            let _ = tx.send(Work::Theme(generation, source));
+                        }
+                        wake(control);
+                    }
+                    image
+                } else {
                     first_decodable(engine, current, |path| wallpaper::thumbnail(path, 360))
-                else {
+                };
+                let Some(mut image) = glass else {
                     return;
                 };
                 let radius = (image.width.max(image.height) / 30).max(2) as usize;
@@ -1314,14 +1456,21 @@ impl App {
     fn compute_wallpaper_source(&self, generation: u64) {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
+        // With the desktop painting the wallpaper itself, the file is what
+        // is seen; without it, the screen is (a wallpaper program draws its
+        // own picture, which no file has).
+        let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
         let _ = thread::Builder::new()
             .name("wallpaper-colours".into())
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 use norbanner_shell::wallpaper;
-                // Wallpaper Engine's wallpaper is what the user sees; the
-                // static one behind it is the fallback.
+                if from_screen {
+                    // The colours come from the capture load_backdrop takes,
+                    // with our layers hidden - not from a second one.
+                    return;
+                }
                 let source = wallpaper::engine()
                     .and_then(|path| wallpaper::pixels(&path))
                     .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
@@ -3943,7 +4092,8 @@ impl App {
                 return self.desk_mouse_up(i, x, y, right);
             }
             Event::Wheel { hwnd, x, y, delta } if let Some(i) = self.desk_index(hwnd) => {
-                return self.desk_wheel(i, x, y, delta);
+                self.desk_wheel(i, x, y, delta);
+                self.desk_scroll(i, x, y, delta);
             }
             Event::Deactivated { hwnd } if self.desk_index(hwnd).is_some() => {
                 return self.finish_note();
@@ -4297,6 +4447,16 @@ impl App {
                     if folder.is_some() != self.state.engine {
                         self.engine_changed(folder);
                     }
+                }
+                // The screen sample ages: take it again now and then, unless
+                // something full-screen is in front.
+                if self.config.desktop.sample_screen
+                    && !self.config.desktop.wallpaper
+                    && self.captured_at.elapsed() >= CAPTURE_REFRESH
+                    && !full_screen_app()
+                {
+                    self.captured_at = Instant::now();
+                    self.wallpaper_changed(true);
                 }
             }
             Event::Timer(TIMER_WINDOWS) => {
@@ -4960,10 +5120,11 @@ impl App {
         {
             self.bluetooth_work(|| None, false);
         }
-        // The bar's weather item looks the weather up on its own (the
-        // location lookup and Open-Meteo see this machine's address, so only
-        // when the item is switched on).
-        if self.bar_shows_weather() && self.weather_stale() {
+        // The weather summary in the open dashboard, and the bar's weather
+        // item, look the weather up on their own (the location lookup and
+        // Open-Meteo see this machine's address).
+        let dashboard_shown = self.screens.iter().any(|s| s.dashboard.wanted);
+        if (dashboard_shown || self.bar_shows_weather()) && self.weather_stale() {
             self.weather_work();
         }
         let clock = Clock::now();
@@ -5158,6 +5319,11 @@ impl App {
                     }
                 } else if inside != screen.dashboard.wanted {
                     screen.dashboard.set(inside, scale, now);
+                    if !inside {
+                        screen
+                            .dash_state
+                            .select(crate::modules::dashboard::Page::Dashboard, now);
+                    }
                     screen.dirty = true;
                 }
             }

@@ -43,6 +43,8 @@ pub struct FenceDrag {
     pub from: (f32, f32),
     pub start: Rect,
     pub moved: bool,
+    /// Sizing it from the corner instead of moving it.
+    pub resize: bool,
 }
 
 /// A selection rectangle: its layer, its corners, and what was selected
@@ -132,6 +134,8 @@ impl App {
             cols: u32,
             size: (f32, f32),
             setting: FenceSetting,
+            /// Drawn as its title only this frame.
+            rolled: bool,
         }
         let groups: Vec<Group> = DESK_GROUPS
             .into_iter()
@@ -153,7 +157,7 @@ impl App {
                     .unwrap_or_default();
                 let n = members.len();
                 let cols = if setting.columns > 0 {
-                    setting.columns.min(n as u32).max(1)
+                    setting.columns.max(1)
                 } else {
                     (match n {
                         1..=2 => n,
@@ -163,10 +167,24 @@ impl App {
                 };
                 let rows = n.div_ceil(cols as usize) as u32;
                 let w = (cols as f32 * CELL.0 + FENCE_PAD * 2.0).max(150.0);
-                let h = if setting.collapsed {
+                // A box that auto-hides rolls up unless the pointer is over
+                // it (its place in the last frame decides that).
+                let hovered = desk.pointer.is_some_and(|(px, py)| {
+                    desk.fences
+                        .iter()
+                        .any(|(key, r)| key == group.key() && r.contains(px, py))
+                });
+                let rolled = setting.collapsed || (setting.auto_hide && !hovered);
+                // A full box stops at the screen and scrolls: the wheel over
+                // it moves its rows.
+                let max_h = (work.h - FENCE_PAD * 2.0).max(FENCE_HEAD + CELL.1);
+                // The user can stop a box at any number of rows (even with
+                // room to spare): 0 fits the content.
+                let shown_rows = if setting.rows > 0 { setting.rows } else { rows };
+                let h = if rolled {
                     FENCE_HEAD
                 } else {
-                    FENCE_HEAD + rows as f32 * CELL.1 + FENCE_PAD
+                    (FENCE_HEAD + shown_rows as f32 * CELL.1 + FENCE_PAD).min(max_h)
                 };
                 Some(Group {
                     group,
@@ -174,6 +192,7 @@ impl App {
                     cols,
                     size: (w, h),
                     setting,
+                    rolled,
                 })
             })
             .collect();
@@ -229,18 +248,37 @@ impl App {
         let mut fences = Vec::new();
         for (g, rect) in groups.iter().zip(rects) {
             let Some(rect) = rect else { continue };
-            if !g.setting.collapsed {
+            if !g.rolled {
+                let view = Rect::new(
+                    rect.x,
+                    rect.y + FENCE_HEAD,
+                    rect.w,
+                    (rect.h - FENCE_HEAD - FENCE_PAD).max(0.0),
+                );
+                let content = g.members.len().div_ceil(g.cols as usize) as f32 * CELL.1;
+                let offset = self
+                    .fence_scroll
+                    .get(g.group.key())
+                    .copied()
+                    .unwrap_or(0.0)
+                    .min((content - view.h).max(0.0));
                 for (k, item) in g.members.iter().enumerate() {
                     let (c, r) = (k as u32 % g.cols, k as u32 / g.cols);
+                    let icon = Rect::new(
+                        rect.x + FENCE_PAD + c as f32 * CELL.0,
+                        rect.y + FENCE_HEAD + r as f32 * CELL.1 - offset,
+                        CELL.0,
+                        CELL.1,
+                    );
+                    // Only rows fully inside the box are drawn (and
+                    // clickable): a half row would stick out of it.
+                    if icon.y < view.y || icon.bottom() > view.bottom() {
+                        continue;
+                    }
                     icons.push(DeskIcon {
                         id: item.id.clone(),
                         name: item.name.clone(),
-                        rect: Rect::new(
-                            rect.x + FENCE_PAD + c as f32 * CELL.0,
-                            rect.y + FENCE_HEAD + r as f32 * CELL.1,
-                            CELL.0,
-                            CELL.1,
-                        ),
+                        rect: icon,
                         selected: selected(&item.id),
                         folder: item.kind == desktop_items::Kind::Folder,
                     });
@@ -252,7 +290,12 @@ impl App {
                 glyph: g.group.glyph(),
                 key: g.group.key(),
                 count: g.members.len(),
-                collapsed: g.setting.collapsed,
+                // The arrow follows what is drawn: a box auto-hidden and
+                // rolled up shows the "expand" chevron too.
+                collapsed: g.rolled,
+                background: g.setting.background.clone(),
+                locked: g.setting.locked,
+                auto_hide: g.setting.auto_hide,
             });
         }
         (icons, fences)
@@ -264,21 +307,41 @@ impl App {
         let Some((key, rect)) = self.desks[i]
             .fences
             .iter()
-            .find(|(_, r)| r.contains(at.0, at.1) && at.1 < r.y + FENCE_HEAD)
+            .find(|(_, r)| {
+                r.contains(at.0, at.1)
+                    && (at.1 < r.y + FENCE_HEAD
+                        || (at.0 > r.right() - 22.0 && at.1 > r.bottom() - 22.0))
+            })
             .cloned()
         else {
             return false;
         };
-        if at.0 > rect.right() - 30.0 {
+        // The corner sizes it; the arrow of the title folds it.
+        let resize = at.0 > rect.right() - 22.0 && at.1 > rect.bottom() - 22.0;
+        if !resize && at.1 < rect.y + FENCE_HEAD && at.0 > rect.right() - 30.0 {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
             return true;
         }
+        // Locked: the press is taken but no move starts (the title's menu
+        // still opens on a right click).
+        if self
+            .config
+            .desktop
+            .fences
+            .get(&key)
+            .is_some_and(|f| f.locked)
+        {
+            return true;
+        }
+        // The bottom-right corner sizes it.
+        let resize = at.0 > rect.right() - 22.0 && at.1 > rect.bottom() - 22.0;
         self.desk_fence_drag = Some(FenceDrag {
             key,
             layer: i,
             from: at,
             start: rect,
             moved: false,
+            resize,
         });
         true
     }
@@ -294,6 +357,20 @@ impl App {
         }
         drag.moved = true;
         let drag = drag.clone();
+        if drag.resize {
+            // Columns and rows from where the corner is dragged.
+            let cols = (((at.0 - drag.start.x) - FENCE_PAD * 2.0) / widgets::CELL.0)
+                .round()
+                .clamp(1.0, 16.0) as u32;
+            let rows = ((at.1 - drag.start.y - FENCE_HEAD - FENCE_PAD) / widgets::CELL.1)
+                .round()
+                .max(1.0) as u32;
+            let setting = self.config.desktop.fences.entry(drag.key).or_default();
+            setting.columns = cols;
+            setting.rows = rows;
+            self.desks[i].dirty = true;
+            return true;
+        }
         let bounds = self.desks[i].bounds();
         let snap = |v: f32| (v / widgets::GRID).round() * widgets::GRID;
         let x = snap(drag.start.x + dx).clamp(0.0, (bounds.w - drag.start.w).max(0.0));
@@ -429,6 +506,21 @@ impl App {
             .collect();
         let entries = vec![
             Entry::SubIcon(word("columns").into(), crate::icons::APPS, columns),
+            Entry::SubIcon(
+                word("background").into(),
+                crate::icons::APPS,
+                ["glass", "liquid", "frosted", "dark", "solid", "none"]
+                    .iter()
+                    .enumerate()
+                    .map(|(n, name)| {
+                        Entry::Check(
+                            920 + n as u32,
+                            word(name).to_string(),
+                            setting.background == *name,
+                        )
+                    })
+                    .collect(),
+            ),
             Entry::Icon(
                 910,
                 word(if setting.collapsed {
@@ -444,6 +536,21 @@ impl App {
                 word("place_automatically").into(),
                 crate::icons::CACHED,
             ),
+            Entry::Icon(
+                912,
+                word(if setting.locked { "unlock" } else { "lock" }).into(),
+                crate::icons::LOCK,
+            ),
+            Entry::Icon(
+                913,
+                word(if setting.auto_hide {
+                    "auto_hide_off"
+                } else {
+                    "auto_hide"
+                })
+                .into(),
+                crate::icons::EXPAND_LESS,
+            ),
             Entry::Separator,
             self.organize_entry(),
         ];
@@ -458,6 +565,13 @@ impl App {
             911 => self.edit_fence(key, |f| {
                 f.x = -1.0;
                 f.y = -1.0;
+            }),
+            912 => self.edit_fence(key, |f| f.locked = !f.locked),
+            913 => self.edit_fence(key, |f| f.auto_hide = !f.auto_hide),
+            n @ 920..=925 => self.edit_fence(key, |f| {
+                f.background = ["glass", "liquid", "frosted", "dark", "solid", "none"]
+                    [(n - 920) as usize]
+                    .to_string();
             }),
             n => {
                 self.organize(n);
