@@ -290,6 +290,8 @@ jobs:
             }
             $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM upload/latest.json
             Copy-Item "$nsis/$setup.sig" upload/
+            } else {
+            throw 'No updater signature (.sig) was produced: set the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secrets.'
           }
 
           # The release text is this version's section of CHANGELOG.md (English
