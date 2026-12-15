@@ -496,7 +496,7 @@ mod tests {
         ] {
             assert!(is_trace_key(key), "missing trace key 0x{key:02X}");
         }
-        for key in [0x31, 0x41, 0x5A, 0xA0, 0xA1, 0xA2, 0xA3] {
+        for key in [0x31, 0x41, 0x5A, 0x2D, 0x70] {
             assert!(!is_trace_key(key), "unexpected trace key 0x{key:02X}");
         }
     }
