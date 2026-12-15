@@ -296,7 +296,7 @@ unsafe extern "system" fn keyboard_inner(
             if down {
                 events::push(Event::Service(crate::app::WM_STAR_PLAY));
             }
-            return LRESULT(1);
+            return (LRESULT(1), true);
         }
         if !injected {
             // Enter and Space never reach the hidden taskbar (see the top).
@@ -332,11 +332,11 @@ unsafe extern "system" fn keyboard_inner(
                 if WIN_DOWN.load(Ordering::Relaxed) && (0x31..=0x39).contains(&vk.0) {
                     PENDING_WORKSPACE.store(usize::from(vk.0 - 0x30), Ordering::Relaxed);
                     SWALLOWED.store(vk.0, Ordering::Relaxed);
-                    return LRESULT(1);
+                    return (LRESULT(1), true);
                 }
             } else if up && vk.0 != 0 && SWALLOWED.load(Ordering::Relaxed) == vk.0 {
                 SWALLOWED.store(0, Ordering::Relaxed);
-                return LRESULT(1);
+                return (LRESULT(1), true);
             }
             if up && (vk == VK_CAPITAL || vk == VK_NUMLOCK) {
                 events::push(Event::Service(crate::app::WM_LOCK_KEYS));
