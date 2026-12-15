@@ -686,6 +686,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "swap_apps_name",
+        [
+            "Swap app icons and name",
+            "Intercambiar iconos y nombre de la app",
+            "Échanger les icônes et le nom de l’app",
+            "Trocar ícones e nome do app",
+        ],
+    ),
+    (
         "pin_shortcut",
         [
             "Pin a shortcut…",

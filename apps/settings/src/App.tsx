@@ -343,6 +343,17 @@ export function App() {
         </div>
       </Card>
       <Card title={t.barEntries}>
+        {config.bar.entries.some((e) => e.id === "workspaces") && config.bar.entries.some((e) => e.id === "activeWindow") ? (
+          <Row label={t.swapAppsName} hint={t.swapAppsNameHint}>
+            <button type="button" className="tonal-button" onClick={() => {
+              const entries = [...config.bar.entries];
+              const apps = entries.findIndex((e) => e.id === "workspaces");
+              const name = entries.findIndex((e) => e.id === "activeWindow");
+              [entries[apps], entries[name]] = [entries[name], entries[apps]];
+              change({ bar: { entries } });
+            }}>{t.swapAppsNameButton}</button>
+          </Row>
+        ) : null}
         <ListEditor items={config.bar.entries} names={entryNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(entries) => change({ bar: { entries } })} />
       </Card>

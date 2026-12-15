@@ -2,7 +2,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string[]]$Path,
-    [Parameter(Mandatory)][string]$ReportDirectory
+    [Parameter(Mandatory)][string]$ReportDirectory,
+    # A fresh hosted runner may still be starting Defender when this runs:
+    # wait for it (30 x 10 s) instead of failing on the first look.
+    [int]$ReadyAttempts = 30,
+    [int]$ReadyDelaySeconds = 10
 )
 $ErrorActionPreference = 'Stop'
 
@@ -21,6 +25,39 @@ function Get-ReleaseDefenderScanner {
     $fallback
 }
 
+function Test-ReleaseDefenderReady($Status) {
+    $Status -and $Status.AMServiceEnabled -and $Status.AntivirusEnabled
+}
+
+# Waits until Defender's service and real antivirus are both on. It only
+# starts the service if it is stopped; it never turns protection settings
+# off or on. Still off after the last attempt: verification fails.
+function Wait-ReleaseDefender([int]$Attempts, [int]$DelaySeconds) {
+    $status = $null
+    for ($attempt = 1; $attempt -le [Math]::Max(1, $Attempts); $attempt++) {
+        try { $status = Get-MpComputerStatus -ErrorAction Stop } catch { $status = $null }
+        if (Test-ReleaseDefenderReady $status) { return $status }
+        $detail = if ($status) {
+            "service=$($status.AMServiceEnabled) antivirus=$($status.AntivirusEnabled) mode=$($status.AMRunningMode)"
+        } else { 'status unavailable' }
+        Write-Host "Defender not ready yet ($detail); attempt $attempt of $Attempts."
+        try {
+            $service = Get-Service -Name WinDefend -ErrorAction Stop
+            if ($service.Status -ne 'Running') { Start-Service -Name WinDefend -ErrorAction Stop }
+        } catch { Write-Host "Could not start the Defender service: $($_.Exception.Message)" }
+        if ($attempt -lt $Attempts -and $DelaySeconds -gt 0) { Start-Sleep -Seconds $DelaySeconds }
+    }
+    throw 'Microsoft Defender is unavailable or disabled. Antivirus verification cannot be skipped.'
+}
+
+# Definitions too old (or unknown) once Defender is up: the earlier update
+# step may have run before the service was ready, so try once more.
+function Update-ReleaseDefenderDefinitions($Status) {
+    if ($null -ne $Status.AntivirusSignatureAge -and $Status.AntivirusSignatureAge -le 1) { return $Status }
+    try { Update-MpSignature -ErrorAction Stop } catch { Write-Host "Could not update Defender definitions: $($_.Exception.Message)" }
+    try { Get-MpComputerStatus -ErrorAction Stop } catch { $Status }
+}
+
 function Invoke-ReleaseDefenderScan([string]$Scanner, [string]$File) {
     # This flag affects only this analysis: it ignores the hosted runner's broad
     # build exclusions and scans archives. Defender itself remains enabled.
@@ -32,14 +69,12 @@ function Invoke-ReleaseDefenderScan([string]$Scanner, [string]$File) {
     }
 }
 
-function Assert-ReleaseAntivirus([string[]]$Path, [string]$ReportDirectory) {
+function Assert-ReleaseAntivirus([string[]]$Path, [string]$ReportDirectory, [int]$ReadyAttempts = 30, [int]$ReadyDelaySeconds = 10) {
     $report = [ordered]@{ passed = $false; scannedAt = [DateTime]::UtcNow.ToString('o'); files = @() }
     New-Item -ItemType Directory -Path $ReportDirectory -Force | Out-Null
     try {
-        $status = Get-MpComputerStatus -ErrorAction Stop
-        if (-not $status.AMServiceEnabled -or -not $status.AntivirusEnabled) {
-            throw 'Microsoft Defender is unavailable or disabled. Antivirus verification cannot be skipped.'
-        }
+        $status = Wait-ReleaseDefender -Attempts $ReadyAttempts -DelaySeconds $ReadyDelaySeconds
+        $status = Update-ReleaseDefenderDefinitions $status
         $report.engineVersion = [string]$status.AMEngineVersion
         $report.signatureVersion = [string]$status.AntivirusSignatureVersion
         if ($null -eq $status.AntivirusSignatureAge -or $status.AntivirusSignatureAge -gt 1 -or

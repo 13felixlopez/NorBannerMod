@@ -70,6 +70,9 @@
   },
   "moveUp": "ऊपर ले जाएँ",
   "moveDown": "नीचे ले जाएँ",
+  "swapAppsName": "ऐप आइकन और नाम बदलें",
+  "swapAppsNameHint": "ऐप का नाम आइकनों की जगह और आइकन नाम की जगह रखता है। हर किनारे पर काम करता है।",
+  "swapAppsNameButton": "बदलें",
   "statusIcons": "स्थिति आइकन",
   "statusNames": {
     "lockStatus": "कैप्स लॉक / नम लॉक",

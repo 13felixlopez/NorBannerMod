@@ -1883,6 +1883,8 @@ impl App {
             saved.theme = config.theme.clone();
             saved.dashboard.lyrics = config.dashboard.lyrics;
             saved.bar.pins.clone_from(&config.bar.pins);
+            // The bar's menu swaps the app icons and the app's name.
+            saved.bar.entries.clone_from(&config.bar.entries);
             saved.launcher.settings_seen = config.launcher.settings_seen;
             // The neon frame's switch (the desktop's menu, `>neon`).
             saved.appearance.neon_frame = config.appearance.neon_frame;
@@ -1926,6 +1928,7 @@ impl App {
                 self.config.theme = saved.theme;
                 self.config.dashboard.lyrics = saved.dashboard.lyrics;
                 self.config.bar.pins = saved.bar.pins;
+                self.config.bar.entries = saved.bar.entries;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
             }
@@ -1934,6 +1937,7 @@ impl App {
                 self.config.theme = config.theme;
                 self.config.dashboard.lyrics = config.dashboard.lyrics;
                 self.config.bar.pins = config.bar.pins;
+                self.config.bar.entries = config.bar.entries;
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
                 self.config.desktop.widgets = config.desktop.widgets;
@@ -2134,14 +2138,31 @@ impl App {
                         // taskbar offers on a right-click of empty space.
                         const TASK_MANAGER: u32 = 1;
                         const PIN_SHORTCUT: u32 = 2;
+                        const SWAP: u32 = 3;
                         let s = strings::text();
-                        let items: Vec<crate::menu::Item> = vec![
-                            Some((PIN_SHORTCUT, strings::word("pin_shortcut"))),
-                            Some((TASK_MANAGER, s.task_manager)),
-                        ];
+                        let mut items: Vec<crate::menu::Item> =
+                            vec![Some((PIN_SHORTCUT, strings::word("pin_shortcut")))];
+                        let shows = |id: &str| {
+                            self.config
+                                .bar
+                                .entries
+                                .iter()
+                                .any(|e| e.id == id && e.enabled)
+                        };
+                        if shows("workspaces") && shows("activeWindow") {
+                            items.push(Some((SWAP, strings::word("swap_apps_name"))));
+                        }
+                        items.push(Some((TASK_MANAGER, s.task_manager)));
                         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
                         match crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items) {
                             Some(TASK_MANAGER) => self.perform(Action::TaskManager),
+                            // The app icons and the app's name trade places
+                            // along the bar, on any edge.
+                            Some(SWAP) => {
+                                self.save_config(|c| {
+                                    norbanner_config::swap_apps_and_name(&mut c.bar.entries);
+                                });
+                            }
                             // Any program or shortcut (a game's launcher):
                             // it joins the bar's pins, at the end.
                             Some(PIN_SHORTCUT) => {

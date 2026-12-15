@@ -70,6 +70,9 @@
   },
   "moveUp": "تحريك لأعلى",
   "moveDown": "تحريك لأسفل",
+  "swapAppsName": "تبديل أيقونات التطبيق واسمه",
+  "swapAppsNameHint": "يضع اسم التطبيق مكان الأيقونات، والأيقونات مكان الاسم. يعمل على أي حافة.",
+  "swapAppsNameButton": "تبديل",
   "statusIcons": "رموز الحالة",
   "statusNames": {
     "lockStatus": "الأحرف الكبيرة / الأرقام",

@@ -70,6 +70,9 @@
   },
   "moveUp": "Monter",
   "moveDown": "Descendre",
+  "swapAppsName": "Échanger icônes et nom",
+  "swapAppsNameHint": "Place le nom de l’app à la place des icônes, et inversement. Fonctionne sur tous les bords.",
+  "swapAppsNameButton": "Échanger",
   "statusIcons": "Icônes d'état",
   "statusNames": {
     "lockStatus": "Verr. Maj / Verr. Num",

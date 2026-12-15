@@ -70,6 +70,9 @@
   },
   "moveUp": "উপরে সরান",
   "moveDown": "নিচে সরান",
+  "swapAppsName": "অ্যাপ আইকন ও নাম অদলবদল",
+  "swapAppsNameHint": "অ্যাপের নাম আইকনের জায়গায় আর আইকন নামের জায়গায় রাখে। যেকোনো প্রান্তে কাজ করে।",
+  "swapAppsNameButton": "অদলবদল",
   "statusIcons": "স্ট্যাটাস আইকন",
   "statusNames": {
     "lockStatus": "ক্যাপস লক / নাম লক",
