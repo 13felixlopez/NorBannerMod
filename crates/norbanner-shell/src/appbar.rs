@@ -94,11 +94,11 @@ impl AppBar {
     /// Reserves a strip `thickness` pixels deep along `edge` of monitor
     /// `screen`. Calls the system only when the strip changes because each
     /// reservation triggers a settings-change notification; repeating it would
-    /// create a loop.
-    pub fn reserve(&mut self, edge: Edge, screen: RECT, thickness: i32) {
+    /// create a loop. Returns whether the system granted the strip.
+    pub fn reserve(&mut self, edge: Edge, screen: RECT, thickness: i32) -> bool {
         let wanted = strip(edge, screen, thickness);
         if self.reserved == Some(wanted) {
-            return;
+            return true;
         }
 
         let mut data = APPBARDATA {
@@ -123,7 +123,9 @@ impl AppBar {
         };
         // Treat the reservation as complete only if the system granted the
         // requested area; otherwise, retry on the next call.
-        self.reserved = (set && granted(edge, data.rc, wanted)).then_some(wanted);
+        let reserved = set && granted(edge, data.rc, wanted);
+        self.reserved = reserved.then_some(wanted);
+        reserved
     }
 }
 

@@ -189,7 +189,9 @@ fn read_limited(path: &Path) -> Option<Vec<u8>> {
     }
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    // The file may grow after metadata() above; enforce the limit on the
+    // bytes actually read as well.
+    (bytes.len() as u64 <= MAX_FILE).then_some(bytes)
 }
 
 /// The image scaled to fit `side`×`side`. Requires COM on the thread.

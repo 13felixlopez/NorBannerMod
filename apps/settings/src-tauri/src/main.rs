@@ -329,7 +329,7 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let types = [COMDLG_FILTERSPEC {
                 pszName: PCWSTR(name.as_ptr()),
-                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico"),
+                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"),
             }];
             dialog.SetFileTypes(&types).ok()?;
             dialog.Show(Some(HWND(owner as *mut _))).ok()?;

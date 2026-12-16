@@ -16,6 +16,50 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 - **Tamaño de los iconos del escritorio**: Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
 
+## [0.1.90]
+
+### English
+
+- **A tidier dashboard top row**: the profile card no longer cuts off your name and uptime. The separate Windows box is gone; Windows and its build now sit on a small line under the uptime ("Windows 11 · Build 26300"), without the edition name.
+- **More weather at a glance**: the weather card shows today's high and low beside the temperature, and the chance of rain next to the condition.
+- **Meters with amounts**: under the memory and disk percentages, the dashboard shows how much is in use, in GB.
+
+### Español
+
+- **Fila de arriba del panel más ordenada**: la tarjeta del perfil ya no corta tu nombre ni el tiempo de encendido. Desaparece el recuadro aparte de Windows; Windows y su compilación van en una línea pequeña bajo el tiempo de encendido ("Windows 11 · Compilación 26300"), sin el nombre de la edición.
+- **Más tiempo de un vistazo**: la tarjeta del tiempo muestra la máxima y la mínima del día junto a la temperatura, y la probabilidad de lluvia junto al estado del cielo.
+- **Medidores con cantidades**: debajo de los porcentajes de memoria y disco, el panel muestra cuánto se usa, en GB.
+
+## [0.1.89]
+
+### English
+
+- **A unified, more compact dashboard**: the user header, clock, month, CPU, memory and disk meters, weather and currently playing song appear together again without category tabs. Click the weather summary to open the full forecast. The large workspace strip has been removed from the dashboard.
+- **Desktop widgets and category boxes**: boxes now respect screen height and support scrolling, resizing by dragging the bottom-right corner, locking, rolling up and selecting different surface styles.
+- **Screen-aware glass effects**: a new screen-sampling option in Settings → Panels → Desktop samples screen colours every 10 seconds to better match wallpapers and applications such as Wallpaper Engine. Sampling pauses while an application is full screen.
+- **Improved font selection**: Settings → Appearance → Fonts now lists installed font families with a live preview, while retaining a text-field fallback.
+- **Redesigned Settings application**: updated glass styling, clearer navigation, a redesigned header, quick actions for appearance and performance, and Ctrl+K search to find settings directly.
+- **Customizable neon frame**: new controls for rhythm, width, height, beat expansion and brightness are available in Settings → Appearance.
+- **Dedicated Performance page**: new Maximum Performance, Balanced and Visual profiles, animation controls, switches for demanding effects and one-click performance actions.
+- **Improved bar positioning controls**: the position selector in Settings → Bar now retains its proper layout and remains visible.
+- **Reliability and safety improvements**: improved desktop widget handling, wallpaper file size validation and COM apartment lifecycle management.
+- **Win+Left and Win+Right snap again**: the bar's space is now reserved through Windows' own AppBar strips, and the work area is only set directly when an edge could not be reserved. Setting it right after the strips left Windows' snap target out of step, so Win+Left and Win+Right did nothing while Win+Up and Win+Down still worked.
+- **A redesigned volume mixer**: the mixer shows how many apps are playing sound and has a shortcut to Windows' sound settings.
+
+### Español
+
+- **Un panel unificado y más compacto**: la cabecera del usuario, el reloj, el mes, los indicadores de CPU, memoria y disco, el tiempo y la canción actual vuelven a mostrarse juntos, sin pestañas de categorías. Al pulsar el resumen del tiempo se abre el pronóstico completo. Se eliminó la gran franja de espacios de trabajo del panel.
+- **Widgets y cajas del escritorio**: las cajas ahora respetan la altura de la pantalla y permiten desplazamiento, cambio de tamaño arrastrando la esquina inferior derecha, bloqueo, modo plegado y selección de distintos estilos de superficie.
+- **Efectos de cristal adaptados a la pantalla**: una nueva opción en Configuración → Paneles → Escritorio toma muestras de los colores de la pantalla cada 10 segundos para adaptarse mejor a fondos y aplicaciones como Wallpaper Engine. El muestreo se pausa cuando una aplicación está a pantalla completa.
+- **Selección de fuentes mejorada**: Configuración → Apariencia → Fuentes ahora muestra las familias instaladas con una vista previa en directo y conserva un campo de texto como alternativa.
+- **Aplicación de Configuración renovada**: nuevo estilo de cristal, navegación más clara, cabecera rediseñada, acciones rápidas de apariencia y rendimiento, y búsqueda con Ctrl+K para encontrar ajustes directamente.
+- **Marco neón configurable**: ahora hay controles de ritmo, ancho, altura, expansión con el ritmo e intensidad en Configuración → Apariencia.
+- **Página dedicada al Rendimiento**: nuevos perfiles Rendimiento máximo, Equilibrado y Visual, controles de animación, interruptores para efectos exigentes y acciones de rendimiento con un solo clic.
+- **Controles de posición de la barra mejorados**: el selector de posición en Configuración → Barra conserva ahora su diseño y permanece visible.
+- **Mejoras de fiabilidad y seguridad**: gestión mejorada de los widgets del escritorio, validación del tamaño de los archivos de fondos y gestión del ciclo de vida de los apartamentos COM.
+- **Win+Izquierda y Win+Derecha vuelven a acomodar ventanas**: el espacio de la barra se reserva ahora con las franjas AppBar de Windows, y el área de trabajo solo se fija directamente cuando un borde no se pudo reservar. Fijarla justo después de las franjas dejaba desfasado el destino del acomodo de Windows, así que Win+Izquierda y Win+Derecha no hacían nada mientras Win+Arriba y Win+Abajo sí funcionaban.
+- **Mezclador de volumen rediseñado**: el mezclador muestra cuántas apps están sonando y tiene un acceso a la configuración de sonido de Windows.
+
 ## [0.1.88]
 
 ### English

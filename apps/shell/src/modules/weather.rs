@@ -153,20 +153,24 @@ pub fn page(ui: &mut Ui, area: Rect) {
         pal.tertiary.with_alpha(0.06),
     );
     let inner = hero.inset(t.padding.large);
-    let name_h = t.font.normal * 1.7;
+    let name_h = (t.font.normal * 1.7).min(inner.h * 0.12);
     ui.p.text(
         &report.location,
         Rect::new(inner.x, inner.y, inner.w, name_h),
         TextStyle::new(t.font.normal).weight(600.0).center(),
         pal.on_surface_variant,
     );
-    let icon_h = inner.h * 0.38;
+    let icon_h = inner.h * 0.28;
     let icon = Rect::new(inner.x, inner.y + name_h, inner.w, icon_h);
     condition(ui, icon, kind, is_day);
-    let temp_style = TextStyle::new(t.font.extra_large * 2.3)
-        .weight(700.0)
-        .center();
-    let temp_h = temp_style.size * 1.25;
+    let temp_style = TextStyle::new(
+        (t.font.extra_large * 2.0)
+            .min(inner.h * 0.2)
+            .max(t.font.large),
+    )
+    .weight(700.0)
+    .center();
+    let temp_h = temp_style.size * 1.18;
     let temp_rect = Rect::new(inner.x, icon.bottom(), inner.w, temp_h);
     ui.p.text_gradient(
         &temp(fahrenheit, report.temperature),
@@ -178,11 +182,11 @@ pub fn page(ui: &mut Ui, area: Rect) {
     let mut y = temp_rect.bottom();
     ui.p.text(
         word(crate::weather::label_key(kind)),
-        Rect::new(inner.x, y, inner.w, t.font.large * 1.5),
+        Rect::new(inner.x, y, inner.w, t.font.large * 1.35),
         TextStyle::new(t.font.large).weight(500.0).center(),
         pal.on_surface,
     );
-    y += t.font.large * 1.5;
+    y += t.font.large * 1.35;
     let feels = format!(
         "{} {}",
         word("weather_feels_like"),
@@ -190,23 +194,26 @@ pub fn page(ui: &mut Ui, area: Rect) {
     );
     ui.p.text(
         &feels,
-        Rect::new(inner.x, y, inner.w, t.font.small * 1.6),
+        Rect::new(inner.x, y, inner.w, t.font.small * 1.45),
         TextStyle::new(t.font.small).center(),
         pal.on_surface_variant,
     );
-    y += t.font.small * 1.6;
+    y += t.font.small * 1.45;
     if let Some(today) = report.forecast.first() {
         let range = format!(
             "\u{2191} {} · \u{2193} {}",
             temp(fahrenheit, today.high),
             temp(fahrenheit, today.low)
         );
-        ui.p.text(
-            &range,
-            Rect::new(inner.x, y, inner.w, t.font.small * 1.6),
-            TextStyle::new(t.font.small).weight(600.0).center(),
-            pal.secondary,
-        );
+        let range_h = t.font.small * 1.45;
+        if y + range_h <= inner.bottom() {
+            ui.p.text(
+                &range,
+                Rect::new(inner.x, y, inner.w, range_h),
+                TextStyle::new(t.font.small).weight(600.0).center(),
+                pal.secondary,
+            );
+        }
     }
 
     // ---- Right side: details, next hours, the week ----------------------
@@ -251,8 +258,8 @@ pub fn page(ui: &mut Ui, area: Rect) {
     let column = area.w / facts.len() as f32;
     for (i, (label, value, colour)) in facts.into_iter().enumerate() {
         let cell = Rect::new(area.x + column * i as f32, area.y, column, area.h);
-        let value_h = t.font.large * 1.5;
-        let label_h = t.font.small * 1.5;
+        let label_h = (t.font.small * 1.5).min(cell.h * 0.4);
+        let value_h = (t.font.large * 1.5).min((cell.h - label_h).max(1.0));
         let top = cell.y + (cell.h - value_h - label_h) / 2.0;
         ui.p.text(
             label,
@@ -293,7 +300,7 @@ pub fn page(ui: &mut Ui, area: Rect) {
                 cell.x + cell.w * 0.2,
                 cell.y + t.font.smaller * 1.5,
                 cell.w * 0.6,
-                cell.h - t.font.smaller * 3.1,
+                (cell.h - t.font.smaller * 3.1).max(0.0),
             );
             condition(
                 ui,
@@ -353,7 +360,7 @@ pub fn page(ui: &mut Ui, area: Rect) {
                 cell.x + cell.w * 0.2,
                 cell.y + t.font.smaller * 1.5,
                 cell.w * 0.6,
-                cell.h - t.font.smaller * 4.6,
+                (cell.h - t.font.smaller * 4.6).max(0.0),
             );
             condition(ui, small, crate::weather::kind(day.code), true);
             ui.p.text(
@@ -424,18 +431,66 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
     let text_w = (area.right() - text_x).max(0.0);
     let temp_style = TextStyle::new(t.font.large * 1.25).weight(700.0);
     let temp_h = temp_style.size * 1.15;
+    let now_text = temp(fahrenheit, report.temperature);
     ui.p.text(
-        &temp(fahrenheit, report.temperature),
+        &now_text,
         Rect::new(text_x, body.y, text_w, temp_h),
         temp_style,
         pal.primary,
     );
-    ui.p.text(
-        word(crate::weather::label_key(kind)),
-        Rect::new(text_x, body.y + temp_h, text_w, body.h - temp_h),
-        TextStyle::new(t.font.small),
-        pal.on_surface_variant,
-    );
+    // Today's high and low beside the temperature, when the forecast has
+    // them.
+    if let Some(today) = report.forecast.first() {
+        let (now_w, _) = ui.p.measure(&now_text, temp_style);
+        let range_x = text_x + now_w + t.spacing.small;
+        let range = format!(
+            "{} / {}",
+            temp(fahrenheit, today.high),
+            temp(fahrenheit, today.low)
+        );
+        ui.p.text(
+            &range,
+            Rect::new(
+                range_x,
+                body.y + temp_h * 0.22,
+                (area.right() - range_x).max(0.0),
+                temp_h * 0.78,
+            ),
+            TextStyle::new(t.font.small).weight(600.0),
+            pal.on_surface_variant,
+        );
+    }
+    // The condition, and the chance of rain when there is one.
+    let line = Rect::new(text_x, body.y + temp_h, text_w, (body.h - temp_h).max(0.0));
+    let condition_text = word(crate::weather::label_key(kind));
+    let style = TextStyle::new(t.font.small);
+    ui.p.text(condition_text, line, style, pal.on_surface_variant);
+    if report.rain_chance > 0 {
+        let (cw, _) = ui.p.measure(condition_text, style);
+        let drop_x = line.x + cw + t.spacing.medium;
+        let drop = t.font.small;
+        if drop_x + drop * 3.5 <= area.right() {
+            ui.p.icon(
+                crate::icons::WATER_DROP,
+                drop_x + drop / 2.0,
+                line.y + style.size * 0.7,
+                drop,
+                1.0,
+                pal.tertiary,
+            );
+            ui.p.text(
+                &format!("{}%", report.rain_chance),
+                Rect::new(
+                    drop_x + drop + 2.0,
+                    line.y,
+                    area.right() - drop_x - drop,
+                    line.h,
+                ),
+                style,
+                pal.on_surface_variant,
+            );
+        }
+    }
 }
 
 /// The text a bar's weather item shows: the temperature, if known.

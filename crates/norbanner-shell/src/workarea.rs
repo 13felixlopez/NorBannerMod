@@ -266,13 +266,22 @@ pub fn reserve(monitor: RECT, reserve: Reserve) {
         originals.push((monitor, now));
         let text: Vec<String> = originals.iter().map(|(m, w)| encode(*m, *w)).collect();
         let file = state_file();
-        let written = file
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&file, text.join("\n")));
-        if let Err(error) = written {
+        if let Some(parent) = file.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
             // Never change what cannot be put back.
-            crate::log::line(&format!("could not save the work area: {error}"));
+            crate::log::line(&format!(
+                "could not create work area directory {}: {error}",
+                parent.display()
+            ));
+            return;
+        }
+        if let Err(error) = fs::write(&file, text.join("\n")) {
+            // Never change what cannot be put back.
+            crate::log::line(&format!(
+                "could not write work area file {}: {error}",
+                file.display()
+            ));
             return;
         }
     }

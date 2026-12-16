@@ -1,16 +1,14 @@
 //! The drawer at the top of the screen: who is signed in and for how long,
-//! a large clock, the month, resource meters, the weather and what is
-//! playing, all in one view.
+//! the weather, a large clock, the month, the performance meters and what is
+//! playing, all in one view. Clicking the weather card opens the full forecast.
 //!
 //! ```text
-//! ┌────────────────────────────┬───────────┬─────────┐
-//! │ user · uptime              │  weather  │         │
-//! ├────────┬───────────────────┼───────────┤  media  │
-//! │ clock  │    calendar       │ resources │         │
+//! ┌─────────────────────────────┬───────────┬─────────┐
+//! │ user · uptime               │  weather  │         │
+//! ├────────┬────────────────────┼───────────┤  media  │
+//! │ clock  │    calendar        │  meters   │         │
 //! └──────────────────────────────────────────────────┘
 //! ```
-
-use std::time::Instant;
 
 use crate::{
     actions::Action,
@@ -22,6 +20,10 @@ use crate::{
     ui::{Ctx, Ui},
 };
 use norbanner_core::{calendar, geom::Rect};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -40,14 +42,93 @@ impl Page {
     }
 }
 
+/// Shared dashboard geometry and motion. Values are logical pixels before
+/// the dashboard density scale is applied.
+mod theme {
+    pub const TILE_ALPHA: f32 = 0.42;
+    pub const PAGE_SLIDE_SECONDS: f32 = 0.28;
+    pub const CALENDAR_SLIDE_SECONDS: f32 = 0.26;
+    pub const UPTIME_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+    pub const PROFILE_AVATAR_HEIGHT: f32 = 64.0;
+    pub const CALENDAR_WEEKDAY_WIDTH: f32 = 0.72;
+    pub const CALENDAR_MUTED_ALPHA: f32 = 0.46;
+    pub const CALENDAR_MONTH_HEADER_EM: f32 = 2.0;
+    pub const CALENDAR_BUTTON_EM: f32 = 0.9;
+    pub const CALENDAR_WEEKDAY_ROW_EM: f32 = 0.8;
+    pub const CALENDAR_ROWS: f32 = 6.0;
+    pub const TODAY_MARKER_DIAMETER: f32 = 0.92;
+    // Caelestia's DefaultSpatial animation token is 500 ms with the
+    // expressiveDefaultSpatial cubic-bezier (0.38, 1.21, 0.22, 1).
+    pub const PERFORMANCE_TWEEN_SECONDS: f32 = 0.5;
+    pub const PERFORMANCE_MEMORY_WARNING: f32 = 0.85;
+    pub const PERFORMANCE_STORAGE_WARNING: f32 = 0.9;
+}
+
 #[derive(Default)]
 pub struct DashState {
     /// Months away from the current one the calendar shows.
     pub month_offset: i32,
-    /// The category shown in the dashboard.
+    /// The view shown in the dashboard.
     pub page: Page,
     previous_page: Option<Page>,
     page_changed: Option<Instant>,
+    calendar_offset_seen: std::cell::Cell<i32>,
+    calendar_changed: std::cell::Cell<Option<Instant>>,
+    calendar_direction: std::cell::Cell<f32>,
+    performance_tween: std::cell::Cell<PerformanceTween>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PerformanceTween {
+    from: [Option<f32>; 3],
+    target: [Option<f32>; 3],
+    started: Option<Instant>,
+}
+
+impl PerformanceTween {
+    fn values(self, now: Instant) -> [Option<f32>; 3] {
+        let Some(started) = self.started else {
+            return self.target;
+        };
+        let progress = (now.saturating_duration_since(started).as_secs_f32()
+            / theme::PERFORMANCE_TWEEN_SECONDS)
+            .clamp(0.0, 1.0);
+        let eased = expressive_default_spatial(progress);
+        std::array::from_fn(|i| match (self.from[i], self.target[i]) {
+            (Some(from), Some(target)) => Some(from + (target - from) * eased),
+            (None, Some(target)) => Some(target * eased),
+            (Some(from), None) => Some(from * (1.0 - eased)),
+            (None, None) => None,
+        })
+    }
+
+    fn animating(self, now: Instant) -> bool {
+        self.started.is_some_and(|started| {
+            now.saturating_duration_since(started)
+                < Duration::from_secs_f32(theme::PERFORMANCE_TWEEN_SECONDS)
+        })
+    }
+}
+
+fn expressive_default_spatial(progress: f32) -> f32 {
+    fn cubic(t: f32, p1: f32, p2: f32) -> f32 {
+        let inverse = 1.0 - t;
+        3.0 * inverse * inverse * t * p1 + 3.0 * inverse * t * t * p2 + t * t * t
+    }
+
+    // Invert the curve's x component before evaluating y, as CSS/QML's
+    // cubic-bezier timing function does.
+    let mut low = 0.0;
+    let mut high = 1.0;
+    for _ in 0..16 {
+        let middle = (low + high) * 0.5;
+        if cubic(middle, 0.38, 0.22) < progress {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    cubic((low + high) * 0.5, 1.21, 1.0)
 }
 
 impl DashState {
@@ -61,9 +142,27 @@ impl DashState {
     }
 
     pub fn animating(&self, now: Instant) -> bool {
-        self.page_changed.is_some_and(|changed| {
-            now.saturating_duration_since(changed) < std::time::Duration::from_millis(280)
-        })
+        let page = self.page_changed.is_some_and(|changed| {
+            now.saturating_duration_since(changed)
+                < std::time::Duration::from_secs_f32(theme::PAGE_SLIDE_SECONDS)
+        });
+        let (progress, _) = self.calendar_transition(now);
+        let performance = self.performance_tween.get().animating(now);
+        page || progress < 1.0 || performance
+    }
+
+    fn performance_values(&self, target: [Option<f32>; 3], now: Instant) -> [Option<f32>; 3] {
+        let mut tween = self.performance_tween.get();
+        if tween.target != target {
+            let current = tween.values(now);
+            tween = PerformanceTween {
+                from: current,
+                target,
+                started: Some(now),
+            };
+            self.performance_tween.set(tween);
+        }
+        tween.values(now)
     }
 
     fn transition(&self, now: Instant) -> (f32, f32) {
@@ -71,11 +170,33 @@ impl DashState {
             return (1.0, 0.0);
         };
         let elapsed = now.saturating_duration_since(changed).as_secs_f32();
-        let progress = (elapsed / 0.22).clamp(0.0, 1.0);
+        let progress = (elapsed / theme::PAGE_SLIDE_SECONDS).clamp(0.0, 1.0);
+        // Material's emphasized deceleration, approximated with a smooth
+        // cubic curve for this renderer's frame-by-frame animation model.
         let eased = 1.0 - (1.0 - progress).powi(3);
         let from = self.previous_page.unwrap_or(self.page).index() as i32;
         let direction = (self.page.index() as i32 - from).signum() as f32;
         (eased, direction)
+    }
+
+    fn calendar_transition(&self, now: Instant) -> (f32, f32) {
+        let previous = self.calendar_offset_seen.get();
+        if previous != self.month_offset {
+            self.calendar_offset_seen.set(self.month_offset);
+            self.calendar_direction
+                .set((self.month_offset - previous).signum() as f32);
+            self.calendar_changed.set(Some(now));
+        }
+        let Some(changed) = self.calendar_changed.get() else {
+            return (1.0, 0.0);
+        };
+        let progress = (now.saturating_duration_since(changed).as_secs_f32()
+            / theme::CALENDAR_SLIDE_SECONDS)
+            .clamp(0.0, 1.0);
+        (
+            1.0 - (1.0 - progress).powi(3),
+            self.calendar_direction.get(),
+        )
     }
 }
 
@@ -86,28 +207,37 @@ struct Layout {
     calendar_w: f32,
     resources_w: f32,
     media_w: f32,
-    weather_w: f32,
 }
 
 fn layout(ui: &Ctx) -> Layout {
     let t = ui.t;
-    let cell = t.font.normal * 2.0;
-    // The cover style wants room: the song takes more width and the
-    // meters slim down to make it.
+    let cell = t.font.normal * 2.2;
+    // Base the compact clock column on the widest abbreviated weekday in
+    // the user's locale, so even long native abbreviations fit cleanly.
+    static WEEKDAY_ABBREVIATION_CHARS: OnceLock<usize> = OnceLock::new();
+    let weekday_chars = *WEEKDAY_ABBREVIATION_CHARS.get_or_init(|| {
+        (0..7)
+            .map(|day| format_date(2023, 1, day + 1, "ddd").chars().count())
+            .max()
+            .unwrap_or(2)
+    }) as f32;
+    let date_w = t
+        .dash_date_width
+        .max(weekday_chars * t.font.normal * theme::CALENDAR_WEEKDAY_WIDTH + t.padding.large * 2.0);
+    // The cover style wants room: the song takes more width.
     let front = ui.config.dashboard.media_style != "classic";
-    let (meter, media) = if front {
-        (t.font.small * 2.2, t.dash_media_width * 1.3)
+    let media = if front {
+        t.dash_media_width * 1.3
     } else {
-        (t.font.small * 2.8, t.dash_media_width)
+        t.dash_media_width
     };
     Layout {
-        user_h: 56.0 + t.padding.large * 2.0,
-        row_h: cell * 7.0 + t.font.large * 1.6 + t.padding.large * 2.0,
-        date_w: t.dash_date_width * 0.95,
+        user_h: theme::PROFILE_AVATAR_HEIGHT + t.padding.large * 2.0,
+        row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
+        date_w,
         calendar_w: cell * 7.0 + t.padding.large * 2.0,
-        resources_w: 3.0 * meter + t.padding.large * 2.0,
+        resources_w: t.font.normal * 11.0 + t.padding.large * 2.0,
         media_w: media,
-        weather_w: t.dash_media_width * 0.95,
     }
 }
 
@@ -122,6 +252,12 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
     (w, h)
 }
 
+/// Kept for the drawer's placement: the dashboard and the forecast share one
+/// size, so there is no jump when the weather card opens its full page.
+pub fn animated_size(ui: &Ctx, _dash: &DashState, _now: Instant) -> (f32, f32) {
+    size(ui)
+}
+
 pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
     let area = rect.inset(t.padding.large);
@@ -129,20 +265,19 @@ pub fn draw(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let before = ui.p.opacity;
     ui.p.opacity *= progress;
     let body = Rect::new(
-        area.x + direction * (1.0 - progress) * 18.0,
+        area.x + direction * (1.0 - progress) * t.spacing.large_increased,
         area.y,
         area.w,
         area.h,
     );
     match dash.page {
-        Page::Dashboard => dashboard_page(ui, body, dash),
         Page::Weather => weather_page(ui, body),
+        Page::Dashboard => dashboard_page(ui, body, dash),
     }
     ui.p.opacity = before;
 }
 
-/// The full weather page, a click away from the summary and the bar's
-/// weather item: a back button and a refresh button over the forecast.
+/// The full weather forecast: a back button and a refresh button over it.
 fn weather_page(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -185,25 +320,27 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
-    let left_w = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
-    let weather_w = l.weather_w.min(left_w - gap);
-    let user = Rect::new(area.x, area.y, left_w - gap - weather_w, l.user_h);
-    let weather = Rect::new(area.x + left_w - weather_w, area.y, weather_w, l.user_h);
+    let media_x = area.right() - l.media_w;
+    let main_w = media_x - gap - area.x;
+    // The weather summary gets a little room for its icon badge and its
+    // temperature; the profile card keeps the rest of the top row.
+    let weather_w = (main_w * 0.32).max(l.date_w * 1.2).min(main_w * 0.40);
+    let weather = Rect::new(area.x, area.y, weather_w, l.user_h);
+    let user_x = weather.right() + gap;
+    let user = Rect::new(user_x, area.y, (media_x - gap - user_x).max(1.0), l.user_h);
     let row_y = area.y + l.user_h + gap;
-    let date = Rect::new(area.x, row_y, l.date_w, l.row_h);
-    let calendar = Rect::new(date.right() + gap, row_y, l.calendar_w, l.row_h);
-    let resources = Rect::new(calendar.right() + gap, row_y, l.resources_w, l.row_h);
-    let media = Rect::new(
-        area.x + left_w + gap,
-        area.y,
-        l.media_w,
-        l.user_h + gap + l.row_h,
-    );
-    user_card(ui, user);
+    let row_h = area.bottom() - row_y;
+    let date = Rect::new(area.x, row_y, l.date_w, row_h);
+    let calendar_x = date.right() + gap;
+    let calendar = Rect::new(calendar_x, row_y, l.calendar_w, row_h);
+    let resources_x = calendar.right() + gap;
+    let resources = Rect::new(resources_x, row_y, media_x - gap - resources_x, row_h);
+    let media = Rect::new(media_x, area.y, l.media_w, area.h);
     super::weather::summary(ui, weather);
+    user_card(ui, user);
     date_card(ui, date);
     calendar_card(ui, calendar, dash);
-    resources_card(ui, resources);
+    resources_card(ui, resources, dash);
     media_card(ui, media);
 }
 
@@ -237,35 +374,70 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         );
     }
     let x = avatar.right() + t.spacing.large;
-    let w = rect.right() - x - t.padding.large * 2.0;
+    let w = (rect.right() - t.padding.large - x).max(1.0);
+    // Name, how long the machine has been on, and which Windows: three
+    // lines beside the avatar, with the whole card's width for them.
     let name = ui.state.user_name.clone();
+    let name_style = TextStyle::new(t.font.large).weight(600.0);
+    let name_h = t.font.large * 1.3;
+    let line_font = t.font.smaller;
+    let line_h = line_font * 1.45;
+    let system = norbanner_shell::system::windows_name().map(|name| {
+        let name = short_windows_name(&name);
+        match norbanner_shell::system::windows_build_number() {
+            Some(build) => format!("{name} · {} {build}", text().os_build),
+            None => name,
+        }
+    });
+    let lines = if system.is_some() { 2.0 } else { 1.0 };
+    let group_h = name_h + line_h * lines + t.spacing.extra_small;
+    let mut y = rect.y + (rect.h - group_h) / 2.0;
     ui.p.text(
         &name,
-        Rect::new(x, rect.y + t.padding.large, w, side * 0.55),
-        TextStyle::new(t.font.large).weight(500.0),
+        Rect::new(x, y, w, name_h),
+        name_style,
         pal.on_surface,
     );
-    let uptime = format_uptime(norbanner_shell::sysinfo::uptime());
-    let line = Rect::new(x, rect.y + t.padding.large + side * 0.55, w, side * 0.45);
-    ui.p.icon(
-        icons::SCHEDULE,
-        line.x + t.icon.small / 2.0,
-        line.y + line.h / 2.0,
-        t.icon.small,
-        0.0,
-        pal.tertiary,
-    );
-    ui.p.text(
-        &format!("{} {uptime}", text().up_for),
-        Rect::new(
-            line.x + t.icon.small + t.spacing.small,
-            line.y,
-            line.w - t.icon.small,
-            line.h,
-        ),
-        TextStyle::new(t.font.normal),
-        pal.on_surface_variant,
-    );
+    y += name_h + t.spacing.extra_small;
+    let uptime = format!("{} {}", text().up_for, format_uptime(cached_uptime(ui.now)));
+    let info = [
+        Some((icons::SCHEDULE, uptime, pal.tertiary)),
+        system.map(|s| (icons::SETTINGS, s, pal.primary)),
+    ];
+    for (glyph, label, ink) in info.into_iter().flatten() {
+        ui.p.icon(
+            glyph,
+            x + t.icon.small / 2.0,
+            y + line_h / 2.0,
+            t.icon.small * 0.9,
+            0.0,
+            ink,
+        );
+        let tx = x + t.icon.small + t.spacing.small;
+        ui.p.text(
+            &label,
+            Rect::new(tx, y, (x + w - tx).max(1.0), line_h),
+            TextStyle::new(line_font),
+            pal.on_surface_variant,
+        );
+        y += line_h;
+    }
+}
+
+fn cached_uptime(now: Instant) -> Duration {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Duration)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let Ok(mut cached) = cache.lock() else {
+        return norbanner_shell::sysinfo::uptime();
+    };
+    if let Some((sampled, uptime)) = *cached
+        && now.saturating_duration_since(sampled) < theme::UPTIME_REFRESH
+    {
+        return uptime;
+    }
+    let uptime = norbanner_shell::sysinfo::uptime();
+    *cached = Some((now, uptime));
+    uptime
 }
 
 fn format_uptime(uptime: std::time::Duration) -> String {
@@ -323,12 +495,16 @@ fn date_card(ui: &mut Ui, rect: Rect) {
         pal.secondary,
     );
     y += line + t.spacing.small;
-    let weekday = format_date(clock.year, clock.month, clock.day, "dddd");
+    let weekday = format_date(clock.year, clock.month, clock.day, "ddd");
     let day = format_date(clock.year, clock.month, clock.day, "d MMM");
+    let weekday_font = t.font.normal.min(
+        (rect.w / (weekday.chars().count().max(1) as f32 * theme::CALENDAR_WEEKDAY_WIDTH))
+            .max(t.font.small),
+    );
     ui.p.text(
         &weekday,
         Rect::new(rect.x, y, rect.w, t.font.normal * 1.6),
-        TextStyle::new(t.font.normal).weight(500.0).center(),
+        TextStyle::new(weekday_font).weight(500.0).center(),
         pal.tertiary,
     );
     y += t.font.normal * 1.6;
@@ -348,11 +524,12 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let (year, month) = calendar::add_months(today.year, today.month, dash.month_offset);
     let area = rect.inset(t.padding.large);
     ui.scroll(rect, Action::CalendarMonth(0));
+    let (month_progress, month_direction) = dash.calendar_transition(ui.now);
 
     // Header: month name between previous/next buttons.
-    let header_h = t.font.large * 2.0;
+    let header_h = t.font.large * theme::CALENDAR_MONTH_HEADER_EM;
     let title = format_date(year, month, 1, "MMMM yyyy");
-    let button = header_h * 0.9;
+    let button = header_h * theme::CALENDAR_BUTTON_EM;
     ui.icon_button(
         Rect::new(area.x, area.y + (header_h - button) / 2.0, button, button),
         icons::CHEVRON_LEFT,
@@ -377,10 +554,27 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         Action::CalendarMonth(1),
     );
     let title_rect = Rect::new(area.x + button, area.y, area.w - button * 2.0, header_h);
-    ui.click(title_rect, Action::CalendarMonth(-dash.month_offset));
+    let month_slide = month_direction * (1.0 - month_progress) * t.spacing.large_increased;
+    ui.p.clip(area);
+    let opacity = ui.p.opacity;
+    ui.p.opacity *= month_progress;
+    ui.click(
+        Rect::new(
+            title_rect.x + month_slide,
+            title_rect.y,
+            title_rect.w,
+            title_rect.h,
+        ),
+        Action::CalendarMonth(-dash.month_offset),
+    );
     ui.p.text(
         &title,
-        title_rect,
+        Rect::new(
+            title_rect.x + month_slide,
+            title_rect.y,
+            title_rect.w,
+            title_rect.h,
+        ),
         TextStyle::new(t.font.normal).weight(500.0).center(),
         pal.primary,
     );
@@ -393,7 +587,11 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let wd = (first + i) % 7;
         // 2023-01-01 was a Sunday: day 1 + wd is that weekday.
         let name = format_date(2023, 1, 1 + wd, "ddd");
-        let short: String = name.chars().take(2).collect();
+        let short = name;
+        let weekday_font = t.font.smaller.min(
+            (cell / (short.chars().count().max(1) as f32 * theme::CALENDAR_WEEKDAY_WIDTH))
+                .max(t.font.small),
+        );
         let c = if wd == 0 || wd == 6 {
             pal.secondary
         } else {
@@ -401,25 +599,36 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         };
         ui.p.text(
             &short,
-            Rect::new(area.x + cell * i as f32, y, cell, cell * 0.8),
-            TextStyle::new(t.font.smaller).weight(500.0).center(),
+            Rect::new(
+                area.x + cell * i as f32 + month_slide,
+                y,
+                cell,
+                cell * theme::CALENDAR_WEEKDAY_ROW_EM,
+            ),
+            TextStyle::new(weekday_font).weight(500.0).center(),
             c,
         );
     }
-    y += cell * 0.8;
-    let rows = (area.bottom() - y) / 6.0;
+    y += cell * theme::CALENDAR_WEEKDAY_ROW_EM;
+    let rows = (area.bottom() - y) / theme::CALENDAR_ROWS;
     for (i, day) in calendar::grid(year, month, first).iter().enumerate() {
         let col = (i % 7) as f32;
         let row = (i / 7) as f32;
-        let cell_rect = Rect::new(area.x + col * cell, y + row * rows, cell, rows);
+        let cell_rect = Rect::new(
+            area.x + col * cell + month_slide,
+            y + row * rows,
+            cell,
+            rows,
+        );
         let is_today = day.in_month && dash.month_offset == 0 && day.day == today.day;
         let mut colour = if day.in_month {
             pal.on_surface
         } else {
-            pal.outline
+            pal.on_surface_variant
+                .with_alpha(theme::CALENDAR_MUTED_ALPHA)
         };
         if is_today {
-            let side = cell.min(rows) * 0.92;
+            let side = cell.min(rows) * theme::TODAY_MARKER_DIAMETER;
             let (cx, cy) = cell_rect.center();
             ui.p.circle(cx, cy, side / 2.0, pal.primary);
             colour = pal.on_primary;
@@ -430,75 +639,141 @@ fn calendar_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
                 .weight(if is_today { 600.0 } else { 400.0 });
         ui.p.text(&day.day.to_string(), cell_rect, style, colour);
     }
+    ui.p.opacity = opacity;
+    ui.p.unclip();
 }
 
-fn resources_card(ui: &mut Ui, rect: Rect) {
+/// The performance meters: three channel strips, each with a tonal icon, its
+/// name, the live percentage and a vertical bar that fills from the bottom.
+/// Values glide to their new level instead of jumping.
+fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
     let t = *ui.t;
     let pal = *ui.pal;
-    ui.card(rect, t.rounding.large);
+    ui.card(rect, t.rounding.extra_large);
+
     let usage = ui.state.usage;
-    let meters = [
-        (icons::MEMORY, usage.cpu, pal.primary),
-        (icons::MEMORY_ALT, usage.memory(), pal.secondary),
-        (icons::HARD_DRIVE, usage.disk(), pal.tertiary),
+    let targets = [
+        usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
+        (usage.memory_total > 0).then_some(usage.memory().clamp(0.0, 1.0)),
+        (usage.disk_total > 0).then_some(usage.disk().clamp(0.0, 1.0)),
     ];
-    let area = rect.inset(t.padding.large);
-    let column = area.w / 3.0;
-    let bar_w = t.dash_progress * 1.6;
-    let icon_h = t.icon.medium;
-    let icon_gap = t.spacing.small;
-    let percent_h = t.font.small * 1.6;
-    for (i, (glyph, value, colour)) in meters.into_iter().enumerate() {
-        let x = area.x + column * i as f32 + (column - bar_w) / 2.0;
-        let track = Rect::new(
-            x,
-            area.y + percent_h,
-            bar_w,
-            (area.h - icon_h - icon_gap - percent_h).max(0.0),
-        );
-        ui.p.rect(track, t.full, ui.layer);
-        let filled = track.h * value.clamp(0.0, 1.0);
-        if filled > 0.5 {
-            ui.p.rect_gradient(
-                Rect::new(
-                    track.x,
-                    track.bottom() - filled,
-                    track.w,
-                    filled.max(track.w),
-                ),
-                t.full,
-                colour,
-                pal.on_surface.with_alpha(0.12),
-            );
-        }
-        let cx = x + bar_w / 2.0;
-        let percent = format!("{}%", (value * 100.0).round() as u32);
-        let style = TextStyle::new(t.font.small).center();
-        // Shrink the number instead of letting it run into the next meter.
-        let (text_w, _) = ui.p.measure(&percent, style);
-        let room = column - t.padding.small;
-        let style = if text_w > room {
-            TextStyle::new(t.font.small * (room / text_w).max(0.6)).center()
+    let values = dash.performance_values(targets, ui.now);
+    let accents = [
+        pal.primary,
+        if targets[1].is_some_and(|v| v >= theme::PERFORMANCE_MEMORY_WARNING) {
+            pal.error
         } else {
-            style
-        };
+            pal.secondary
+        },
+        if targets[2].is_some_and(|v| v >= theme::PERFORMANCE_STORAGE_WARNING) {
+            pal.error
+        } else {
+            pal.tertiary
+        },
+    ];
+    let labels = [text().cpu, text().memory, text().storage];
+
+    let area = rect.inset(t.padding.medium);
+    let gap = t.spacing.small;
+    let column_w = (area.w - gap * 2.0) / 3.0;
+    for index in 0..3 {
+        let tile = Rect::new(
+            area.x + index as f32 * (column_w + gap),
+            area.y,
+            column_w,
+            area.h,
+        );
+        ui.p.rect(
+            tile,
+            t.rounding.large,
+            pal.surface_container_high.with_alpha(theme::TILE_ALPHA),
+        );
+        let accent = accents[index];
+        let cx = tile.center().0;
+        let label_y = tile.y + t.padding.medium;
+        let label_h = t.font.small * 1.35;
         ui.p.text(
-            &percent,
-            Rect::new(area.x + column * i as f32, area.y, column, percent_h),
-            style,
+            labels[index],
+            Rect::new(tile.x + 2.0, label_y, tile.w - 4.0, label_h),
+            TextStyle::new(t.font.small * 0.84).weight(600.0).center(),
             pal.on_surface_variant,
         );
-        // The icon alone names the meter: the card is too narrow for the
-        // long localized labels, which used to be cut off.
-        let icon_y = area.bottom() - icon_h / 2.0;
-        ui.p.icon(glyph, cx, icon_y, t.icon.medium, 0.0, colour);
+
+        let value = values[index];
+        let percent = value.map_or_else(|| "—".to_string(), |v| format!("{:.0}%", v * 100.0));
+        let pct_y = label_y + label_h + t.spacing.extra_small;
+        let pct_h = t.font.normal * 1.75;
+        ui.p.text(
+            &percent,
+            Rect::new(tile.x + 2.0, pct_y, tile.w - 4.0, pct_h),
+            TextStyle::new(t.font.normal * 1.32).weight(700.0).center(),
+            accent,
+        );
+        // How much, under the share: memory and disk in use, in GB.
+        let detail_y = pct_y + pct_h;
+        let detail_h = t.font.small * 1.2;
+        let used = match index {
+            1 => (usage.memory_total > 0).then_some(usage.memory_used),
+            2 => (usage.disk_total > 0).then_some(usage.disk_used),
+            _ => None,
+        };
+        if let Some(bytes) = used {
+            ui.p.text(
+                &gigabytes(bytes),
+                Rect::new(tile.x + 2.0, detail_y, tile.w - 4.0, detail_h),
+                TextStyle::new(t.font.small * 0.8).center(),
+                pal.on_surface_variant,
+            );
+        }
+
+        // The bar: a tall rounded track with a faint quarter scale and a
+        // gradient fill whose upper edge marks the current level.
+        let track_top = detail_y + detail_h + t.spacing.small;
+        let track_bottom = tile.bottom() - t.padding.medium;
+        let track_h = (track_bottom - track_top).max(t.font.small);
+        let bar_w = (tile.w * 0.24).clamp(t.dash_progress * 1.6, t.osd_slider_width * 1.1);
+        for step in 1..4 {
+            let y = track_top + track_h * (step as f32 / 4.0);
+            ui.p.line(
+                (tile.x + t.padding.small, y),
+                (tile.right() - t.padding.small, y),
+                1.0,
+                pal.on_surface.with_alpha(0.05),
+            );
+        }
+        let track = Rect::new(cx - bar_w / 2.0, track_top, bar_w, track_h);
+        ui.p.rect(track, bar_w / 2.0, pal.on_surface.with_alpha(0.09));
+        if let Some(value) = value {
+            let filled = (track.h * value.clamp(0.0, 1.0)).max(bar_w).min(track.h);
+            let fill = Rect::new(track.x, track.bottom() - filled, bar_w, filled);
+            ui.p.rect_gradient(fill, bar_w / 2.0, accent, accent.with_alpha(0.55));
+        }
     }
 }
 
-/// The playing song in the front style, as the music widget's: the cover
-/// fills the card with the title over it, the progress and the controls;
-/// the lyrics switch keeps its corner. A click on the cover brings the
-/// player forward.
+/// "Windows 11 CoreSingleLanguage" → "Windows 11": the edition is noise
+/// on a one-line label. Names without a version number stay whole.
+fn short_windows_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    match words
+        .iter()
+        .position(|w| w.chars().all(|c| c.is_ascii_digit()))
+    {
+        Some(i) => words[..=i].join(" "),
+        None => name.to_string(),
+    }
+}
+
+/// Bytes as gigabytes, short enough for a narrow meter: "8.1 GB", "349 GB".
+fn gigabytes(bytes: u64) -> String {
+    let gb = bytes as f64 / 1_073_741_824.0;
+    if gb >= 100.0 {
+        format!("{gb:.0} GB")
+    } else {
+        format!("{gb:.1} GB")
+    }
+}
+
 fn media_front(ui: &mut Ui, rect: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -712,14 +987,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn page_selection_animates_the_page_change() {
+    fn windows_name_drops_the_edition() {
+        assert_eq!(
+            short_windows_name("Windows 11 CoreSingleLanguage"),
+            "Windows 11"
+        );
+        assert_eq!(short_windows_name("Windows 11 Pro"), "Windows 11");
+        assert_eq!(short_windows_name("Windows Server"), "Windows Server");
+    }
+
+    #[test]
+    fn gigabytes_stay_short() {
+        assert_eq!(gigabytes(8_700_000_000), "8.1 GB");
+        assert_eq!(gigabytes(374_500_000_000), "349 GB");
+    }
+
+    #[test]
+    fn calendar_month_changes_slide_and_finish() {
         let now = Instant::now();
-        let mut dash = DashState::default();
+        let dash = DashState {
+            month_offset: 1,
+            ..DashState::default()
+        };
 
-        dash.select(Page::Weather, now);
-
-        assert_eq!(dash.page, Page::Weather);
         assert!(dash.animating(now));
-        assert!(!dash.animating(now + std::time::Duration::from_millis(300)));
+        let (progress, direction) = dash.calendar_transition(now);
+        assert_eq!(direction, 1.0);
+        assert!(progress < 1.0);
+
+        let later = now + Duration::from_millis(300);
+        let (progress, _) = dash.calendar_transition(later);
+        assert_eq!(progress, 1.0);
+        assert!(!dash.animating(later));
     }
 }

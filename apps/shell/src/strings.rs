@@ -52,6 +52,7 @@ pub struct Strings {
     pub action_quit_desc: &'static str,
     pub no_wallpapers: &'static str,
     pub nothing_playing: &'static str,
+    pub os_build: &'static str,
     /// The background apps bubble.
     pub tray_close: &'static str,
     /// The bubble about a newer version.
@@ -137,6 +138,7 @@ const EN: Strings = Strings {
     action_quit_desc: "Close Norbanner and bring back the taskbar",
     no_wallpapers: "No wallpapers in Pictures\\Wallpapers",
     nothing_playing: "Nothing playing",
+    os_build: "Build",
     tray_close: "Close",
     update_title: "New version",
     pin_to_bar: "Pin to bar",
@@ -216,6 +218,7 @@ const ES: Strings = Strings {
     action_quit_desc: "Cierra Norbanner y devuelve la barra de tareas",
     no_wallpapers: "No hay fondos en Imágenes\\Wallpapers",
     nothing_playing: "No se reproduce nada",
+    os_build: "Compilación",
     tray_close: "Cerrar",
     update_title: "Nueva versión",
     pin_to_bar: "Fijar en la barra",
@@ -295,6 +298,7 @@ const FR: Strings = Strings {
     action_quit_desc: "Fermer Norbanner et rendre la barre des tâches",
     no_wallpapers: "Aucun fond dans Images\\Wallpapers",
     nothing_playing: "Aucune lecture",
+    os_build: "Build",
     tray_close: "Fermer",
     update_title: "Nouvelle version",
     pin_to_bar: "Épingler à la barre",
@@ -374,6 +378,7 @@ const PT: Strings = Strings {
     action_quit_desc: "Feche o Norbanner e devolva a barra de tarefas",
     no_wallpapers: "Nenhum papel de parede em Imagens\\Wallpapers",
     nothing_playing: "Nada tocando",
+    os_build: "Build",
     tray_close: "Fechar",
     update_title: "Nova versão",
     pin_to_bar: "Fixar na barra",
@@ -1148,6 +1153,28 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "tab_workspaces",
         ["Workspaces", "Espacios", "Espaces", "Espaços"],
     ),
+    (
+        "tab_terminal",
+        ["Terminal", "Terminal", "Terminal", "Terminal"],
+    ),
+    (
+        "terminal_open",
+        [
+            "Open Windows Terminal",
+            "Abrir Windows Terminal",
+            "Ouvrir Windows Terminal",
+            "Abrir Windows Terminal",
+        ],
+    ),
+    (
+        "terminal_hint",
+        [
+            "Launch a command line in your current workspace.",
+            "Abre una consola en el espacio actual.",
+            "Ouvre un terminal dans l’espace actuel.",
+            "Abre um terminal no espaço atual.",
+        ],
+    ),
     ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
     (
         "workspaces_empty",
@@ -1174,6 +1201,23 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Ninguna app tiene sonido",
             "Aucune application ne joue de son",
             "Nenhum app está com som",
+        ],
+    ),
+    (
+        "mixer_apps",
+        ["apps", "aplicaciones", "applications", "aplicativos"],
+    ),
+    (
+        "mixer_one_app",
+        ["app", "aplicación", "application", "aplicativo"],
+    ),
+    (
+        "sound_settings",
+        [
+            "Sound settings",
+            "Configuración de sonido",
+            "Paramètres du son",
+            "Configurações de som",
         ],
     ),
     ("spectrum", ["Spectrum", "Espectro", "Spectre", "Espectro"]),
