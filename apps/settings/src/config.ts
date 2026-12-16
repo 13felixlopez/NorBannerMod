@@ -15,6 +15,8 @@ export type LyricsAnimation = typeof LYRICS_ANIMATIONS[number];
 export interface Entry { id: string; enabled: boolean }
 export const HOVER_EFFECTS = ["lift", "glow", "tile", "none"] as const;
 export type HoverEffect = typeof HOVER_EFFECTS[number];
+export const DESKTOP_ICON_SIZES = ["small", "medium", "large", "custom"] as const;
+export type DesktopIconSize = typeof DESKTOP_ICON_SIZES[number];
 /** A widget on the desktop, as `shell.json` keeps it. */
 export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
@@ -111,6 +113,10 @@ export interface Config {
   /** Norbanner's own desktop; its widgets are arranged on the desktop itself. */
   desktop: {
     enabled: boolean;
+    /** Desktop icon size preset. */
+    iconSize?: DesktopIconSize;
+    /** Custom desktop icon size, in logical pixels (16–64). */
+    customIconSize?: number;
     /** Draw the wallpaper behind the desktop (off shows the real one). */
     wallpaper?: boolean;
     /** Read the colours from the screen itself instead of the wallpaper file. */

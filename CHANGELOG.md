@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- **Desktop icon sizes**: Settings → Panels → Desktop offers small, medium, large and custom sizes (16–64 px). Icon cells, spacing and labels scale together; changes apply live and are saved in `shell.json`.
+
+### Español
+
+- **Tamaño de los iconos del escritorio**: Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
+
 ## [0.1.90]
 
 ### English

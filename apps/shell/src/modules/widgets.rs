@@ -39,6 +39,37 @@ pub const KINDS: [&str; 8] = [
 /// Size of an icon's cell on the desktop, in logical pixels.
 pub const CELL: (f32, f32) = (84.0, 96.0);
 
+/// Scale the desktop icon cell and its surrounding spacing with its image.
+#[must_use]
+pub fn icon_scale(size: u32) -> f32 {
+    size as f32 / 46.0
+}
+
+/// Keep text legible when the icon itself is very small.
+#[must_use]
+pub fn icon_label_font_size(size: u32) -> f32 {
+    (12.0 * icon_scale(size)).max(9.0)
+}
+
+/// Keep category headings and their controls usable at the smallest icon size.
+#[must_use]
+pub fn category_scale(size: u32) -> f32 {
+    icon_scale(size).max(0.75)
+}
+
+/// Keep category controls at least as large as their existing medium-size hit areas.
+#[must_use]
+pub fn category_hit_scale(size: u32) -> f32 {
+    icon_scale(size).max(1.0)
+}
+
+/// Desktop icon cell size at the selected icon size.
+#[must_use]
+pub fn icon_cell(size: u32) -> (f32, f32) {
+    let scale = icon_scale(size);
+    (CELL.0 * scale, CELL.1 * scale)
+}
+
 /// A box grouping a category's items on the desktop.
 pub struct Fence {
     pub rect: Rect,
@@ -251,13 +282,18 @@ pub fn draw(
             let target = extras.drop_fence == Some(fence.key);
             let f = extras.drop_fade;
             let (glow, fill) = if target { (0.65, 0.16) } else { (0.22, 0.04) };
+            let scale = category_scale(ui.config.desktop.icon_size_px());
             ui.p.glow(
                 fence.rect,
-                18.0,
+                18.0 * scale,
                 ui.pal.primary.with_alpha(glow * f),
-                if target { 16.0 } else { 8.0 },
+                (if target { 16.0 } else { 8.0 }) * scale,
             );
-            ui.p.rect(fence.rect, 18.0, ui.pal.primary.with_alpha(fill * f));
+            ui.p.rect(
+                fence.rect,
+                18.0 * scale,
+                ui.pal.primary.with_alpha(fill * f),
+            );
         }
     }
     drop_places(ui, extras.slots, extras.targets, extras.drop_fade);
@@ -271,6 +307,7 @@ pub fn draw(
         }
     };
     let (moving, shift) = extras.dragged.unwrap_or_default();
+    let icon_scale_factor = icon_scale(ui.config.desktop.icon_size_px());
     // Items staying put first, then the dragged ones above them.
     for (i, icon) in desk_icons.iter().enumerate() {
         if !moving.contains(&i) {
@@ -289,20 +326,20 @@ pub fn draw(
         let (cx, cy) = moved.center();
         ui.p.glow(
             Rect::new(
-                moved.x + 14.0,
-                moved.y + 18.0,
-                moved.w - 28.0,
-                moved.h - 26.0,
+                moved.x + 14.0 * icon_scale_factor,
+                moved.y + 18.0 * icon_scale_factor,
+                moved.w - 28.0 * icon_scale_factor,
+                moved.h - 26.0 * icon_scale_factor,
             ),
-            16.0,
+            16.0 * icon_scale_factor,
             Color::rgba(0.0, 0.0, 0.0, 0.45),
-            14.0,
+            14.0 * icon_scale_factor,
         );
         ui.p.glow(
-            moved.inset(10.0),
-            16.0,
+            moved.inset(10.0 * icon_scale_factor),
+            16.0 * icon_scale_factor,
             ui.pal.primary.with_alpha(0.35),
-            12.0,
+            12.0 * icon_scale_factor,
         );
         ui.p.push_scale(1.1, cx, cy);
         desk_icon(ui, icon, moved, 0.0);
@@ -421,7 +458,9 @@ fn wallpaper(ui: &mut Ui, bounds: Rect) {
 fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Palette, bool)) {
     let p = *ui.pal;
     let r = fence.rect;
-    let radius = 18.0;
+    let scale = category_scale(ui.config.desktop.icon_size_px());
+    let hit_scale = category_hit_scale(ui.config.desktop.icon_size_px());
+    let radius = 18.0 * scale;
     match fence.background.as_str() {
         "none" => {}
         "liquid" => liquid_glass(ui, r, radius, bounds),
@@ -470,25 +509,30 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     if !fence.collapsed && !fence.locked && !fence.auto_hide {
         let ink = p.on_surface.with_alpha(0.4);
         for step in 0..3 {
-            let off = 5.0 + step as f32 * 5.0;
+            let off = (5.0 + step as f32 * 5.0) * scale;
             ui.p.line(
-                (r.right() - off, r.bottom() - 4.0),
-                (r.right() - 4.0, r.bottom() - off),
-                1.5,
+                (r.right() - off, r.bottom() - 4.0 * scale),
+                (r.right() - 4.0 * scale, r.bottom() - off),
+                1.5 * scale,
                 ink,
             );
         }
     }
-    let head = Rect::new(r.x + 12.0, r.y + 4.0, r.w - 24.0, 28.0);
+    let head = Rect::new(
+        r.x + 12.0 * scale,
+        r.y + 4.0 * scale,
+        r.w - 24.0 * scale,
+        28.0 * scale,
+    );
     ui.p.icon(
         fence.glyph,
-        head.x + 9.0,
+        head.x + 9.0 * scale,
         head.y + head.h / 2.0,
-        17.0,
+        17.0 * scale,
         1.0,
         p.primary,
     );
-    let style = TextStyle::new(13.0).weight(650.0);
+    let style = TextStyle::new(13.0 * scale).weight(650.0);
     let count = fence.count.to_string();
     let (cw, _) = ui.p.measure(&count, style);
     // Readable over whatever the box shows: the dark or the light palette,
@@ -511,23 +555,33 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     let soft = ink.with_alpha(0.75);
     // The fold arrow at the end of the title; the title is the handle
     // that moves the box.
-    let arrow = (head.right() - 8.0, head.y + head.h / 2.0);
-    let hovered = ui.hovered(Rect::new(r.right() - 30.0, r.y, 30.0, 34.0));
+    let arrow = (head.right() - 8.0 * scale, head.y + head.h / 2.0);
+    let hovered = ui.hovered(Rect::new(
+        r.right() - 30.0 * hit_scale,
+        r.y,
+        30.0 * hit_scale,
+        34.0 * hit_scale,
+    ));
     let turn = if fence.collapsed { 180.0 } else { 0.0 };
     ui.p.rotated(turn, arrow.0, arrow.1, |painter| {
         painter.icon(
             icons::EXPAND_LESS,
             arrow.0,
             arrow.1,
-            18.0,
+            18.0 * scale,
             0.0,
             if hovered { p.primary } else { soft },
         );
     });
-    let head = Rect::new(head.x, head.y, head.w - 22.0, head.h);
+    let head = Rect::new(head.x, head.y, head.w - 22.0 * scale, head.h);
     ui.p.text(
         &fence.title,
-        Rect::new(head.x + 24.0, head.y, head.w - 24.0 - cw - 8.0, head.h),
+        Rect::new(
+            head.x + 24.0 * scale,
+            head.y,
+            head.w - 24.0 * scale - cw - 8.0 * scale,
+            head.h,
+        ),
         style,
         ink,
     );
@@ -641,37 +695,48 @@ fn themed_folder(ui: &mut Ui, r: Rect) {
 fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
     let p = *ui.pal;
     let effect = ui.config.desktop.hover_effect.as_str();
+    let scale = icon_scale(ui.config.desktop.icon_size_px());
     if icon.selected {
-        ui.p.rect(r.inset(2.0), 10.0, p.primary.with_alpha(0.35));
+        ui.p.rect(
+            r.inset(2.0 * scale),
+            10.0 * scale,
+            p.primary.with_alpha(0.35),
+        );
     }
     let a = amount.clamp(0.0, 1.0);
     let (grow, rise) = match effect {
-        "lift" => (0.12 * a, -5.0 * a),
+        "lift" => (0.12 * a, -5.0 * scale * a),
         "tile" => (0.05 * a, 0.0),
         _ => (0.0, 0.0),
     };
     if a > 0.0 {
         match effect {
             "tile" => {
-                let tile = r.inset(3.0);
-                ui.p.rect(tile, 14.0, p.surface_container_high.with_alpha(0.55 * a));
+                let tile = r.inset(3.0 * scale);
+                ui.p.rect(
+                    tile,
+                    14.0 * scale,
+                    p.surface_container_high.with_alpha(0.55 * a),
+                );
                 ui.p.rect_vgradient(
                     tile,
-                    14.0,
+                    14.0 * scale,
                     p.on_surface.with_alpha(0.12 * a),
                     p.on_surface.with_alpha(0.0),
                 );
             }
-            "none" if !icon.selected => {
-                ui.p.rect(r.inset(2.0), 10.0, p.on_surface.with_alpha(0.14 * a))
-            }
+            "none" if !icon.selected => ui.p.rect(
+                r.inset(2.0 * scale),
+                10.0 * scale,
+                p.on_surface.with_alpha(0.14 * a),
+            ),
             _ => {}
         }
     }
-    let side = 46.0 * (1.0 + grow);
+    let side = ui.config.desktop.icon_size_px() as f32 * (1.0 + grow);
     let image_rect = Rect::new(
         r.x + (r.w - side) / 2.0,
-        r.y + 6.0 + rise - (side - 46.0) / 2.0,
+        r.y + 6.0 * scale + rise - (side - ui.config.desktop.icon_size_px() as f32) / 2.0,
         side,
         side,
     );
@@ -680,19 +745,24 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
             "lift" => {
                 // A shadow that stays on the desk as the icon rises.
                 let shadow = Rect::new(
-                    image_rect.x + 6.0,
-                    r.y + 6.0 + 46.0 - 6.0,
-                    image_rect.w - 12.0,
-                    8.0,
+                    image_rect.x + 6.0 * scale,
+                    r.y + 6.0 * scale + side - 6.0 * scale,
+                    image_rect.w - 12.0 * scale,
+                    8.0 * scale,
                 );
-                ui.p.glow(shadow, 4.0, Color::rgba(0.0, 0.0, 0.0, 0.45 * a), 8.0);
+                ui.p.glow(
+                    shadow,
+                    4.0 * scale,
+                    Color::rgba(0.0, 0.0, 0.0, 0.45 * a),
+                    8.0 * scale,
+                );
             }
             "glow" => {
                 ui.p.glow(
-                    image_rect.inset(4.0),
+                    image_rect.inset(4.0 * scale),
                     side / 2.0,
                     p.primary.with_alpha(0.7 * a),
-                    16.0 * a,
+                    16.0 * scale * a,
                 );
             }
             _ => {}
@@ -705,23 +775,28 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
             Some(image) => {
                 ui.p.image_fit(state::image_key(&icon.id), &image, image_rect)
             }
-            None => {
-                ui.p.rect(image_rect.inset(6.0), 8.0, p.surface_container_high)
-            }
+            None => ui.p.rect(
+                image_rect.inset(6.0 * scale),
+                8.0 * scale,
+                p.surface_container_high,
+            ),
         }
     }
     let label = Rect::new(
-        r.x + 2.0,
-        image_rect.bottom() + 2.0,
-        r.w - 4.0,
-        r.bottom() - image_rect.bottom() - 4.0,
+        r.x + 2.0 * scale,
+        image_rect.bottom() + 2.0 * scale,
+        r.w - 4.0 * scale,
+        r.bottom() - image_rect.bottom() - 4.0 * scale,
     );
-    let style = TextStyle::new(12.0).weight(500.0).center().wrap();
+    let style = TextStyle::new(icon_label_font_size(ui.config.desktop.icon_size_px()))
+        .weight(500.0)
+        .center()
+        .wrap();
     // A soft shadow keeps names readable on any wallpaper.
     let shadow = Color::rgba(0.0, 0.0, 0.0, 0.75);
     ui.p.text(
         &icon.name,
-        Rect::new(label.x + 1.0, label.y + 1.0, label.w, label.h),
+        Rect::new(label.x + scale, label.y + scale, label.w, label.h),
         style,
         shadow,
     );
@@ -4324,17 +4399,24 @@ pub fn free_spot(want: Rect, bounds: Rect, others: &[Rect]) -> Option<Rect> {
 
 /// Cells of a `cols`×`rows` icon grid that widgets cover: icons never sit
 /// behind a widget. Cells are numbered column by column.
-pub fn blocked_cells(origin: (f32, f32), cols: u32, rows: u32, widgets: &[Rect]) -> Vec<bool> {
+pub fn blocked_cells(
+    origin: (f32, f32),
+    cols: u32,
+    rows: u32,
+    widgets: &[Rect],
+    cell_size: (f32, f32),
+) -> Vec<bool> {
     let mut blocked = vec![false; (cols * rows) as usize];
+    let scale = cell_size.0 / CELL.0;
     for c in 0..cols {
         for r in 0..rows {
             let cell = Rect::new(
-                origin.0 + c as f32 * CELL.0,
-                origin.1 + r as f32 * CELL.1,
-                CELL.0,
-                CELL.1,
+                origin.0 + c as f32 * cell_size.0,
+                origin.1 + r as f32 * cell_size.1,
+                cell_size.0,
+                cell_size.1,
             )
-            .inset(6.0);
+            .inset(6.0 * scale);
             blocked[(c * rows + r) as usize] = widgets.iter().any(|w| {
                 cell.x < w.right()
                     && cell.right() > w.x
@@ -4406,7 +4488,7 @@ mod tests {
     fn icons_keep_out_of_widgets() {
         // A 3×3 grid; a widget covers the middle column.
         let widget = Rect::new(CELL.0, 0.0, CELL.0, CELL.1 * 3.0);
-        let blocked = blocked_cells((0.0, 0.0), 3, 3, &[widget]);
+        let blocked = blocked_cells((0.0, 0.0), 3, 3, &[widget], CELL);
         assert_eq!(
             blocked,
             [false, false, false, true, true, true, false, false, false]
@@ -4417,6 +4499,28 @@ mod tests {
         assert_eq!(cells[1], Some((2, 2)));
         assert!(matches!(cells[0], Some((c, 1)) if c != 1));
         assert_eq!(cells[2], Some((0, 0)));
+    }
+
+    #[test]
+    fn icon_cells_scale_with_the_selected_size() {
+        let size = 32;
+        let scale = icon_scale(size);
+        let cell = icon_cell(size);
+
+        assert!(
+            (cell.0 / CELL.0 - scale).abs() < 0.0001 && (cell.1 / CELL.1 - scale).abs() < 0.0001
+        );
+    }
+
+    #[test]
+    fn icon_labels_keep_a_legible_minimum_size() {
+        assert_eq!(icon_label_font_size(16), 9.0);
+    }
+
+    #[test]
+    fn category_controls_keep_their_minimum_size() {
+        assert_eq!(category_scale(16), 0.75);
+        assert_eq!(category_hit_scale(16), 1.0);
     }
 
     #[test]
@@ -4499,8 +4603,36 @@ mod tests {
     #[test]
     fn widgets_touching_cells_do_not_block_them() {
         let widget = Rect::new(CELL.0, 0.0, CELL.0, CELL.1);
-        let blocked = blocked_cells((0.0, 0.0), 3, 1, &[widget]);
+        let blocked = blocked_cells((0.0, 0.0), 3, 1, &[widget], CELL);
         assert_eq!(blocked, [false, true, false]);
+    }
+
+    #[test]
+    fn widget_blocking_uses_the_scaled_icon_cells() {
+        let cell = icon_cell(32);
+        let widget = Rect::new(cell.0, 0.0, cell.0, cell.1);
+
+        let blocked = blocked_cells((0.0, 0.0), 3, 1, &[widget], cell);
+
+        assert_eq!(blocked, [false, true, false]);
+    }
+
+    #[test]
+    fn scaled_icon_cells_place_items_clear_of_widgets() {
+        for size in [16, 32, 46, 64] {
+            let cell = icon_cell(size);
+            let widget = Rect::new(cell.0, 0.0, cell.0, cell.1);
+            let blocked = blocked_cells((0.0, 0.0), 3, 1, &[widget], cell);
+            let placed = place_icons(3, 1, &blocked, &[Some((1, 0)), None]);
+
+            assert!(
+                placed
+                    .iter()
+                    .all(|cell| cell.is_some_and(|cell| cell != (1, 0))),
+                "icon size {size}"
+            );
+            assert_ne!(placed[0], placed[1], "icon size {size}");
+        }
     }
 
     #[test]
