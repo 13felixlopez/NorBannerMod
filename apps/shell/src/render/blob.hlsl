@@ -207,7 +207,9 @@ float4 ps(VsOut i) : SV_Target
         {
             float tube = saturate(1.0 - abs(d) / max(neonParams.x, 0.5));
             // Glass carries the light inwards too.
-            float halo = exp(-abs(d) / max(neonParams.y, 1.0)) * (d > 0.0 ? 0.45 : 0.6);
+            float halo = exp(-abs(d) / max(neonParams.y, 1.0)) * (d > 0.0 ? 0.45 : 0.6)
+                // A clear frame keeps only the line of light.
+                * (1.0 - liquidHas.w * (1.0 - liquidTint.w));
             float n = saturate(tube + halo) * neonColor.a;
             float3 lit = lerp(neonColor.rgb, float3(1.0, 1.0, 1.0), tube * 0.35);
             glassy = float4(lit * n, n) + glassy * (1.0 - n);
