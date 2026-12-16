@@ -49,6 +49,8 @@ pub enum Entry {
 pub struct Ctx<'a> {
     pub gpu: &'a Gpu,
     pub palette: Palette,
+    /// The liquid glass theme's tint and colour, while it is on.
+    pub glass: Option<(f32, norbanner_theme::Color)>,
 }
 
 /// Shows the menu at the screen point (`x`, `y`) and waits for a choice:
@@ -75,6 +77,7 @@ pub fn show_entries(ctx: Ctx, owner: HWND, x: i32, y: i32, entries: &[Entry]) ->
         nodes,
         Look {
             palette: ctx.palette,
+            glass: ctx.glass,
         },
         &mut |_| Vec::new(),
     )
@@ -215,6 +218,7 @@ pub fn show_shell(
             items,
             Look {
                 palette: ctx.palette,
+                glass: ctx.glass,
             },
             &mut |sub| {
                 // A Windows submenu fills in as it opens ("Open with").

@@ -1,0 +1,108 @@
+//! Draws the shell to pictures, off the screen, to look at a theme without
+//! replacing the running shell:
+//! `NORBANNER_PREVIEW=<folder> cargo test -p norbanner preview -- --ignored`.
+//!
+//! The folder holds `wall.png` (the wallpaper) and `back.png` (what would be
+//! behind the panels), as large as the picture to draw; each result is
+//! written there as raw premultiplied BGRA.
+
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use norbanner_config::Mode;
+use norbanner_shell::wallpaper;
+use norbanner_theme::{Theme, Variant};
+
+use super::*;
+use crate::state::{ActiveWindow, Clock};
+
+#[test]
+#[ignore = "writes pictures of the shell; needs a GPU and NORBANNER_PREVIEW"]
+fn preview() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (mut config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    config.appearance.neon_frame = false;
+    let wall = wallpaper::full(&folder.join("wall.png"), 4096);
+    let back = wallpaper::full(&folder.join("back.png"), 4096);
+    let (Some(wall), Some(back)) = (wall, back) else {
+        anyhow::bail!("wall.png and back.png are needed");
+    };
+    let (w, h) = (back.width as i32, back.height as i32);
+    let source = norbanner_theme::source_from_pixels(&wallpaper::pixels_of(&wall)).unwrap_or(0);
+    let apps = norbanner_shell::apps::list();
+    let mut launcher = LauncherState::default();
+    launcher.taskbar = config.bar.pins.clone().unwrap_or_default();
+    launcher.refresh(&apps, &config);
+    let mut state = SystemState {
+        clock: Clock::now(),
+        apps: Arc::new(apps),
+        user_name: "Norbanner".into(),
+        wallpaper: Some((1, Arc::new(wall))),
+        active: Some(ActiveWindow {
+            hwnd: 0,
+            title: "Explorador de archivos".into(),
+            app_id: "Microsoft.Windows.Explorer".into(),
+        }),
+        network: Some(norbanner_shell::status::network()),
+        ..Default::default()
+    };
+    state.usage = norbanner_shell::sysinfo::Sampler::default().sample();
+    state.icons.start(HWND::default());
+    for dark in [true, false] {
+        config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+        config.theme.liquid_glass = true;
+        let palette = Theme::from_source(source, dark, Variant::Fidelity)
+            .palette
+            .liquid(dark);
+        for view in ["bar", "dashboard", "launcher", "session"] {
+            // Far from every monitor.
+            let rect = RECT {
+                left: -20_000,
+                top: 0,
+                right: -20_000 + w,
+                bottom: h,
+            };
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            let now = Instant::now();
+            match view {
+                "dashboard" => screen.dashboard.set(true, 0.0, now),
+                "launcher" => screen.launcher.set(true, 0.0, now),
+                "session" => screen.session.set(true, 0.0, now),
+                _ => {}
+            }
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let session = SessionState::default();
+            // Both buffers, and time for the icons to arrive.
+            for _ in 0..if dark && view != "session" { 25 } else { 6 } {
+                screen.behind = gpu.picture(&back, back.width, back.height);
+                state.icons.receive();
+                screen.draw(
+                    &gpu,
+                    &config,
+                    &tokens,
+                    &palette,
+                    &state,
+                    &launcher,
+                    &session,
+                    Instant::now() + Duration::from_secs(5),
+                )?;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            let image = screen.surface.pixels(&gpu)?;
+            let name = format!("{view}-{}.bgra", if dark { "dark" } else { "light" });
+            std::fs::write(folder.join(name), &image.bgra)?;
+        }
+    }
+    Ok(())
+}

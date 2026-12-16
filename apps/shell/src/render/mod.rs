@@ -8,7 +8,10 @@ mod fonts;
 mod outline;
 pub mod paint;
 
+use std::cell::RefCell;
+
 use anyhow::{Context, Result};
+use norbanner_shell::icons::IconImage;
 use windows::{
     Win32::{
         Foundation::{HMODULE, HWND},
@@ -24,7 +27,7 @@ use windows::{
             Direct3D11::{
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
-                ID3D11RenderTargetView, ID3D11Texture2D,
+                ID3D11RenderTargetView, ID3D11ShaderResourceView, ID3D11Texture2D,
             },
             DirectComposition::{
                 DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
@@ -46,7 +49,7 @@ use windows::{
     core::Interface,
 };
 
-pub use blob::BlobScene;
+pub use blob::{BlobScene, Liquid, Picture};
 pub use fonts::Fonts;
 pub use paint::Painter;
 
@@ -61,6 +64,10 @@ pub struct Gpu {
     pub dwrite: IDWriteFactory6,
     pub fonts: Fonts,
     blob: blob::Pipeline,
+    /// The sharp wallpaper for liquid glass, and its generation.
+    wallpaper: RefCell<Option<(u32, ID3D11ShaderResourceView)>>,
+    /// What the frame being drawn goes to, for lenses among Direct2D's.
+    target: RefCell<Option<(ID3D11RenderTargetView, u32, u32)>>,
 }
 
 fn create_device(driver: D3D_DRIVER_TYPE) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
@@ -131,6 +138,8 @@ impl Gpu {
                 dwrite,
                 fonts,
                 blob,
+                wallpaper: RefCell::new(None),
+                target: RefCell::new(None),
             })
         }
     }
@@ -227,10 +236,12 @@ impl Gpu {
             self.dc.SetDpi(dpi, dpi);
             self.dc.BeginDraw();
         }
+        *self.target.borrow_mut() = Some((views.rtv.clone(), surface.width, surface.height));
         {
             let mut painter = Painter::new(self, dpi);
             content(&mut painter);
         }
+        *self.target.borrow_mut() = None;
         // SAFETY: Ends the draw begun above.
         let drawn = unsafe { self.dc.EndDraw(None, None) };
         // SAFETY: Releases the target so ResizeBuffers can succeed.
@@ -241,6 +252,34 @@ impl Gpu {
             .ok()
             .context("could not present")?;
         Ok(())
+    }
+
+    /// The sharp wallpaper over a `w`×`h` target, for liquid glass.
+    pub fn wallpaper_picture(
+        &self,
+        wallpaper: &Option<(u32, std::sync::Arc<IconImage>)>,
+        w: u32,
+        h: u32,
+    ) -> Option<Picture> {
+        let (generation, image) = wallpaper.as_ref()?;
+        let mut cached = self.wallpaper.borrow_mut();
+        if cached.as_ref().is_none_or(|(made, _)| made != generation) {
+            let view = blob::mipped(&self.d3d, &self.ctx, image).ok()?;
+            *cached = Some((*generation, view));
+        }
+        let view = cached.as_ref()?.1.clone();
+        Some(Picture {
+            view,
+            cover: blob::cover(image.width, image.height, w, h),
+        })
+    }
+
+    /// `image` as a picture covering a `w`×`h` target.
+    pub fn picture(&self, image: &IconImage, w: u32, h: u32) -> Option<Picture> {
+        Some(Picture {
+            view: blob::mipped(&self.d3d, &self.ctx, image).ok()?,
+            cover: blob::cover(image.width, image.height, w, h),
+        })
     }
 
     /// Width and height `text` takes in `style`, in logical pixels, outside
@@ -300,6 +339,47 @@ impl Surface {
             });
         }
         Ok(())
+    }
+
+    /// The last frame's pixels (premultiplied), for pictures of the shell.
+    #[cfg(test)]
+    pub fn pixels(&self, gpu: &Gpu) -> Result<IconImage> {
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
+            D3D11_USAGE_STAGING,
+        };
+        // SAFETY: Copies our own back buffer to a texture the processor can
+        // read, and reads each row within its pitch.
+        unsafe {
+            let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            buffer.GetDesc(&mut desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.MiscFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            let mut staging = None;
+            gpu.d3d.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let staging = staging.context("no staging texture")?;
+            gpu.ctx.CopyResource(&staging, &buffer);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            gpu.ctx
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let mut bgra = Vec::with_capacity((desc.Width * desc.Height * 4) as usize);
+            for y in 0..desc.Height {
+                let row = mapped
+                    .pData
+                    .cast::<u8>()
+                    .add((y * mapped.RowPitch) as usize);
+                bgra.extend_from_slice(std::slice::from_raw_parts(row, (desc.Width * 4) as usize));
+            }
+            gpu.ctx.Unmap(&staging, 0);
+            Ok(IconImage {
+                width: desc.Width,
+                height: desc.Height,
+                bgra,
+            })
+        }
     }
 
     pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<()> {

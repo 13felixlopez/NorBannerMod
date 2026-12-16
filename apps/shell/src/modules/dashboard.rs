@@ -690,7 +690,7 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         ui.p.rect(
             tile,
             t.rounding.large,
-            pal.surface_container_high.with_alpha(theme::TILE_ALPHA),
+            pal.surface_container_high.fade(theme::TILE_ALPHA),
         );
         let accent = accents[index];
         let cx = tile.center().0;

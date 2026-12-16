@@ -463,6 +463,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     let radius = 18.0 * scale;
     match fence.background.as_str() {
         "none" => {}
+        _ if ui.p.glass.is_some() => liquid_glass(ui, r, radius, bounds),
         "liquid" => liquid_glass(ui, r, radius, bounds),
         "frosted" => {
             // The reference's Frosted Glass: the same glass, veiled by the
@@ -486,7 +487,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
             }
             ui.p.rect(r, radius, Color::rgba(0.0, 0.0, 0.0, 0.3));
         }
-        "solid" => ui.p.rect(r, radius, p.surface_container.with_alpha(0.92)),
+        "solid" => ui.p.rect(r, radius, p.surface_container.fade(0.92)),
         _ => {
             match ui.state.backdrop.clone() {
                 Some((generation, image)) => {
@@ -494,7 +495,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
                     ui.p.image_window(key, &image, bounds, r, radius);
                     ui.p.rect(r, radius, p.surface.with_alpha(0.42));
                 }
-                None => ui.p.rect(r, radius, p.surface_container.with_alpha(0.7)),
+                None => ui.p.rect(r, radius, p.surface_container.fade(0.7)),
             }
             ui.p.rect_vgradient(
                 r,
@@ -713,11 +714,7 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
         match effect {
             "tile" => {
                 let tile = r.inset(3.0 * scale);
-                ui.p.rect(
-                    tile,
-                    14.0 * scale,
-                    p.surface_container_high.with_alpha(0.55 * a),
-                );
+                ui.p.rect(tile, 14.0 * scale, p.surface_container_high.fade(0.55 * a));
                 ui.p.rect_vgradient(
                     tile,
                     14.0 * scale,
@@ -809,8 +806,10 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let p = *ui.pal;
     match widget.background.as_str() {
         "none" => {}
+        // The theme's own glass takes every card.
+        _ if ui.p.glass.is_some() => liquid_glass(ui, r, radius, bounds),
         "liquid" => liquid_glass(ui, r, radius, bounds),
-        "solid" => ui.p.rect(r, radius, p.surface_container.with_alpha(0.92)),
+        "solid" => ui.p.rect(r, radius, p.surface_container.fade(0.92)),
         _ => {
             match ui.state.backdrop.clone() {
                 Some((generation, image)) => {
@@ -818,7 +817,7 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
                     ui.p.image_window(key, &image, bounds, r, radius);
                     ui.p.rect(r, radius, p.surface.with_alpha(0.45));
                 }
-                None => ui.p.rect(r, radius, p.surface_container.with_alpha(0.75)),
+                None => ui.p.rect(r, radius, p.surface_container.fade(0.75)),
             }
             ui.p.rect(r, radius, p.on_surface.with_alpha(0.03));
         }
@@ -829,6 +828,9 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
 /// as through a lens, a little frost, light caught along the top edge and
 /// rim, a shade at the bottom and a shadow under it.
 fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
+    if ui.p.lens(r, radius) {
+        return;
+    }
     let white = |a: f32| Color::rgba(1.0, 1.0, 1.0, a);
     let black = |a: f32| Color::rgba(0.0, 0.0, 0.0, a);
     ui.p.glow(
@@ -867,9 +869,7 @@ fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
             // rim band that does not line up with the middle.
             ui.p.image_window(key, &image, lens, r, radius);
         }
-        None => {
-            ui.p.rect(r, radius, ui.pal.surface_container.with_alpha(0.5))
-        }
+        None => ui.p.rect(r, radius, ui.pal.surface_container.fade(0.5)),
     }
     // A little frost and the glass's own faint tint: the least of it, so the
     // refracted picture stays the star.
@@ -937,7 +937,7 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
         "analog" => {
             let radius = r.w.min(r.h) / 2.0;
             let (cx, cy) = r.center();
-            ui.p.circle(cx, cy, radius, p.surface_container_high.with_alpha(0.6));
+            ui.p.circle(cx, cy, radius, p.surface_container_high.fade(0.6));
             for i in 0..60 {
                 let angle = i as f32 / 60.0 * TAU;
                 let major = i % 5 == 0;
@@ -4045,7 +4045,7 @@ fn inspector(ui: &mut Ui, bounds: Rect, safe: Rect, index: usize, widget: &Widge
             let panel = Rect::new(x, top, width, height);
             ui.p.glow(panel, 26.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 18.0);
             liquid_glass(ui, panel, 26.0, bounds);
-            ui.p.rect(panel, 26.0, p.surface_container.with_alpha(0.72));
+            ui.p.rect(panel, 26.0, p.surface_container.fade(0.72));
             // A press on the panel keeps the widget chosen.
             ui.click(panel, Action::Desk(Desk::Select(Some(index))));
         }
@@ -4305,7 +4305,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
     );
     ui.p.glow(bar, bar.h / 2.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 16.0);
     liquid_glass(ui, bar, bar.h / 2.0, bounds);
-    ui.p.rect(bar, bar.h / 2.0, p.surface_container.with_alpha(0.6));
+    ui.p.rect(bar, bar.h / 2.0, p.surface_container.fade(0.6));
     let mut x = bar.x + 10.0;
     for (i, (name, glyph)) in kinds.iter().enumerate() {
         let chip = Rect::new(x, bar.y + 10.0, widths[i], chip_h);

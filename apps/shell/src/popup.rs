@@ -40,7 +40,7 @@ use windows::{
     core::w,
 };
 
-use crate::render::{Gpu, Surface, paint::TextStyle};
+use crate::render::{Gpu, Liquid, Picture, Surface, paint::TextStyle};
 
 /// One line of a menu.
 #[derive(Clone, Default)]
@@ -99,6 +99,8 @@ const SUBMENU_DELAY: Duration = Duration::from_millis(180);
 struct Level {
     hwnd: HWND,
     surface: Surface,
+    /// What was behind the menu as it opened, for liquid glass.
+    behind: Option<Picture>,
     items: Vec<Node>,
     /// The menu's card on screen, in physical pixels (the window adds the
     /// shadow around it).
@@ -150,6 +152,8 @@ fn register() {
 #[derive(Clone, Copy)]
 pub struct Look {
     pub palette: Palette,
+    /// The liquid glass theme's tint and colour, while it is on.
+    pub glass: Option<(f32, norbanner_theme::Color)>,
 }
 
 /// Shows `items` at the screen point (`x`, `y`) and waits: the chosen
@@ -285,9 +289,19 @@ impl Menu<'_> {
                 return None;
             }
         };
+        let behind = self.look.glass.and_then(|_| {
+            let image = norbanner_shell::wallpaper::snapshot(RECT {
+                left: left - margin,
+                top: top - margin,
+                right: left - margin + ww,
+                bottom: top - margin + wh,
+            })?;
+            self.gpu.picture(&image, image.width, image.height)
+        });
         let mut level = Level {
             hwnd,
             surface,
+            behind,
             items,
             card,
             scale,
@@ -362,25 +376,36 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
     let shift = (1.0 - ease) * -6.0;
     let items = level.items.clone();
     let hover = level.hover;
+    let glass = look.glass.map(|(tint, colour)| {
+        let look = Liquid {
+            wallpaper: None,
+            behind: level.behind.clone(),
+            ..crate::ui::liquid(tint, colour)
+        };
+        (look, colour)
+    });
     let _ = gpu.frame_clear(&mut level.surface, 96.0 * s, |p| {
+        p.glass = glass;
         p.faded(ease, |p| {
             let card = Rect::new(card.x, card.y + shift, card.w, card.h);
-            p.glow(card, RADIUS, pal.shadow.with_alpha(0.55), SHADOW * 0.9);
-            p.rect(card, RADIUS, pal.surface_container.with_alpha(0.98));
-            // A hairline edge, lighter at the top: depth on dark themes.
-            p.rect_vgradient(
-                card,
-                RADIUS,
-                pal.on_surface.with_alpha(0.07),
-                pal.on_surface.with_alpha(0.0),
-            );
+            if !p.lens(card, RADIUS) {
+                p.glow(card, RADIUS, pal.shadow.with_alpha(0.55), SHADOW * 0.9);
+                p.rect(card, RADIUS, pal.surface_container.fade(0.98));
+                // A hairline edge, lighter at the top: depth on dark themes.
+                p.rect_vgradient(
+                    card,
+                    RADIUS,
+                    pal.on_surface.with_alpha(0.07),
+                    pal.on_surface.with_alpha(0.0),
+                );
+            }
             let mut y = card.y + PAD;
             for (i, item) in items.iter().enumerate() {
                 if item.separator {
                     p.rect(
                         Rect::new(card.x + 14.0, y + GAP / 2.0 - 0.5, card.w - 28.0, 1.0),
                         0.5,
-                        pal.outline_variant.with_alpha(0.7),
+                        pal.outline_variant.fade(0.7),
                     );
                     y += GAP;
                     continue;

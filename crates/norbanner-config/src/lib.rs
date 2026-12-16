@@ -162,6 +162,11 @@ section!(
         /// Material scheme variant: tonalSpot, vibrant, expressive, neutral,
         /// monochrome, fidelity, content, rainbow, fruitSalad.
         variant: String = "tonalSpot".into(),
+        /// Liquid glass: the whole shell as clear glass that bends what is
+        /// behind it, over the light or the dark mode.
+        liquid_glass: bool = false,
+        /// How much the glass is coloured, so words on it read: 0 is clear.
+        glass_tint: f32 = 0.22,
     }
 );
 

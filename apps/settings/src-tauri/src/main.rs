@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fonts;
+mod plugins;
 mod wallpapers;
 
 use std::{
@@ -305,6 +306,11 @@ async fn pick_logo(window: tauri::WebviewWindow, filter: String) -> Option<Strin
 }
 
 fn pick_image(owner: isize, filter: &str) -> Option<String> {
+    pick_file(owner, filter, "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp")
+}
+
+/// Windows' open dialog for files matching `patterns`, named `filter`.
+fn pick_file(owner: isize, filter: &str, patterns: &str) -> Option<String> {
     use windows::{
         Win32::{
             Foundation::HWND,
@@ -316,9 +322,10 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
             },
         },
-        core::{HSTRING, PCWSTR, w},
+        core::{HSTRING, PCWSTR},
     };
     let name = HSTRING::from(filter);
+    let patterns = HSTRING::from(patterns);
     // SAFETY: COM on this worker thread only, balanced by CoUninitialize; the
     // strings outlive the dialog, and the returned path is freed once read.
     unsafe {
@@ -329,7 +336,7 @@ fn pick_image(owner: isize, filter: &str) -> Option<String> {
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let types = [COMDLG_FILTERSPEC {
                 pszName: PCWSTR(name.as_ptr()),
-                pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico;*.webp"),
+                pszSpec: PCWSTR(patterns.as_ptr()),
             }];
             dialog.SetFileTypes(&types).ok()?;
             dialog.Show(Some(HWND(owner as *mut _))).ok()?;
@@ -574,7 +581,15 @@ fn main() {
             wallpapers::clear_wallpaper,
             fonts::list_fonts,
             fonts::search_google_fonts,
-            fonts::install_google_font
+            fonts::install_google_font,
+            plugins::list_plugins,
+            plugins::refresh_plugins,
+            plugins::add_plugin_repository,
+            plugins::add_plugin_program,
+            plugins::install_plugin,
+            plugins::remove_plugin,
+            plugins::open_plugin,
+            plugins::open_plugin_page
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

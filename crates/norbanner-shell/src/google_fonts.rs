@@ -68,8 +68,9 @@ impl Drop for Handle {
     }
 }
 
-/// The body of `https://host/path`, if it answers 200.
-fn get(host: &str, path: &str) -> Result<Vec<u8>, String> {
+/// The body of `https://host/path`, if it answers 200 with no more than
+/// `max` bytes.
+pub(crate) fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String> {
     let fail = || format!("could not reach {host}");
     // SAFETY: Plain WinHTTP calls on handles owned by this function; each
     // buffer outlives the call that fills it.
@@ -126,7 +127,7 @@ fn get(host: &str, path: &str) -> Result<Vec<u8>, String> {
                 break;
             }
             let start = body.len();
-            if start + available as usize > MAX_BYTES {
+            if start + available as usize > max {
                 return Err(format!("{host} sent too much"));
             }
             body.resize(start + available as usize, 0);
@@ -210,7 +211,7 @@ pub fn catalogue() -> Result<Vec<Family>, String> {
     {
         return Ok(saved);
     }
-    match get("fonts.google.com", "/metadata/fonts").and_then(|b| parse_catalogue(&b)) {
+    match get("fonts.google.com", "/metadata/fonts", MAX_BYTES).and_then(|b| parse_catalogue(&b)) {
         Ok(families) => {
             if let Some(dir) = file.parent() {
                 let _ = fs::create_dir_all(dir);
@@ -292,7 +293,7 @@ pub fn install(family: &Family) -> Result<usize, String> {
     } else {
         format!("/css2?family={query}:wght@{}", weights.join(";"))
     };
-    let css = String::from_utf8_lossy(&get("fonts.googleapis.com", &path)?).into_owned();
+    let css = String::from_utf8_lossy(&get("fonts.googleapis.com", &path, MAX_BYTES)?).into_owned();
     let urls = font_urls(&css);
     if urls.is_empty() {
         return Err(format!("{} has no font files to install", family.name));
@@ -308,7 +309,7 @@ pub fn install(family: &Family) -> Result<usize, String> {
         let Some(rest) = url.strip_prefix("https://fonts.gstatic.com") else {
             continue;
         };
-        let bytes = get("fonts.gstatic.com", rest)?;
+        let bytes = get("fonts.gstatic.com", rest, MAX_BYTES)?;
         let file = folder.join(format!("{stem}-{}.ttf", weight_name(weight)));
         fs::write(&file, &bytes).map_err(|e| format!("could not save {}: {e}", file.display()))?;
         register(

@@ -8,7 +8,12 @@ use norbanner_config::Config;
 use norbanner_core::geom::Rect;
 use norbanner_theme::{Color, Palette};
 
-use crate::{actions::Action, render::Painter, state::SystemState, tokens::Tokens};
+use crate::{
+    actions::Action,
+    render::{Liquid, Painter},
+    state::SystemState,
+    tokens::Tokens,
+};
 
 /// What dragging or scrolling a region controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +52,43 @@ pub struct Ctx<'a> {
     pub t: &'a Tokens,
     pub config: &'a Config,
     pub state: &'a SystemState,
+}
+
+/// Liquid glass as the configuration asks for it, in logical pixels;
+/// `None` while the theme is off.
+pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
+    if !config.theme.liquid_glass {
+        return None;
+    }
+    let colour = palette.surface;
+    let look = Liquid {
+        // A centred bar's items sit on their own pane.
+        frame: if config.bar.centered { 0.2 } else { 1.0 },
+        ..liquid(config.theme.glass_tint, colour)
+    };
+    Some((look, colour))
+}
+
+/// The glass's shape and softness; `colour` (the theme's surface) tells
+/// whether it is for dark or light ink.
+pub fn liquid(tint: f32, colour: Color) -> Liquid {
+    Liquid {
+        wallpaper: None,
+        behind: None,
+        bezel: 22.0,
+        depth: 40.0,
+        blur: 5.0,
+        tint: tint.clamp(0.0, 1.0),
+        frame: 1.0,
+        dark: 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b < 0.5,
+    }
+}
+
+/// Whether the still wallpaper is what shows behind the shell: a moving one
+/// (a GIF, a video, Wallpaper Engine) would not match its own picture.
+pub fn still_wallpaper(config: &Config, state: &SystemState) -> bool {
+    config.desktop.live_wallpaper.is_empty()
+        && (!state.engine || (config.desktop.sample_screen && !config.desktop.wallpaper))
 }
 
 pub struct Ui<'a, 'g> {

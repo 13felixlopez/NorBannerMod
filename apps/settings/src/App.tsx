@@ -13,13 +13,14 @@ import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
+import { Plugins } from "./Plugins";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
-export type Section = "style" | "bar" | "panels" | "look" | "performance" | "general" | "about";
+export type Section = "style" | "bar" | "panels" | "look" | "performance" | "plugins" | "general" | "about";
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
-const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "performance", "general", "about"];
+const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "performance", "plugins", "general", "about"];
 
 type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
 
@@ -123,6 +124,7 @@ function NavIcon({ section }: { section: Section }) {
     panels: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M8 3.5v4.5a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V3.5M9 20.5V17a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3.5" /></>,
     look: <><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
     performance: <><path d="M4 17a8 8 0 1 1 16 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.5" /></>,
+    plugins: <><path d="M9 4.5v4M15 4.5v4M6.5 8.5h11v3.5a5.5 5.5 0 0 1-11 0z" /><path d="M12 17.5v3" /></>,
     general: <><circle cx="12" cy="12" r="3" /><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6" /></>,
     about: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5.5" /><circle cx="12" cy="8" r=".8" /></>,
   };
@@ -132,7 +134,7 @@ function NavIcon({ section }: { section: Section }) {
 function sectionLabel(t: Texts, section: Section): string {
   return {
     style: t.navStyle, bar: t.navBar, panels: t.navPanels, look: t.navLook, performance: t.performance,
-    general: t.navGeneral, about: t.navAbout,
+    plugins: t.navPlugins, general: t.navGeneral, about: t.navAbout,
   }[section];
 }
 
@@ -213,6 +215,13 @@ export function App() {
     }).then((unlisten) => { stop = unlisten; }).catch(() => {});
     return () => stop?.();
   }, []);
+
+  // The window's own material (acrylic) is dark or light by Windows' mode:
+  // it follows the shell's instead, or dark glass would look grey.
+  const lightScheme = isLightPalette(palette);
+  useEffect(() => {
+    if (palette) getCurrentWindow().setTheme(lightScheme ? "light" : "dark").catch(() => {});
+  }, [palette, lightScheme]);
 
   // A preview of the logo the bar shows, when it is the user's own image.
   const logoPath = config?.bar.logo ?? "";
@@ -355,6 +364,7 @@ export function App() {
     { section: "style", label: t.quickActions, target: "quick-actions", keywords: "quick actions accesos rapidos atajos" },
     { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
     { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
+    { section: "style", label: t.liquidGlass, hint: t.liquidGlassHint, target: "liquid-glass", keywords: "liquid glass cristal liquido vidrio transparente apple ios" },
     { section: "style", label: t.variant, target: "theme-colour", keywords: "variant variante esquema scheme" },
     { section: "style", label: t.wallpaperGalleryTitle, target: "wallpaper", keywords: "wallpaper background fondo pantalla imagen" },
     { section: "style", label: t.transparency, hint: t.transparencyHint, target: "transparency", keywords: "transparency blur glass transparencia cristal" },
@@ -433,6 +443,8 @@ export function App() {
     { section: "performance", label: t.galleryAnimation, target: "performance-gallery", keywords: "gallery galeria animacion" },
     { section: "performance", label: t.desktop, target: "performance-desktop", keywords: "desktop escritorio rendimiento" },
     { section: "performance", label: t.performanceDisableEffects, target: "performance-quick", keywords: "heavy effects pesados desactivar" },
+    { section: "plugins", label: t.pluginsAdd, hint: t.pluginsHint, target: "plugins-add", keywords: "plugins github repository repositorio aplicacion extension" },
+    { section: "plugins", label: t.pluginsMine, target: "plugins-list", keywords: "plugins installed instalados" },
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
     { section: "general", label: t.autostart, target: "general", keywords: "autostart inicio windows" },
     { section: "general", label: t.replaceTaskbar, target: "general", keywords: "taskbar barra tareas windows" },
@@ -527,6 +539,14 @@ export function App() {
             ]}
             onChange={(mode) => change({ theme: { mode } })} />
         </Row>
+        <Row id="liquid-glass" label={t.liquidGlass} hint={t.liquidGlassHint}>
+          <Toggle label={t.liquidGlass} checked={config.theme.liquidGlass ?? false}
+            onChange={(liquidGlass) => change({ theme: { liquidGlass } })} />
+        </Row>
+        <SubRow open={config.theme.liquidGlass ?? false} label={t.glassTint}>
+          <Slider label={t.glassTint} unit="%" min={0} max={100} value={Math.round((config.theme.glassTint ?? 0.22) * 100)}
+            onChange={(v) => change({ theme: { glassTint: v / 100 } })} />
+        </SubRow>
         <Row label={t.variant} stacked>
           <div className="chips" role="radiogroup" aria-label={t.variant}>
             {VARIANTS.map((variant, i) => (
@@ -1058,6 +1078,7 @@ export function App() {
         <button type="button" className="text-button" onClick={reset}>{t.reset}</button>
       </div>
     </>,
+    plugins: <Plugins t={t} />,
     about: <>
       <Card id="about">
         <div className="about">
@@ -1080,7 +1101,8 @@ export function App() {
 
   return (
     <div className="app" style={paletteStyle(palette)} data-mode={config.theme.mode}
-      data-scheme={isLightPalette(palette) ? "light" : "dark"}>
+      data-scheme={isLightPalette(palette) ? "light" : "dark"}
+      data-glass={config.theme.liquidGlass ? "liquid" : undefined}>
       <nav className="nav" data-tauri-drag-region>
         <div className="nav-header" data-tauri-drag-region>
           <img className="nav-logo brand-logo" src={norbannerLogo} alt="" />

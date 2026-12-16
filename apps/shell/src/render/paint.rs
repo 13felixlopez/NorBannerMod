@@ -45,7 +45,9 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1LinearGradientBrush,
 };
 
-use super::{Gpu, fonts};
+use super::{BlobScene, Gpu, Liquid, fonts};
+use norbanner_core::sdf::{Blob, Scene};
+use windows::Win32::Foundation::RECT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Align {
@@ -274,8 +276,13 @@ fn utf16(text: &str) -> Vec<u16> {
 pub struct Painter<'a> {
     gpu: &'a Gpu,
     transforms: Vec<Matrix3x2>,
-    clips: usize,
+    clips: Vec<RECT>,
+    /// Drawing into a tilted widget's own bitmap, where lenses cannot go.
+    tilted: bool,
     pub opacity: f32,
+    /// How liquid glass looks in this frame (sizes in logical pixels) and
+    /// its colour, while that theme is on.
+    pub glass: Option<(Liquid, Color)>,
 }
 
 impl<'a> Painter<'a> {
@@ -286,8 +293,10 @@ impl<'a> Painter<'a> {
         Self {
             gpu,
             transforms: Vec::new(),
-            clips: 0,
+            clips: Vec::new(),
+            tilted: false,
             opacity: 1.0,
+            glass: None,
         }
     }
 
@@ -1251,6 +1260,97 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// `r` in the target's physical pixels.
+    fn physical(&self, r: Rect) -> RECT {
+        let m = self.current();
+        let s = self.dpi_scale();
+        RECT {
+            left: ((r.x * m.M11 + m.M31) * s).floor() as i32,
+            top: ((r.y * m.M22 + m.M32) * s).floor() as i32,
+            right: ((r.right() * m.M11 + m.M31) * s).ceil() as i32,
+            bottom: ((r.bottom() * m.M22 + m.M32) * s).ceil() as i32,
+        }
+    }
+
+    /// A pane of liquid glass over what was drawn so far. `false` when the
+    /// theme is off or it cannot go here (a widget turned in depth): the
+    /// caller draws its usual card.
+    pub fn lens(&mut self, r: Rect, radius: f32) -> bool {
+        let Some((look, colour)) = self.glass.clone() else {
+            return false;
+        };
+        let m = self.current();
+        if self.tilted || m.M12.abs() > 1.0e-4 || m.M21.abs() > 1.0e-4 {
+            return false;
+        }
+        let Some((rtv, width, height)) = self.gpu.target.borrow().clone() else {
+            return false;
+        };
+        if r.w < 1.0 || r.h < 1.0 || self.opacity <= 0.003 {
+            return true;
+        }
+        let s = self.dpi_scale() * m.M11;
+        let dpi = self.dpi_scale();
+        let rect = Rect::new(
+            (r.x * m.M11 + m.M31) * dpi,
+            (r.y * m.M22 + m.M32) * dpi,
+            r.w * s,
+            r.h * m.M22 * dpi,
+        );
+        let half = rect.w.min(rect.h) / 2.0;
+        let shadow = 16.0 * s;
+        let mut clip = RECT {
+            left: ((rect.x - shadow).floor() as i32).max(0),
+            top: ((rect.y - shadow).floor() as i32).max(0),
+            right: ((rect.right() + shadow).ceil() as i32).min(width as i32),
+            bottom: ((rect.bottom() + shadow).ceil() as i32).min(height as i32),
+        };
+        if let Some(outer) = self.clips.last() {
+            clip.left = clip.left.max(outer.left);
+            clip.top = clip.top.max(outer.top);
+            clip.right = clip.right.min(outer.right);
+            clip.bottom = clip.bottom.min(outer.bottom);
+        }
+        if clip.right <= clip.left || clip.bottom <= clip.top {
+            return true;
+        }
+        let scene = BlobScene {
+            scene: Scene {
+                blobs: vec![Blob {
+                    rect,
+                    radius: (radius * s).min(half),
+                }],
+                ..Default::default()
+            },
+            color: colour,
+            shadow_size: shadow,
+            shadow_alpha: 0.28,
+            liquid: Some(Liquid {
+                bezel: (look.bezel * s).min(half * 0.9),
+                depth: look.depth * s,
+                blur: look.blur * s,
+                ..look
+            }),
+            ..Default::default()
+        };
+        // Direct2D's work so far goes first: the pane is drawn on it.
+        // SAFETY: Between BeginDraw and EndDraw, on the shared device.
+        let flushed = unsafe { self.gpu.dc.Flush(None, None) };
+        flushed.is_ok()
+            && self
+                .gpu
+                .blob
+                .paint(
+                    &self.gpu.ctx,
+                    &rtv,
+                    width,
+                    height,
+                    &scene,
+                    Some((clip, self.opacity)),
+                )
+                .is_ok()
+    }
+
     pub fn clip(&mut self, r: Rect) {
         // SAFETY: Balanced by `unclip`.
         unsafe {
@@ -1258,14 +1358,20 @@ impl<'a> Painter<'a> {
                 .dc
                 .PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
-        self.clips += 1;
+        let mut clip = self.physical(r);
+        if let Some(outer) = self.clips.last() {
+            clip.left = clip.left.max(outer.left);
+            clip.top = clip.top.max(outer.top);
+            clip.right = clip.right.min(outer.right).max(clip.left);
+            clip.bottom = clip.bottom.min(outer.bottom).max(clip.top);
+        }
+        self.clips.push(clip);
     }
 
     pub fn unclip(&mut self) {
-        if self.clips > 0 {
+        if self.clips.pop().is_some() {
             // SAFETY: Pops a clip pushed by `clip`.
             unsafe { self.gpu.dc.PopAxisAlignedClip() };
-            self.clips -= 1;
         }
     }
 
@@ -1306,7 +1412,11 @@ impl<'a> Painter<'a> {
     }
 
     pub fn begin_tilt(&mut self, r: Rect, degrees: f32, pitch: f32) -> Option<Tilt> {
-        if (degrees.abs() < 0.5 && pitch.abs() < 0.5) || self.clips > 0 || r.w < 1.0 || r.h < 1.0 {
+        if (degrees.abs() < 0.5 && pitch.abs() < 0.5)
+            || !self.clips.is_empty()
+            || r.w < 1.0
+            || r.h < 1.0
+        {
             return None;
         }
         let dc = self.gpu.dc.clone();
@@ -1343,6 +1453,7 @@ impl<'a> Painter<'a> {
             };
             let previous = dc.GetTarget().ok()?;
             dc.SetTarget(&bitmap);
+            self.tilted = true;
             dc.Clear(Some(&D2D1_COLOR_F::default()));
             self.transforms
                 .push(Matrix3x2::translation(-r.x, -r.y) * self.current());
@@ -1376,6 +1487,7 @@ impl<'a> Painter<'a> {
         // SAFETY: Puts back the target `begin_tilt` replaced, then draws.
         unsafe {
             dc.SetTarget(&previous);
+            self.tilted = false;
             // Drawn at the origin so the turn is about the widget's middle.
             self.transforms
                 .push(Matrix3x2::translation(r.x, r.y) * self.current());
@@ -1481,7 +1593,7 @@ impl<'a> Painter<'a> {
 
 impl Drop for Painter<'_> {
     fn drop(&mut self) {
-        while self.clips > 0 {
+        while !self.clips.is_empty() {
             self.unclip();
         }
         // SAFETY: Leaves the context untransformed for the next frame.

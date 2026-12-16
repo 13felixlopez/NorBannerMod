@@ -296,8 +296,8 @@ fn empty_card(ui: &mut Ui, card: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     let radius = t.rounding.large * 0.9;
-    ui.p.rect(card, radius, pal.surface_container_highest.with_alpha(0.28));
-    ui.p.outline(card, radius, 1.0, pal.outline_variant.with_alpha(0.18));
+    ui.p.rect(card, radius, pal.surface_container_highest.fade(0.28));
+    ui.p.outline(card, radius, 1.0, pal.outline_variant.fade(0.18));
     let style = TextStyle::new(t.font.smaller * 0.80).weight(540.0);
     let text = word("mixer_empty");
     let (tw, _) = ui.p.measure(text, style);
@@ -334,14 +334,13 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
         card,
         radius,
         pal.surface_container_highest
-            .with_alpha(if hovered { 0.62 } else { 0.34 }),
+            .fade(if hovered { 0.62 } else { 0.34 }),
     );
     ui.p.outline(
         card,
         radius,
         1.0,
-        pal.outline_variant
-            .with_alpha(if hovered { 0.52 } else { 0.20 }),
+        pal.outline_variant.fade(if hovered { 0.52 } else { 0.20 }),
     );
     ui.scroll(card, Action::AppVolumeStep(app.id, 0));
 
@@ -356,7 +355,7 @@ fn app_card(ui: &mut Ui, card: Rect, app: &MixerEntry) {
         } else if app.active {
             pal.primary
         } else {
-            pal.outline_variant.with_alpha(0.75)
+            pal.outline_variant.fade(0.75)
         },
     );
 
@@ -706,7 +705,7 @@ fn mic_test(ui: &mut Ui, line: Rect) {
         ui.p.rect(button, radius, pal.on_surface.with_alpha(0.10));
     } else {
         ui.p.rect(button, radius, pal.on_surface.with_alpha(0.055));
-        ui.p.outline(button, radius, 1.0, pal.outline_variant.with_alpha(0.35));
+        ui.p.outline(button, radius, 1.0, pal.outline_variant.fade(0.35));
     }
     ui.click(button, Action::ToggleMicTest);
     let fg = if on { pal.on_primary } else { pal.primary };

@@ -790,7 +790,16 @@ impl App {
                 screen: numbers[i],
                 ..view
             };
+            let mut glass = crate::ui::glass(config, &palette);
+            if let Some((look, _)) = &mut glass
+                && crate::ui::still_wallpaper(config, state)
+            {
+                let surface = desk.surface();
+                let (w, h) = (surface.width, surface.height);
+                look.wallpaper = self.gpu.wallpaper_picture(&state.wallpaper, w, h);
+            }
             let drawn = self.gpu.frame_clear(desk.surface(), 96.0 * scale, |p| {
+                p.glass = glass;
                 // The animated wallpaper first, under everything.
                 if let Some(live) = live {
                     live.paint(p, bounds, now);
@@ -1530,6 +1539,11 @@ impl App {
                 word("neon_frame").into(),
                 self.config.appearance.neon_frame,
             ),
+            Entry::Check(
+                14,
+                word("liquid_glass").into(),
+                self.config.theme.liquid_glass,
+            ),
             self.organize_entry(),
             Entry::Separator,
             Entry::Icon(3, word("refresh").into(), crate::icons::CACHED),
@@ -1622,6 +1636,7 @@ impl App {
             9 => self.sync_layouts(),
             10 => self.perform(Action::CleanDrip(number)),
             11 => self.perform(Action::ToggleNeon),
+            14 => self.perform(Action::ToggleLiquidGlass),
             // An animated wallpaper: a GIF or a video, behind everything.
             12 => {
                 let owner = windows::Win32::Foundation::HWND(self.desks[i].id() as *mut _);

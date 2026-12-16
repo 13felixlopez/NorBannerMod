@@ -359,6 +359,7 @@ pub fn is_known_command(command: &str) -> bool {
             ]
             | ["quit"]
             | ["reload"]
+            | ["apps", "reload"]
             | ["wallpaper", "set", ..]
             | ["scheme", "variant" | "mode", _]
             | ["mpris", "playPause" | "next" | "previous"]
@@ -1125,6 +1126,8 @@ pub struct App {
     live: Option<crate::live_wallpaper::Live>,
     /// Wallpaper Engine runs (it comes first), and when that was looked at.
     live_blocked: bool,
+    /// Whether liquid glass was on when the colours were last worked out.
+    liquid: bool,
     live_checked: Option<Instant>,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
@@ -1284,6 +1287,7 @@ impl App {
             renaming_folder: None,
             live: None,
             live_blocked: false,
+            liquid: false,
             live_checked: None,
             music_tick: Instant::now(),
             config_stamp: std::fs::metadata(&config_path)
@@ -1539,7 +1543,8 @@ impl App {
         // The desktop shows the wallpaper itself, at the largest screen's
         // size - and the liquid glass lens needs it sharp even when a
         // wallpaper program draws its own.
-        let full_side = self.config.desktop.enabled.then(|| {
+        let needed = self.config.desktop.enabled || self.config.theme.liquid_glass;
+        let full_side = needed.then(|| {
             self.screens
                 .iter()
                 .map(|s| (s.rect.right - s.rect.left).max(s.rect.bottom - s.rect.top))
@@ -1689,6 +1694,18 @@ impl App {
         .unwrap_or(norbanner_theme::DEFAULT_SOURCE);
         self.theme = Theme::from_source(source, dark, variant);
         self.theme_other = Theme::from_source(source, !dark, variant);
+        if self.config.theme.liquid_glass {
+            self.theme.palette = self.theme.palette.liquid(dark);
+            self.theme_other.palette = self.theme_other.palette.liquid(!dark);
+        }
+        // The glass bends the sharp wallpaper, which is otherwise loaded
+        // only for Norbanner's own desktop.
+        if self.config.theme.liquid_glass != self.liquid {
+            self.liquid = self.config.theme.liquid_glass;
+            if self.liquid && self.state.wallpaper.is_none() {
+                self.load_backdrop(self.wallpaper_generation);
+            }
+        }
         self.mark_all_dirty();
     }
 
@@ -2173,6 +2190,25 @@ impl App {
         self.launcher.refresh(&self.state.apps, &self.config);
         self.reserve_space();
         self.mark_all_dirty();
+    }
+
+    /// Lists the apps again (a plugin was installed or removed).
+    fn reload_apps(&self) {
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let own_pins = self.config.bar.pins.clone();
+        let _ = thread::Builder::new().name("apps".into()).spawn(move || {
+            // SAFETY: COM for this worker thread only.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let apps = norbanner_shell::apps::list();
+            let pins = match &own_pins {
+                Some(ids) => norbanner_shell::pins::configured(ids),
+                None => norbanner_shell::pins::taskbar(&apps),
+            };
+            let used = norbanner_shell::userassist::scores(&apps);
+            let _ = tx.send(Work::Apps(apps, pins, used));
+            wake(control);
+        });
     }
 
     fn save_config(&mut self, edit: impl FnOnce(&mut Config)) {
@@ -2787,6 +2823,8 @@ impl App {
         crate::menu::Ctx {
             gpu: &self.gpu,
             palette: self.theme.palette,
+            glass: crate::ui::glass(&self.config, &self.theme.palette)
+                .map(|(_, c)| (self.config.theme.glass_tint, c)),
         }
     }
 
@@ -4518,6 +4556,14 @@ impl App {
                     self.quit = true;
                 }
             }
+            Action::ToggleLiquidGlass => {
+                self.save_config(|c| c.theme.liquid_glass = !c.theme.liquid_glass);
+                self.recompute_theme();
+                self.launcher
+                    .set_status(crate::modules::launcher::Status::Done(
+                        strings::word("cmd_done").into(),
+                    ));
+            }
             Action::ToggleNeon => {
                 let on = !self.config.appearance.neon_frame;
                 self.save_config(|c| c.appearance.neon_frame = on);
@@ -4680,6 +4726,7 @@ impl App {
             }
             ["quit"] => self.quit = true,
             ["reload"] => self.reload_config(),
+            ["apps", "reload"] => self.reload_apps(),
             ["osd", "show"] => self.show_osd(),
             ["osd", "mixer"] => {
                 self.show_osd();
@@ -5515,6 +5562,9 @@ impl App {
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
                     self.mark_desks_dirty();
+                    if self.config.theme.liquid_glass {
+                        self.mark_all_dirty();
+                    }
                 }
                 Work::WallpaperPreview(path, image) => {
                     if let Some(image) = image {

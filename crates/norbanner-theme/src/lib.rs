@@ -51,6 +51,15 @@ impl Color {
         Self { a, ..self }
     }
 
+    /// This colour let through: its own transparency times `amount`.
+    #[must_use]
+    pub fn fade(self, amount: f32) -> Self {
+        Self {
+            a: self.a * amount,
+            ..self
+        }
+    }
+
     /// Mixes `amount` of `other` into this colour.
     #[must_use]
     pub fn mix(self, other: Self, amount: f32) -> Self {
@@ -152,6 +161,38 @@ impl Palette {
             inverse_primary: c(s.inverse_primary),
             shadow: c(s.shadow),
             scrim: c(s.scrim),
+        }
+    }
+}
+
+impl Palette {
+    /// The same scheme for liquid glass: cards and wells become thin light
+    /// over the pane instead of solid colours, and the ink gets crisper.
+    #[must_use]
+    pub fn liquid(self, dark: bool) -> Self {
+        let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
+        let light = white.mix(self.primary, if dark { 0.10 } else { 0.04 });
+        let steps = if dark {
+            [0.04, 0.06, 0.09, 0.13, 0.17]
+        } else {
+            [0.18, 0.24, 0.32, 0.42, 0.52]
+        };
+        let ink = if dark {
+            white
+        } else {
+            Color::rgba(0.0, 0.0, 0.0, 1.0)
+        };
+        let on_surface = self.on_surface.mix(ink, 0.6);
+        Self {
+            surface_container_lowest: light.with_alpha(steps[0]),
+            surface_container_low: light.with_alpha(steps[1]),
+            surface_container: light.with_alpha(steps[2]),
+            surface_container_high: light.with_alpha(steps[3]),
+            surface_container_highest: light.with_alpha(steps[4]),
+            on_surface,
+            on_surface_variant: self.on_surface_variant.mix(on_surface, 0.55),
+            outline_variant: on_surface.with_alpha(0.2),
+            ..self
         }
     }
 }
@@ -292,6 +333,19 @@ mod tests {
         let p = theme.palette;
         assert!(p.surface.r + p.surface.g + p.surface.b < 0.6);
         assert!(p.on_surface.r + p.on_surface.g + p.on_surface.b > 2.0);
+    }
+
+    #[test]
+    fn liquid_cards_let_the_glass_through() {
+        for dark in [true, false] {
+            let p = Theme::from_source(0x4285f4, dark, Variant::TonalSpot)
+                .palette
+                .liquid(dark);
+            assert!(p.surface_container_highest.a < 0.6);
+            // The surface itself stays solid: the shell tells dark from
+            // light by it.
+            assert!((p.surface.a - 1.0).abs() < f32::EPSILON);
+        }
     }
 
     #[test]

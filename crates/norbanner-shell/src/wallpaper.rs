@@ -232,6 +232,13 @@ pub fn pixels_of(image: &IconImage) -> Vec<u32> {
         .collect()
 }
 
+/// The screen's picture of `rect` (screen pixels) as it is, every pixel.
+#[must_use]
+pub fn snapshot(rect: windows::Win32::Foundation::RECT) -> Option<IconImage> {
+    let side = (rect.right - rect.left).max(rect.bottom - rect.top);
+    capture(rect, u32::try_from(side).ok()?)
+}
+
 /// The screen's picture of `rect` (screen pixels), scaled to `side`×`side`:
 /// colours that match what is shown when a wallpaper program draws its own
 /// wallpaper instead of setting Windows'.

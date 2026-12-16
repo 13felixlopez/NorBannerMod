@@ -50,7 +50,11 @@ export interface Config {
     performance?: "max" | "balanced" | "visual";
     transparency: { enabled: boolean; base: number; layers: number };
   };
-  theme: { source: SchemeSource; sourceColor: string; mode: Mode; variant: string };
+  theme: {
+    source: SchemeSource; sourceColor: string; mode: Mode; variant: string;
+    /** The whole shell as clear glass, and how much it is tinted (0-1). */
+    liquidGlass?: boolean; glassTint?: number;
+  };
   general: {
     language: Language;
     replaceTaskbar: boolean;

@@ -1558,6 +1558,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ("bars", ["Bars", "Barras", "Barres", "Barras"]),
     ("circle", ["Circle", "Círculo", "Cercle", "Círculo"]),
     (
+        "liquid_glass",
+        [
+            "Liquid glass",
+            "Cristal líquido",
+            "Verre liquide",
+            "Vidro líquido",
+        ],
+    ),
+    (
+        "liquid_glass_desc",
+        [
+            "The whole shell as clear glass, in the light or dark mode",
+            "Todo Norbanner como un cristal transparente, en modo claro u oscuro",
+            "Tout Norbanner en verre transparent, en mode clair ou sombre",
+            "Todo o Norbanner como vidro transparente, no modo claro ou escuro",
+        ],
+    ),
+    (
         "neon_frame",
         ["Neon frame", "Marco neón", "Cadre néon", "Moldura neon"],
     ),

@@ -162,6 +162,8 @@ pub enum Action {
     ReturnToWindows,
     /// Turns the neon frame around the windows on or off.
     ToggleNeon,
+    /// Turns the liquid glass theme on or off.
+    ToggleLiquidGlass,
 }
 
 /// What can be done to the desktop's widgets.

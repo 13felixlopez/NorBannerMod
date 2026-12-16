@@ -83,6 +83,19 @@ pub fn list() -> Vec<App> {
             });
         }
     }
+    // The plugins installed in Norbanner open like any other app.
+    for plugin in crate::plugins::list() {
+        if !plugin.path.is_empty()
+            && std::path::Path::new(&plugin.path).is_file()
+            && !apps.iter().any(|a| a.name == plugin.name)
+        {
+            apps.push(App {
+                search: norbanner_fold(&plugin.name),
+                name: plugin.name,
+                id: plugin.path,
+            });
+        }
+    }
     apps.sort_by(|a, b| a.search.cmp(&b.search));
     apps.dedup_by(|a, b| a.id == b.id);
     apps

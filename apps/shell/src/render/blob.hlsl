@@ -14,11 +14,17 @@ cbuffer Scene : register(b0)
     float4 outlineColor; // straight rgb, a = strength (0: none)
     float4 neonColor;    // straight rgb, a = strength (0: none)
     float4 neonParams;   // x: tube width (px), y: glow reach (px)
+    float4 liquid;       // x: liquid glass (0/1), y: bezel (px), z: depth (px), w: blur (px)
+    float4 liquidTint;   // x: tint 0-1, y: dark theme (0/1), z: opacity, w: lone lens (0/1)
+    float4 behindCover;  // behind uv = pixel * xy + zw
+    float4 liquidHas;    // x: sharp wallpaper, y: picture of what is behind, z: how much the frame tints
     float4 blobs[24];    // x, y, w, h
     float4 blobRadii[24];// radius in x
 };
 
 Texture2D wallpaper : register(t0);
+// What is behind the window (apps included), taken as the panel opened.
+Texture2D behind : register(t1);
 SamplerState linearClamp : register(s0);
 
 struct VsOut
@@ -51,17 +57,155 @@ float smoothMin(float a, float b, float k)
     return min(a, b) - h * h * k * 0.25;
 }
 
-float4 ps(VsOut i) : SV_Target
+// Signed distance to the whole surface: the frame and every bubble on it.
+float field(float2 p)
 {
-    float2 p = i.pos.xy;
-    float d = (inner.z > 0.0 && inner.w > 0.0) ? -roundedBox(p, inner, params.x) : -1.0e4;
+    float d = (inner.z > 0.0 && inner.w > 0.0) ? -roundedBox(p, inner, params.x)
+        : (liquidTint.w > 0.5 ? 1.0e4 : -1.0e4);
     int count = (int)counts.x;
     [loop]
     for (int b = 0; b < count; b++)
     {
         d = smoothMin(d, roundedBox(p, blobs[b], blobRadii[b].x), params.y);
     }
+    return d;
+}
+
+static const float2 TAPS[8] = {
+    float2(1.0, 0.0), float2(0.707, 0.707), float2(0.0, 1.0), float2(-0.707, 0.707),
+    float2(-1.0, 0.0), float2(-0.707, -0.707), float2(0.0, -1.0), float2(0.707, -0.707)
+};
+
+float3 soft(Texture2D t, float2 uv, float2 texel, float blur)
+{
+    float lod = max(log2(max(blur, 1.0)) - 0.5, 0.0);
+    float3 sum = t.SampleLevel(linearClamp, uv, lod).rgb * 2.0;
+    [unroll]
+    for (int k = 0; k < 8; k++)
+    {
+        sum += t.SampleLevel(linearClamp, uv + TAPS[k] * texel * blur, lod).rgb;
+    }
+    return sum / 10.0;
+}
+
+// The picture behind the glass at pixel `p`: the windows inside the frame
+// (`window` = 1), the wallpaper under the frame itself.
+float3 through(float2 p, float blur, float window)
+{
+    float3 wall = 0.0;
+    float3 apps = 0.0;
+    [branch]
+    if (window < 0.999)
+        wall = soft(wallpaper, p * cover.xy + cover.zw, cover.xy, blur);
+    [branch]
+    if (window > 0.001)
+        apps = soft(behind, p * behindCover.xy + behindCover.zw, behindCover.xy, blur);
+    return lerp(wall, apps, window);
+}
+
+// Liquid glass. A pane with a rounded (squircle) bevel: light entering the
+// bevel bends by Snell's law, so the picture behind is squeezed along the
+// edge and clear in the middle. Where nothing needs softening the middle is
+// not a picture at all but a real hole in the window: what is behind shows
+// live. Premultiplied.
+float4 liquidGlass(float2 p, float d)
+{
+    float bezel = max(liquid.y, 1.0);
+    float x = saturate(-d / bezel);
+    float2 n = float2(0.0, 0.0);
+    [branch]
+    if (x < 1.0)
+    {
+        float2 g = float2(field(p + float2(1.0, 0.0)) - field(p - float2(1.0, 0.0)),
+                          field(p + float2(0.0, 1.0)) - field(p - float2(0.0, 1.0)));
+        n = g / max(length(g), 1.0e-4);
+    }
+    float k = 1.0 - x;
+    float k4 = k * k * k * k;
+    float flank = max(1.0 - k4, 1.0e-3);
+    float slope = min(k * k * k / pow(flank, 0.75), 6.0);
+    float lean = slope / sqrt(1.0 + slope * slope);
+    float bend = asin(lean) - asin(lean / 1.5);
+    float travel = (pow(flank, 0.25) * bezel * 0.5 + liquid.z) * tan(bend);
+
+    float hole = (inner.z > 0.0 && inner.w > 0.0) ? roundedBox(p, inner, params.x) : -1.0e4;
+    float window = liquidHas.y * smoothstep(3.0, -3.0, hole);
+    float blur = liquid.w * lerp(0.3, 1.0, x) * lerp(0.4, 1.0, window);
+    // Each colour bends a little differently: a hint of a prism at the rim.
+    float3 seen;
+    [branch]
+    if (travel > 0.75)
+    {
+        seen.r = through(p - n * travel * 0.94, blur, window).r;
+        seen.g = through(p - n * travel, blur, window).g;
+        seen.b = through(p - n * travel * 1.07, blur, window).b;
+    }
+    else
+    {
+        seen = through(p, blur, window);
+    }
+    // Glass carries colour: a little richer than what is behind.
+    float grey = dot(seen, float3(0.2126, 0.7152, 0.0722));
+    seen = saturate(lerp(float3(grey, grey, grey), seen, 1.18));
+    // A live middle where there is no picture of the windows.
+    float live = liquidHas.x * (1.0 - smoothstep(0.5, 1.0, x));
+    float a = lerp(live, 1.0, window);
+    float4 result = float4(seen * a, a);
+
+    // Tint, only as strong as the words on it need: more where what is
+    // behind is close to the ink's brightness.
+    float3 wide = window > 0.5
+        ? behind.SampleLevel(linearClamp, p * behindCover.xy + behindCover.zw, 5.0).rgb
+        : wallpaper.SampleLevel(linearClamp, p * cover.xy + cover.zw, 5.0).rgb;
+    float luma = dot(wide, float3(0.2126, 0.7152, 0.0722))
+        * max(liquidHas.x, liquidHas.y);
+    bool dark = liquidTint.y > 0.5;
+    float clash = dark ? smoothstep(0.2, 0.75, luma) : 1.0 - smoothstep(0.25, 0.8, luma);
+    // The bare frame carries no words: it stays clear.
+    clash *= lerp(liquidHas.z, 1.0, max(window, liquidTint.w));
+    float tint = saturate(liquidTint.x * (0.6 + 2.7 * clash));
+    float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
+    result = float4(ink * tint, tint) + result * (1.0 - tint);
+
+    // Light: a bright hairline on the edge that faces it and on the one
+    // opposite, where it leaves the glass, and a soft sheen on the bevel.
+    float facing = dot(n, normalize(float2(-0.55, -0.83)));
+    float edge = saturate(1.0 - abs(-d - 1.1) / 1.3);
+    float glint = edge * (0.16 + 0.84 * pow(abs(facing), 2.5) * (facing > 0.0 ? 1.0 : 0.7));
+    float sheen = k4 * (0.05 + 0.2 * facing * facing);
+    float shine = saturate(glint * 0.85 + sheen);
+    result = float4(shine, shine, shine, shine) + result * (1.0 - shine);
+    // The far side of the bevel, a touch darker: thickness.
+    float shade = saturate(1.0 - abs(x - 0.35) / 0.35) * 0.10 * (dark ? 1.0 : 0.6) * step(0.001, k);
+    return float4(result.rgb * (1.0 - shade), result.a + shade * (1.0 - result.a));
+}
+
+float4 ps(VsOut i) : SV_Target
+{
+    float2 p = i.pos.xy;
+    float d = field(p);
     float inside = saturate(0.5 - d);
+    [branch]
+    if (liquid.x > 0.5)
+    {
+        float4 pane = float4(0.0, 0.0, 0.0, 0.0);
+        [branch]
+        if (d < 0.5)
+            pane = liquidGlass(p, d);
+        float away = saturate(d / max(params.z, 1.0));
+        float cast = params.w * (1.0 - away) * (1.0 - away) * step(0.0, d);
+        float4 glassy = pane * inside + float4(shadowColor.rgb * cast, cast) * (1.0 - inside);
+        if (neonColor.a > 0.0)
+        {
+            float tube = saturate(1.0 - abs(d) / max(neonParams.x, 0.5));
+            // Glass carries the light inwards too.
+            float halo = exp(-abs(d) / max(neonParams.y, 1.0)) * (d > 0.0 ? 0.45 : 0.6);
+            float n = saturate(tube + halo) * neonColor.a;
+            float3 lit = lerp(neonColor.rgb, float3(1.0, 1.0, 1.0), tube * 0.35);
+            glassy = float4(lit * n, n) + glassy * (1.0 - n);
+        }
+        return glassy * liquidTint.z;
+    }
     float4 surface = surfaceColor;
     if (glass.x > 0.5)
     {

@@ -356,6 +356,9 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
 fn glass_island(ui: &mut Ui, r: Rect) {
     let pal = *ui.pal;
     let radius = r.w.min(r.h) / 2.0;
+    if ui.p.lens(r, radius) {
+        return;
+    }
     ui.p.glow(r, radius, pal.shadow.with_alpha(0.25), 12.0);
     ui.p.rect_vgradient(
         r,
@@ -844,7 +847,7 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
             if open {
                 a.with_alpha(0.24)
             } else {
-                pal.surface_container_highest.with_alpha(0.85)
+                pal.surface_container_highest.fade(0.85)
             },
         );
         let apps: Vec<String> = ui.config.bar.folders[k]

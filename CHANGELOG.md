@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.95]
+
+### English
+
+- **Liquid glass**: the whole shell as clear glass, over the light or the dark mode. The bar, the frame, every panel, the menus, the desktop's cards and Settings let what is behind show, and their edges bend it and catch the light. Turn it on in Settings → Wallpaper & style → Liquid glass, in the desktop's menu or by typing `>glass` in the launcher; its tint is adjustable, and the glass darkens or lightens on its own where words would not read.
+- **Plugins**: a new page in Settings to keep other programs with Norbanner. Paste the link of a GitHub repository to install the program of its latest release (checked against the fingerprint GitHub publishes) and update it later, or choose a program on your computer. What you install shows up in the launcher. WinRaptor is suggested.
+
+### Español
+
+- **Cristal líquido**: todo Norbanner como un cristal transparente, en modo claro u oscuro. La barra, el marco, los paneles, los menús, las tarjetas del escritorio y Ajustes dejan ver lo que hay detrás, y sus bordes lo doblan y reflejan la luz. Se activa en Ajustes → Fondo y estilo → Cristal líquido, en el menú del escritorio o escribiendo `>glass` en el lanzador; el tinte se puede ajustar, y el cristal se oscurece o se aclara solo donde las letras no se leerían.
+- **Plugins**: una página nueva en Ajustes para tener otros programas junto a Norbanner. Pega el enlace de un repositorio de GitHub para instalar el programa de su última versión (comprobado con la huella que publica GitHub) y actualizarlo después, o elige un programa de tu equipo. Lo que instales aparece en el lanzador. WinRaptor viene sugerido.
+
 ## [0.1.94]
 
 ### English
