@@ -91,6 +91,7 @@ pub fn liquid(tint: f32, colour: Color) -> Liquid {
         clear: false,
         solid: 0.0,
         pane: 0.0,
+        rimless: false,
         dark: 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b < 0.5,
     }
 }

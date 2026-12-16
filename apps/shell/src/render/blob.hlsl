@@ -18,7 +18,7 @@ cbuffer Scene : register(b0)
     float4 liquidTint;   // x: tint 0-1, y: dark theme (0/1), z: opacity, w: lone lens (0/1)
     float4 behindCover;  // behind uv = pixel * xy + zw
     float4 liquidHas;    // x: sharp wallpaper, y: picture of what is behind, z: how much the frame tints, w: the frame is only its edge (0/1)
-    float4 liquidFrame;  // x: how much the theme's colour fills the frame (0-1), y: a lone pane
+    float4 liquidFrame;  // x: how much the theme's colour fills the frame (0-1), y: a lone pane, z: a lone pane without an edge (0/1)
     float4 blobs[24];    // x, y, w, h
     float4 blobRadii[24];// radius in x
 };
@@ -177,6 +177,10 @@ float4 liquidGlass(float2 p, float d)
     float solid = lerp(liquidFrame.x * smoothstep(-3.0, 3.0, hole), liquidFrame.y, liquidTint.w);
     result = float4(surfaceColor.rgb * solid, solid) + result * (1.0 - solid);
 
+    // A pane without an edge: no light, shade or line around it.
+    if (liquidFrame.z * liquidTint.w > 0.5)
+        return result;
+
     // Light: a bright hairline on the edge that faces it and on the one
     // opposite, where it leaves the glass, and a soft sheen on the bevel.
     float facing = dot(n, normalize(float2(-0.55, -0.83)));
@@ -205,7 +209,8 @@ float4 ps(VsOut i) : SV_Target
             pane = liquidGlass(p, d);
         float away = saturate(d / max(params.z, 1.0));
         float cast = params.w * (1.0 - away) * (1.0 - away) * step(0.0, d)
-            * (1.0 - liquidHas.w * (1.0 - liquidTint.w));
+            * (1.0 - liquidHas.w * (1.0 - liquidTint.w))
+            * (1.0 - liquidFrame.z * liquidTint.w);
         float4 glassy = pane * inside + float4(shadowColor.rgb * cast, cast) * (1.0 - inside);
         if (neonColor.a > 0.0)
         {

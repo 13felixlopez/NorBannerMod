@@ -337,7 +337,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             (start + edge, length - edge * 2.0),
             (cross_start + 4.0, cross_len - 8.0),
         );
-        menu_glass(ui, pane, 14.0);
+        menu_glass(ui, pane, 14.0, false);
     } else if let Some(first) = island.then(|| slots.iter().flatten().next()).flatten() {
         // The items in the middle, on a soft glass island.
         let used = layout::needed(&items, spacing);
@@ -386,8 +386,8 @@ fn panes(ui: &Ui) -> bool {
 }
 
 /// A pane of the same glass as the menus, as solid as the bar is asked to
-/// be; `false` when the bar is not made of it.
-fn menu_glass(ui: &mut Ui, r: Rect, radius: f32) -> bool {
+/// be, with or without (`rim`) its line of light; `false` when the bar is not made of it.
+fn menu_glass(ui: &mut Ui, r: Rect, radius: f32, rim: bool) -> bool {
     if !panes(ui) {
         return false;
     }
@@ -395,6 +395,7 @@ fn menu_glass(ui: &mut Ui, r: Rect, radius: f32) -> bool {
     if let Some((look, _)) = &mut ui.p.glass {
         // Softened all over, as the menus are, not just along the edge.
         look.behind = look.wallpaper.clone();
+        look.rimless = !rim;
         look.pane = 1.0 - ui.config.theme.frame_transparency.clamp(0.0, 1.0);
     }
     let drawn = ui.p.lens(r, radius);
@@ -472,7 +473,7 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         return;
     }
     // A soft glass pill under it all; it lights up under the pointer.
-    let lit = match (menu_glass(ui, rect, rect.h / 2.0), hovered) {
+    let lit = match (menu_glass(ui, rect, rect.h / 2.0, true), hovered) {
         (true, false) => 0.0,
         (false, true) => 0.12,
         _ => 0.06,
@@ -709,7 +710,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
     let radius = t.rounding.medium.min(rect.w / 2.0);
-    if !menu_glass(ui, rect, radius) {
+    if !menu_glass(ui, rect, radius, true) {
         ui.p.rect(rect, radius, ui.layer);
     }
     if ui.config.bar.scroll_actions.workspaces {
@@ -1363,7 +1364,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, _) = accents(ui);
-    if !menu_glass(ui, rect, rect.w.min(rect.h) / 2.0) {
+    if !menu_glass(ui, rect, rect.w.min(rect.h) / 2.0, true) {
         ui.p.rect(rect, t.full, ui.layer);
     }
     let mut pos = along.span(rect).0 + t.padding.medium;

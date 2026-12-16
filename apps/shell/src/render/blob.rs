@@ -90,6 +90,8 @@ pub struct Liquid {
     pub solid: f32,
     /// The same for a lone pane.
     pub pane: f32,
+    /// A lone pane with no line of light nor shadow around it.
+    pub rimless: bool,
 }
 
 #[repr(C)]
@@ -416,6 +418,7 @@ impl Pipeline {
             constants.liquid_has[2] = liquid.frame;
             constants.liquid_frame[0] = liquid.solid;
             constants.liquid_frame[1] = liquid.pane;
+            constants.liquid_frame[2] = if liquid.rimless { 1.0 } else { 0.0 };
             constants.liquid_has[3] = if liquid.clear { 1.0 } else { 0.0 };
             // The shader tints with the plain colour.
             constants.surface = [c.r, c.g, c.b, 1.0];
