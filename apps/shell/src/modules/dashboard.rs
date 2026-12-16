@@ -374,104 +374,54 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         );
     }
     let x = avatar.right() + t.spacing.large;
-    let system_name = norbanner_shell::system::windows_name();
-    let system_build = norbanner_shell::system::windows_build_number();
-    let system_title = system_name.as_deref().unwrap_or_default();
-    let system_line = TextStyle::new(t.font.smaller * 0.86).weight(600.0);
-    let build_title = system_build.map(|build| format!("{} {build}", text().os_build));
-    let build_line = TextStyle::new(t.font.smaller * 0.84);
-    let label_w = ui.p.measure(system_title, system_line).0.max(
-        build_title
-            .as_deref()
-            .map_or(0.0, |s| ui.p.measure(s, build_line).0),
-    );
-    let chip_w = if system_name.is_some() {
-        (label_w + t.icon.small + t.padding.medium * 3.0).clamp(
-            t.dash_date_width * 0.8,
-            (rect.w * 0.4).max(t.dash_date_width * 0.8),
-        )
-    } else {
-        0.0
-    };
-    let chip = Rect::new(
-        rect.right() - t.padding.large - chip_w,
-        rect.y + t.padding.medium,
-        chip_w,
-        rect.h - t.padding.medium * 2.0,
-    );
-    if chip_w > 0.0 {
-        ui.p.rect(
-            chip,
-            t.rounding.medium,
-            pal.surface_container_high.with_alpha(theme::TILE_ALPHA),
-        );
-        ui.p.icon(
-            icons::SETTINGS,
-            chip.x + t.padding.medium + t.icon.small / 2.0,
-            chip.center().1,
-            t.icon.small,
-            0.0,
-            pal.primary,
-        );
-        let text_x = chip.x + t.padding.medium * 2.0 + t.icon.small;
-        let text_w = (chip.right() - t.padding.small - text_x).max(1.0);
-        ui.p.text(
-            system_name.as_deref().unwrap_or_default(),
-            Rect::new(text_x, chip.y + chip.h * 0.24, text_w, t.font.normal * 1.4),
-            system_line,
-            pal.on_surface,
-        );
-        if system_build.is_some() {
-            ui.p.text(
-                build_title.as_deref().unwrap_or_default(),
-                Rect::new(text_x, chip.y + chip.h * 0.54, text_w, t.font.smaller * 1.3),
-                build_line,
-                pal.on_surface_variant,
-            );
-        }
-    }
-    let right = if chip_w > 0.0 {
-        chip.x - t.spacing.medium
-    } else {
-        rect.right() - t.padding.large
-    };
-    let w = (right - x).max(1.0);
+    let w = (rect.right() - t.padding.large - x).max(1.0);
+    // Name, how long the machine has been on, and which Windows: three
+    // lines beside the avatar, with the whole card's width for them.
     let name = ui.state.user_name.clone();
-    let name_h = t.font.large * 1.5;
-    let uptime = format_uptime(cached_uptime(ui.now));
-    let mut uptime_font = t.font.smaller * 1.05;
-    while uptime_font > t.font.small && ui.p.measure(&uptime, TextStyle::new(uptime_font)).0 > w {
-        uptime_font = (uptime_font * 0.9).max(t.font.small);
-    }
-    let uptime_h = uptime_font * 1.5;
-    let group_h = name_h + t.spacing.small + uptime_h;
-    let group_y = rect.y + (rect.h - group_h) / 2.0;
+    let name_style = TextStyle::new(t.font.large).weight(600.0);
+    let name_h = t.font.large * 1.3;
+    let line_font = t.font.smaller;
+    let line_h = line_font * 1.45;
+    let system = norbanner_shell::system::windows_name().map(|name| {
+        let name = short_windows_name(&name);
+        match norbanner_shell::system::windows_build_number() {
+            Some(build) => format!("{name} · {} {build}", text().os_build),
+            None => name,
+        }
+    });
+    let lines = if system.is_some() { 2.0 } else { 1.0 };
+    let group_h = name_h + line_h * lines + t.spacing.extra_small;
+    let mut y = rect.y + (rect.h - group_h) / 2.0;
     ui.p.text(
         &name,
-        Rect::new(x, group_y, w, name_h),
-        TextStyle::new(t.font.large).weight(500.0),
+        Rect::new(x, y, w, name_h),
+        name_style,
         pal.on_surface,
     );
-    let line = Rect::new(x, group_y + name_h + t.spacing.small, w, uptime_h);
-    ui.p.icon(
-        icons::SCHEDULE,
-        line.x + t.icon.small / 2.0,
-        line.y + line.h / 2.0,
-        t.icon.small,
-        0.0,
-        pal.tertiary,
-    );
-    ui.p.text(
-        &format!("{} {uptime}", text().up_for),
-        Rect::new(
-            line.x + t.icon.small + t.spacing.small,
-            line.y,
-            line.w - t.icon.small - t.spacing.small,
-            line.h,
-        ),
-        TextStyle::new(uptime_font),
-        pal.on_surface_variant,
-    );
+    y += name_h + t.spacing.extra_small;
+    let uptime = format!("{} {}", text().up_for, format_uptime(cached_uptime(ui.now)));
+    let info = [
+        Some((icons::SCHEDULE, uptime, pal.tertiary)),
+        system.map(|s| (icons::SETTINGS, s, pal.primary)),
+    ];
+    for (glyph, label, ink) in info.into_iter().flatten() {
+        ui.p.icon(
+            glyph,
+            x + t.icon.small / 2.0,
+            y + line_h / 2.0,
+            t.icon.small * 0.9,
+            0.0,
+            ink,
+        );
+        let tx = x + t.icon.small + t.spacing.small;
+        ui.p.text(
+            &label,
+            Rect::new(tx, y, (x + w - tx).max(1.0), line_h),
+            TextStyle::new(line_font),
+            pal.on_surface_variant,
+        );
+        y += line_h;
+    }
 }
 
 fn cached_uptime(now: Instant) -> Duration {
@@ -759,10 +709,26 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
             TextStyle::new(t.font.normal * 1.32).weight(700.0).center(),
             accent,
         );
+        // How much, under the share: memory and disk in use, in GB.
+        let detail_y = pct_y + pct_h;
+        let detail_h = t.font.small * 1.2;
+        let used = match index {
+            1 => (usage.memory_total > 0).then_some(usage.memory_used),
+            2 => (usage.disk_total > 0).then_some(usage.disk_used),
+            _ => None,
+        };
+        if let Some(bytes) = used {
+            ui.p.text(
+                &gigabytes(bytes),
+                Rect::new(tile.x + 2.0, detail_y, tile.w - 4.0, detail_h),
+                TextStyle::new(t.font.small * 0.8).center(),
+                pal.on_surface_variant,
+            );
+        }
 
         // The bar: a tall rounded track with a faint quarter scale and a
         // gradient fill whose upper edge marks the current level.
-        let track_top = pct_y + pct_h + t.spacing.medium;
+        let track_top = detail_y + detail_h + t.spacing.small;
         let track_bottom = tile.bottom() - t.padding.medium;
         let track_h = (track_bottom - track_top).max(t.font.small);
         let bar_w = (tile.w * 0.24).clamp(t.dash_progress * 1.6, t.osd_slider_width * 1.1);
@@ -782,6 +748,29 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
             let fill = Rect::new(track.x, track.bottom() - filled, bar_w, filled);
             ui.p.rect_gradient(fill, bar_w / 2.0, accent, accent.with_alpha(0.55));
         }
+    }
+}
+
+/// "Windows 11 CoreSingleLanguage" → "Windows 11": the edition is noise
+/// on a one-line label. Names without a version number stay whole.
+fn short_windows_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    match words
+        .iter()
+        .position(|w| w.chars().all(|c| c.is_ascii_digit()))
+    {
+        Some(i) => words[..=i].join(" "),
+        None => name.to_string(),
+    }
+}
+
+/// Bytes as gigabytes, short enough for a narrow meter: "8.1 GB", "349 GB".
+fn gigabytes(bytes: u64) -> String {
+    let gb = bytes as f64 / 1_073_741_824.0;
+    if gb >= 100.0 {
+        format!("{gb:.0} GB")
+    } else {
+        format!("{gb:.1} GB")
     }
 }
 
@@ -996,6 +985,22 @@ fn media_card(ui: &mut Ui, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_name_drops_the_edition() {
+        assert_eq!(
+            short_windows_name("Windows 11 CoreSingleLanguage"),
+            "Windows 11"
+        );
+        assert_eq!(short_windows_name("Windows 11 Pro"), "Windows 11");
+        assert_eq!(short_windows_name("Windows Server"), "Windows Server");
+    }
+
+    #[test]
+    fn gigabytes_stay_short() {
+        assert_eq!(gigabytes(8_700_000_000), "8.1 GB");
+        assert_eq!(gigabytes(374_500_000_000), "349 GB");
+    }
 
     #[test]
     fn calendar_month_changes_slide_and_finish() {
