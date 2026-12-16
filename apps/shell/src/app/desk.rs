@@ -961,6 +961,20 @@ impl App {
                 drag.moved = true;
                 self.desks[i].dirty = true;
             }
+            let pinnable = drag.moved && drag.ids.iter().any(|id| super::pinnable_path(id));
+            // Over the bar (another window): it lights up where they land.
+            let over = if pinnable {
+                self.bar_under(i, x, y).map(|(s, _, _)| s)
+            } else {
+                None
+            };
+            for (n, screen) in self.screens.iter_mut().enumerate() {
+                let lit = over == Some(n);
+                if screen.bar_drop != lit {
+                    screen.bar_drop = lit;
+                    screen.dirty = true;
+                }
+            }
             return;
         }
         let Some(mut drag) = self.desks[i].drag else {
@@ -1096,6 +1110,24 @@ impl App {
         }
     }
 
+    /// The screen whose bar is under the point (`x`, `y`) of desktop layer
+    /// `i` (its window's pixels), with the point in that screen's logical
+    /// pixels.
+    fn bar_under(&self, i: usize, x: i32, y: i32) -> Option<(usize, f32, f32)> {
+        let rect = self.desks[i].rect;
+        let (px, py) = (rect.left + x, rect.top + y);
+        let side = self.config.bar.side;
+        self.screens.iter().enumerate().find_map(|(n, s)| {
+            let inside =
+                px >= s.rect.left && px < s.rect.right && py >= s.rect.top && py < s.rect.bottom;
+            if !inside {
+                return None;
+            }
+            let (lx, ly) = s.to_logical(px - s.rect.left, py - s.rect.top);
+            s.over_bar(lx, ly, side).then_some((n, lx, ly))
+        })
+    }
+
     pub(super) fn desk_mouse_up(&mut self, i: usize, x: i32, y: i32, right: bool) {
         let (lx, ly) = self.desks[i].to_logical(x, y);
         let pressed = self.desks[i].pressed.take();
@@ -1122,6 +1154,32 @@ impl App {
             return;
         }
         if let Some(drag) = self.desk_icon_drag.take() {
+            for screen in &mut self.screens {
+                if screen.bar_drop {
+                    screen.bar_drop = false;
+                    screen.dirty = true;
+                }
+            }
+            // Let go over the bar: pinned (or put in the folder under the
+            // pointer), not moved on the desktop.
+            if drag.moved
+                && let Some((s, bx, by)) = self.bar_under(i, x, y)
+            {
+                let folder = self.screens[s]
+                    .bar_state
+                    .folder_tiles
+                    .iter()
+                    .find(|(r, _)| r.inset(-4.0).contains(bx, by))
+                    .map(|(_, k)| *k);
+                for id in drag.ids.iter().filter(|id| super::pinnable_path(id)) {
+                    match folder {
+                        Some(k) => self.add_to_folder(k, id),
+                        None => self.pin_path(id),
+                    }
+                }
+                self.mark_desks_dirty();
+                return;
+            }
             if drag.moved {
                 self.drop_icons(i, &drag, (lx, ly));
             } else {

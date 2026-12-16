@@ -447,7 +447,7 @@ fn battery_click_outside(
 /// Menu ids from here on put an app in an app folder (or take it out).
 const FOLDER_ITEMS: u32 = 100;
 
-fn pinnable_path(path: &str) -> bool {
+pub(super) fn pinnable_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     [".exe", ".lnk", ".url", ".bat", ".cmd"]
         .iter()
@@ -1051,6 +1051,8 @@ pub struct App {
     /// Wallpaper Engine runs (it comes first), and when that was looked at.
     live_blocked: bool,
     live_checked: Option<Instant>,
+    /// When the music last redrew the frame and the bar.
+    music_tick: Instant,
 }
 
 impl App {
@@ -1205,6 +1207,7 @@ impl App {
             live: None,
             live_blocked: false,
             live_checked: None,
+            music_tick: Instant::now(),
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -2328,7 +2331,7 @@ impl App {
     }
 
     /// Puts the app `app_id` in the folder at `k`, unless it is there.
-    fn add_to_folder(&mut self, k: usize, app_id: &str) {
+    pub(super) fn add_to_folder(&mut self, k: usize, app_id: &str) {
         let there = self
             .config
             .bar
@@ -2432,7 +2435,7 @@ impl App {
 
     /// Pins a program or shortcut chosen by its path (a game's launcher),
     /// unless it already is.
-    fn pin_path(&mut self, path: &str) {
+    pub(super) fn pin_path(&mut self, path: &str) {
         if self
             .pins
             .iter()
@@ -4787,7 +4790,17 @@ impl App {
                     });
                     let neon = self.config.appearance.neon();
                     let bar_music = self.bar_music();
-                    if neon || bar_music || dashboard_music {
+                    // The frame and the bar follow the music at a calmer
+                    // rate than the pointer poll: each redraw covers whole
+                    // screens, and 30 a second kept a core busy.
+                    let every = Duration::from_millis(match self.config.appearance.performance() {
+                        norbanner_config::Performance::Max => 125,
+                        norbanner_config::Performance::Balanced => 66,
+                        norbanner_config::Performance::Visual => 33,
+                    });
+                    let due = dashboard_music || now.duration_since(self.music_tick) >= every;
+                    if due && (neon || bar_music || dashboard_music) {
+                        self.music_tick = now;
                         for screen in &mut self.screens {
                             let music_page = screen.dashboard.wanted
                                 && matches!(

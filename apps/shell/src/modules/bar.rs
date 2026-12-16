@@ -217,13 +217,31 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             })
             .collect()
     };
+    // The app's name at an end of the bar with a spacer beside it (the
+    // icons and the name swapped): the name takes that spacer's room and
+    // sits in the middle of the gap, not against the edge.
+    let last = entries.len().saturating_sub(1);
+    let absorbed = if centered || entries.len() < 2 {
+        None
+    } else if matches!(entries[0], Entry::ActiveWindow) && matches!(entries[1], Entry::Spacer) {
+        Some(1)
+    } else if matches!(entries[last], Entry::ActiveWindow)
+        && matches!(entries[last - 1], Entry::Spacer)
+    {
+        Some(last - 1)
+    } else {
+        None
+    };
     // Each entry as a flex item: a fixed length, or a share of the rest.
     let items_for = |heights: &[Option<f32>], active_h: f32| -> Vec<Item> {
         entries
             .iter()
             .zip(heights)
-            .map(|(entry, height)| match (entry, height) {
+            .enumerate()
+            .map(|(n, (entry, height))| match (entry, height) {
+                _ if absorbed == Some(n) => Item::fixed(0.0),
                 (_, Some(h)) => Item::fixed(*h),
+                (Entry::ActiveWindow, None) if absorbed.is_some() => Item::grow(1.0),
                 (Entry::ActiveWindow, None) => Item::fixed(active_h),
                 _ => Item::grow(1.0),
             })
@@ -901,11 +919,13 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
             let (cx, _) = rect.center();
             if let Some(active) = active {
                 ui.click(
-                    Rect::new(rect.x, rect.y, rect.w, shown),
+                    Rect::new(rect.x, rect.center().1 - shown / 2.0, rect.w, shown),
                     Action::FocusWindow(active.hwnd),
                 );
             }
-            let cy = rect.y + shown / 2.0;
+            // In the middle of its room (which is the name's own length,
+            // or a whole gap at an end of the bar).
+            let cy = rect.center().1;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
             ui.p.rotated(90.0, cx, cy, |p| {
                 p.text_gradient(&label, text_rect, style, a, b);
@@ -915,11 +935,11 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
             let (_, cy) = rect.center();
             if let Some(active) = active {
                 ui.click(
-                    Rect::new(rect.x, rect.y, shown, rect.h),
+                    Rect::new(rect.center().0 - shown / 2.0, rect.y, shown, rect.h),
                     Action::FocusWindow(active.hwnd),
                 );
             }
-            let cx = rect.x + shown / 2.0;
+            let cx = rect.center().0;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
             ui.p.text_gradient(&label, text_rect, style, a, b);
         }
@@ -1338,7 +1358,7 @@ pub(crate) fn avatar_time() -> f32 {
 }
 
 /// Seconds from one heartbeat to the next.
-pub(crate) const HEARTBEAT: f32 = 1.4;
+pub(crate) const HEARTBEAT: f32 = 3.5;
 /// When, in each heartbeat, the beats and the ripple are over.
 pub(crate) const HEARTBEAT_STILL: f32 = 0.85;
 

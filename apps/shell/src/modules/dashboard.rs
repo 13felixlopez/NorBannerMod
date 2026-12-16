@@ -238,7 +238,7 @@ fn layout(ui: &Ctx) -> Layout {
         row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
         date_w,
         calendar_w: cell * 7.0 + t.padding.large * 2.0,
-        resources_w: t.font.normal * 9.0 + t.padding.large * 2.0,
+        resources_w: t.font.normal * 10.5 + t.padding.large * 2.0,
         media_w: media,
     }
 }
@@ -709,11 +709,22 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let percent = value.map_or_else(|| "—".to_string(), |v| format!("{:.0}%", v * 100.0));
         let pct_y = label_y + label_h + t.spacing.extra_small;
         let pct_h = t.font.normal * 1.75;
+        // The number in the text colour (the accent stays on the bar), as
+        // big as the column lets "100%" fit whole.
+        let room = tile.w - t.padding.small * 2.0;
+        let mut size = t.font.normal * 1.45;
+        let widest =
+            ui.p.measure("100%", TextStyle::new(size).weight(800.0))
+                .0
+                .max(1.0);
+        if widest > room {
+            size *= room / widest;
+        }
         ui.p.text(
             &percent,
-            Rect::new(tile.x + 2.0, pct_y, tile.w - 4.0, pct_h),
-            TextStyle::new(t.font.normal * 1.32).weight(700.0).center(),
-            accent,
+            Rect::new(tile.x + 1.0, pct_y, tile.w - 2.0, pct_h),
+            TextStyle::new(size).weight(800.0).center(),
+            pal.on_surface,
         );
         // How much, under the share: memory and disk in use, in GB.
         let detail_y = pct_y + pct_h;
@@ -727,7 +738,7 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
             ui.p.text(
                 &gigabytes(bytes),
                 Rect::new(tile.x + 2.0, detail_y, tile.w - 4.0, detail_h),
-                TextStyle::new(t.font.small * 0.8).center(),
+                TextStyle::new(t.font.small * 0.9).weight(600.0).center(),
                 pal.on_surface_variant,
             );
         }
