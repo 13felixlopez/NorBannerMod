@@ -19,6 +19,8 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Dedicated Performance page**: new Maximum Performance, Balanced and Visual profiles, animation controls, switches for demanding effects and one-click performance actions.
 - **Improved bar positioning controls**: the position selector in Settings → Bar now retains its proper layout and remains visible.
 - **Reliability and safety improvements**: improved desktop widget handling, wallpaper file size validation and COM apartment lifecycle management.
+- **Win+Left and Win+Right snap again**: the bar's space is now reserved through Windows' own AppBar strips, and the work area is only set directly when an edge could not be reserved. Setting it right after the strips left Windows' snap target out of step, so Win+Left and Win+Right did nothing while Win+Up and Win+Down still worked.
+- **A redesigned volume mixer**: the mixer shows how many apps are playing sound and has a shortcut to Windows' sound settings.
 
 ### Español
 
@@ -31,7 +33,8 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Página dedicada al Rendimiento**: nuevos perfiles Rendimiento máximo, Equilibrado y Visual, controles de animación, interruptores para efectos exigentes y acciones de rendimiento con un solo clic.
 - **Controles de posición de la barra mejorados**: el selector de posición en Configuración → Barra conserva ahora su diseño y permanece visible.
 - **Mejoras de fiabilidad y seguridad**: gestión mejorada de los widgets del escritorio, validación del tamaño de los archivos de fondos y gestión del ciclo de vida de los apartamentos COM.
-
+- **Win+Izquierda y Win+Derecha vuelven a acomodar ventanas**: el espacio de la barra se reserva ahora con las franjas AppBar de Windows, y el área de trabajo solo se fija directamente cuando un borde no se pudo reservar. Fijarla justo después de las franjas dejaba desfasado el destino del acomodo de Windows, así que Win+Izquierda y Win+Derecha no hacían nada mientras Win+Arriba y Win+Abajo sí funcionaban.
+- **Mezclador de volumen rediseñado**: el mezclador muestra cuántas apps están sonando y tiene un acceso a la configuración de sonido de Windows.
 
 ## [0.1.88]
 
