@@ -550,8 +550,9 @@ export function App() {
             onChange={(v) => change({ theme: { glassTint: v / 100 } })} />
         </SubRow>
         <SubRow open={config.theme.liquidGlass ?? false} label={t.glassFrame}>
-          <Segmented<"soft" | "clear"> label={t.glassFrame} value={config.theme.glassFrame ?? "soft"}
+          <Segmented<"soft" | "clear" | "pane"> label={t.glassFrame} value={config.theme.glassFrame ?? "soft"}
             options={[
+              { value: "pane", label: t.glassFramePane },
               { value: "clear", label: t.glassFrameClear },
               { value: "soft", label: t.glassFrameSoft },
             ]}

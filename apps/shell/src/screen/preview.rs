@@ -57,6 +57,11 @@ fn preview() -> Result<()> {
         network: Some(norbanner_shell::status::network()),
         ..Default::default()
     };
+    let mut song = crate::media::Track::default();
+    song.title = "Rain Over Me".into();
+    song.artist = "Pitbull".into();
+    song.playing = true;
+    state.media = Some(song);
     state.usage = norbanner_shell::sysinfo::Sampler::default().sample();
     state.icons.start(HWND::default());
     state.battery = Some(norbanner_shell::system::Battery {
@@ -84,6 +89,10 @@ fn preview() -> Result<()> {
             "bar-side",
             "bar-clear",
             "bar-half",
+            "bar-pane",
+            "bar-pane-half",
+            "bar-pane-solid",
+            "bar-pane-side",
             "bar-whole",
             "dashboard",
             "launcher",
@@ -98,14 +107,21 @@ fn preview() -> Result<()> {
             };
             let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
             config.bar.centered = view != "bar-whole";
-            config.theme.glass_frame = if matches!(view, "bar-clear" | "bar-half") {
+            config.theme.glass_frame = if view.starts_with("bar-pane") {
+                "pane"
+            } else if matches!(view, "bar-clear" | "bar-half") {
                 "clear"
             } else {
                 "soft"
             }
             .into();
-            config.theme.frame_transparency = if view == "bar-half" { 0.4 } else { 1.0 };
-            config.bar.side = if view == "bar-side" {
+            config.theme.frame_transparency = match view {
+                "bar-half" => 0.4,
+                "bar-pane-half" => 0.5,
+                "bar-pane-solid" => 0.0,
+                _ => 1.0,
+            };
+            config.bar.side = if matches!(view, "bar-side" | "bar-pane-side") {
                 norbanner_config::Side::Left
             } else {
                 norbanner_config::Side::Bottom

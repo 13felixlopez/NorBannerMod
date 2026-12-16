@@ -54,8 +54,8 @@ export interface Config {
     source: SchemeSource; sourceColor: string; mode: Mode; variant: string;
     /** The whole shell as clear glass, and how much it is tinted (0-1). */
     liquidGlass?: boolean; glassTint?: number;
-    /** The glass around the windows: blurred, or only its edge. */
-    glassFrame?: "soft" | "clear";
+    /** The glass around the windows: blurred, only its edge, or with the bar as a pane like the menus. */
+    glassFrame?: "soft" | "clear" | "pane";
     /** How much shows through the bar and the frame (0-1). */
     frameTransparency?: number;
   };

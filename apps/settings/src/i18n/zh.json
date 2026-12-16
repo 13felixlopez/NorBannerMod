@@ -172,6 +172,7 @@
   "glassFrame": "任务栏和边框背景",
   "glassFrameSoft": "柔和玻璃",
   "glassFrameClear": "透明",
+  "glassFramePane": "与菜单相同",
   "frameTransparency": "任务栏和边框透明度",
   "pluginsAdd": "添加插件",
   "pluginsHint": "插件是由 Norbanner 保存并打开的其他程序。粘贴已发布版本的 GitHub 仓库链接，或选择电脑上的程序。",

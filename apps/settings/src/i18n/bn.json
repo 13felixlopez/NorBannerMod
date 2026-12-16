@@ -172,6 +172,7 @@
   "glassFrame": "বার ও ফ্রেমের পটভূমি",
   "glassFrameSoft": "নরম কাচ",
   "glassFrameClear": "স্বচ্ছ",
+  "glassFramePane": "মেনুর মতো",
   "frameTransparency": "বার ও ফ্রেমের স্বচ্ছতা",
   "pluginsAdd": "প্লাগইন যোগ করুন",
   "pluginsHint": "প্লাগইন হলো অন্য একটি প্রোগ্রাম যা Norbanner রাখে ও খোলে। প্রকাশিত রিলিজ আছে এমন GitHub রিপোজিটরির লিংক দিন, অথবা কম্পিউটার থেকে প্রোগ্রাম বাছুন।",

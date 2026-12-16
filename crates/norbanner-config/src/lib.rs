@@ -168,7 +168,8 @@ section!(
         /// How much the glass is coloured, so words on it read: 0 is clear.
         glass_tint: f32 = 0.22,
         /// The glass around the windows: "soft" (it blurs and bends what is
-        /// behind) or "clear" (only its edge shows).
+        /// behind), "clear" (only its edge shows) or "pane" (clear, with the
+        /// bar and its groups as panes of the menus' glass).
         glass_frame: String = "soft".into(),
         /// How much shows through the glass of the bar and the frame: 1 is
         /// all of it, 0 the theme's solid colour.

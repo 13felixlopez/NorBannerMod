@@ -88,6 +88,8 @@ pub struct Liquid {
     /// How much the theme's colour fills the frame: 0 lets everything
     /// through, 1 is solid.
     pub solid: f32,
+    /// The same for a lone pane.
+    pub pane: f32,
 }
 
 #[repr(C)]
@@ -413,6 +415,7 @@ impl Pipeline {
             ];
             constants.liquid_has[2] = liquid.frame;
             constants.liquid_frame[0] = liquid.solid;
+            constants.liquid_frame[1] = liquid.pane;
             constants.liquid_has[3] = if liquid.clear { 1.0 } else { 0.0 };
             // The shader tints with the plain colour.
             constants.surface = [c.r, c.g, c.b, 1.0];
@@ -538,8 +541,8 @@ mod tests {
     /// The constants the shader reads, in its order and size.
     #[test]
     fn the_constants_match_the_shader() {
-        // 14 float4 before the blobs, then the blobs and their radii.
-        assert_eq!(size_of::<Constants>(), (14 + MAX_BLOBS * 2) * 16);
+        // 15 float4 before the blobs, then the blobs and their radii.
+        assert_eq!(size_of::<Constants>(), (15 + MAX_BLOBS * 2) * 16);
         assert!(SOURCE.contains("float4 blobs[24]"));
     }
 }

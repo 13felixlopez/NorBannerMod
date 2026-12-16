@@ -199,7 +199,13 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     // Liquid glass: a bar along the whole edge is one long pane, its items
     // clear of the pane's round ends.
     let pane = !centered && ui.p.glass.is_some();
-    let v_padding = t.padding.large * if pane { 2.0 } else { 1.0 };
+    let card = panes(ui);
+    let edge = ui.config.border.thickness.max(4.0);
+    let v_padding = if card {
+        edge + t.padding.large
+    } else {
+        t.padding.large * if pane { 2.0 } else { 1.0 }
+    };
     let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
         music_length(ui, vertical)
     } else {
@@ -323,7 +329,16 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     // With liquid glass the items sit in the frame's own glass, with no edge
     // around them.
     let island = centered && ui.p.glass.is_none();
-    if let Some(first) = island.then(|| slots.iter().flatten().next()).flatten() {
+    if card {
+        // One pane of the menus' glass under all of it, as long as the
+        // frame's inside.
+        let (start, length) = along.span(bar);
+        let pane = along.rect(
+            (start + edge, length - edge * 2.0),
+            (cross_start + 4.0, cross_len - 8.0),
+        );
+        menu_glass(ui, pane, 14.0);
+    } else if let Some(first) = island.then(|| slots.iter().flatten().next()).flatten() {
         // The items in the middle, on a soft glass island.
         let used = layout::needed(&items, spacing);
         let pad = t.padding.large;
@@ -363,6 +378,28 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::Music => music(ui, rect, along),
         }
     }
+}
+
+/// Whether the bar and its groups are panes of the menus' glass.
+fn panes(ui: &Ui) -> bool {
+    ui.config.theme.glass_frame == "pane" && ui.p.glass.is_some()
+}
+
+/// A pane of the same glass as the menus, as solid as the bar is asked to
+/// be; `false` when the bar is not made of it.
+fn menu_glass(ui: &mut Ui, r: Rect, radius: f32) -> bool {
+    if !panes(ui) {
+        return false;
+    }
+    let whole = ui.p.glass.clone();
+    if let Some((look, _)) = &mut ui.p.glass {
+        // Softened all over, as the menus are, not just along the edge.
+        look.behind = look.wallpaper.clone();
+        look.pane = 1.0 - ui.config.theme.frame_transparency.clamp(0.0, 1.0);
+    }
+    let drawn = ui.p.lens(r, radius);
+    ui.p.glass = whole;
+    drawn
 }
 
 /// A soft glass island (as macOS's dock): a light frosted pill, a light
@@ -435,11 +472,12 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         return;
     }
     // A soft glass pill under it all; it lights up under the pointer.
-    ui.p.rect(
-        rect,
-        rect.h / 2.0,
-        pal.on_surface.with_alpha(if hovered { 0.12 } else { 0.06 }),
-    );
+    let lit = match (menu_glass(ui, rect, rect.h / 2.0), hovered) {
+        (true, false) => 0.0,
+        (false, true) => 0.12,
+        _ => 0.06,
+    };
+    ui.p.rect(rect, rect.h / 2.0, pal.on_surface.with_alpha(lit));
     let art = cover.inset(side * 0.12);
     draw_cover(ui, art);
     // The equalizer beside the cover: the sound when it is analysed,
@@ -670,7 +708,10 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let (a, b) = accents(ui);
     let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
-    ui.p.rect(rect, t.rounding.medium.min(rect.w / 2.0), ui.layer);
+    let radius = t.rounding.medium.min(rect.w / 2.0);
+    if !menu_glass(ui, rect, radius) {
+        ui.p.rect(rect, radius, ui.layer);
+    }
     if ui.config.bar.scroll_actions.workspaces {
         ui.scroll(rect, Action::StepDesktop(0));
     }
@@ -1322,7 +1363,9 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, _) = accents(ui);
-    ui.p.rect(rect, t.full, ui.layer);
+    if !menu_glass(ui, rect, rect.w.min(rect.h) / 2.0) {
+        ui.p.rect(rect, t.full, ui.layer);
+    }
     let mut pos = along.span(rect).0 + t.padding.medium;
     for status in statuses(ui) {
         let len = status_row(&t, status, along);

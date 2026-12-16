@@ -172,6 +172,7 @@
   "glassFrame": "Fondo de la barra y el marco",
   "glassFrameSoft": "Cristal suave",
   "glassFrameClear": "Transparente",
+  "glassFramePane": "Como los menús",
   "frameTransparency": "Transparencia de la barra y el marco",
   "pluginsAdd": "Añadir un plugin",
   "pluginsHint": "Un plugin es otro programa que Norbanner guarda y abre. Pega el enlace de un repositorio de GitHub que tenga una versión publicada, o elige un programa de tu equipo.",

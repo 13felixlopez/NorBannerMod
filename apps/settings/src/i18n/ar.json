@@ -172,6 +172,7 @@
   "glassFrame": "خلفية الشريط والإطار",
   "glassFrameSoft": "زجاج ناعم",
   "glassFrameClear": "شفاف",
+  "glassFramePane": "مثل القوائم",
   "frameTransparency": "شفافية الشريط والإطار",
   "pluginsAdd": "إضافة ملحق",
   "pluginsHint": "الملحق برنامج آخر يحتفظ به Norbanner ويفتحه. الصق رابط مستودع GitHub له إصدار منشور، أو اختر برنامجًا من جهازك.",
