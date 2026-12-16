@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.90]
+
+### English
+
+- **A tidier dashboard top row**: the profile card no longer cuts off your name and uptime. The separate Windows box is gone; Windows and its build now sit on a small line under the uptime ("Windows 11 · Build 26300"), without the edition name.
+- **More weather at a glance**: the weather card shows today's high and low beside the temperature, and the chance of rain next to the condition.
+- **Meters with amounts**: under the memory and disk percentages, the dashboard shows how much is in use, in GB.
+
+### Español
+
+- **Fila de arriba del panel más ordenada**: la tarjeta del perfil ya no corta tu nombre ni el tiempo de encendido. Desaparece el recuadro aparte de Windows; Windows y su compilación van en una línea pequeña bajo el tiempo de encendido ("Windows 11 · Compilación 26300"), sin el nombre de la edición.
+- **Más tiempo de un vistazo**: la tarjeta del tiempo muestra la máxima y la mínima del día junto a la temperatura, y la probabilidad de lluvia junto al estado del cielo.
+- **Medidores con cantidades**: debajo de los porcentajes de memoria y disco, el panel muestra cuánto se usa, en GB.
+
 ## [0.1.89]
 
 ### English
