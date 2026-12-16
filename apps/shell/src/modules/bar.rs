@@ -320,7 +320,10 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.keyboard = None;
     state.battery = None;
     state.power = None;
-    if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
+    // With liquid glass the items sit in the frame's own glass, with no edge
+    // around them.
+    let island = centered && ui.p.glass.is_none();
+    if let Some(first) = island.then(|| slots.iter().flatten().next()).flatten() {
         // The items in the middle, on a soft glass island.
         let used = layout::needed(&items, spacing);
         let pad = t.padding.large;
@@ -1183,8 +1186,16 @@ pub fn volume_icon(percent: f32, muted: bool) -> char {
     }
 }
 
-/// The battery as a capsule filling with gradient liquid, its percentage
-/// underneath.
+/// A lightning bolt in a unit square, standing.
+const BOLT: [(f32, f32); 6] = [
+    (0.62, 0.0),
+    (0.08, 0.58),
+    (0.46, 0.58),
+    (0.38, 1.0),
+    (0.92, 0.40),
+    (0.54, 0.40),
+];
+
 /// The battery as a capsule of liquid: standing on a vertical bar, with the
 /// percentage under it; lying down on a horizontal one, with the percentage
 /// beside it.
@@ -1195,7 +1206,7 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool, along: 
     let low = percent <= 15 && !charging;
     let (from, to) = if low { (pal.error, pal.error) } else { (b, a) };
     let long = t.icon.small * 1.1;
-    let thick = long * 0.52;
+    let thick = long * 0.58;
     let standing = along == Along::Vertical;
     let (cx, cy) = area.center();
     let (body, nub) = if standing {
@@ -1270,16 +1281,28 @@ fn battery_capsule(ui: &mut Ui, area: Rect, percent: u8, charging: bool, along: 
     };
     if let Some(scale) = bolt.filter(|s| *s > 0.01) {
         let (lx, ly) = body.center();
-        ui.p.push_scale(scale, lx, ly);
-        ui.p.icon(
-            icons::BATTERY_CHARGING_FULL,
-            lx,
-            ly,
-            long * 0.62,
-            1.0,
-            pal.on_surface,
-        );
-        ui.p.pop_transform();
+        // A small bolt lying along the battery, inside it, as light or dark
+        // as what is under it asks.
+        let tall = thick * 1.02 * scale;
+        let points = BOLT.map(|(x, y)| {
+            let (x, y) = ((x - 0.5) * tall * 0.72, (y - 0.5) * tall * 1.25);
+            if standing {
+                (lx + x, ly + y)
+            } else {
+                (lx + y, ly - x)
+            }
+        });
+        // Dark on bright liquid, white on dark; where there is little
+        // liquid, as the text.
+        let light = 0.2126 * (from.r + to.r) + 0.7152 * (from.g + to.g) + 0.0722 * (from.b + to.b);
+        let ink = if fill <= 0.5 {
+            pal.on_surface
+        } else if light > 0.9 {
+            Color::rgba(0.06, 0.06, 0.07, 1.0)
+        } else {
+            Color::rgba(1.0, 1.0, 1.0, 1.0)
+        };
+        ui.p.shape(&points, ink, ink, None);
     }
     let label = if standing {
         Rect::new(area.x, body.bottom() + 2.0, area.w, t.font.small * 1.3)

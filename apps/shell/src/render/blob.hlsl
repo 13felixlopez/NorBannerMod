@@ -17,7 +17,7 @@ cbuffer Scene : register(b0)
     float4 liquid;       // x: liquid glass (0/1), y: bezel (px), z: depth (px), w: blur (px)
     float4 liquidTint;   // x: tint 0-1, y: dark theme (0/1), z: opacity, w: lone lens (0/1)
     float4 behindCover;  // behind uv = pixel * xy + zw
-    float4 liquidHas;    // x: sharp wallpaper, y: picture of what is behind, z: how much the frame tints
+    float4 liquidHas;    // x: sharp wallpaper, y: picture of what is behind, z: how much the frame tints, w: the frame is only its edge (0/1)
     float4 blobs[24];    // x, y, w, h
     float4 blobRadii[24];// radius in x
 };
@@ -149,7 +149,9 @@ float4 liquidGlass(float2 p, float d)
     seen = saturate(lerp(float3(grey, grey, grey), seen, 1.18));
     // A live middle where there is no picture of the windows.
     float live = liquidHas.x * (1.0 - smoothstep(0.5, 1.0, x));
-    float a = lerp(live, 1.0, window);
+    // A clear frame is no glass at all but for its edge.
+    float bare = liquidHas.w * (1.0 - liquidTint.w) * smoothstep(-3.0, 3.0, hole);
+    float a = lerp(live, 1.0, window) * (1.0 - bare);
     float4 result = float4(seen * a, a);
 
     // Tint, only as strong as the words on it need: more where what is
@@ -165,7 +167,9 @@ float4 liquidGlass(float2 p, float d)
     float carries = max(window, liquidTint.w);
     clash *= lerp(liquidHas.z, 1.0, carries);
     // Even the clearest glass keeps its words readable.
-    float tint = saturate(liquidTint.x * 0.6 + max(liquidTint.x, 0.22 * carries) * 2.7 * clash);
+    float words = max(carries, liquidHas.z);
+    float tint = saturate(liquidTint.x * 0.6 * (1.0 - bare)
+        + max(liquidTint.x, 0.22 * words) * 2.7 * clash * lerp(1.0, step(0.5, words), bare));
     float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
     result = float4(ink * tint, tint) + result * (1.0 - tint);
 
@@ -174,11 +178,12 @@ float4 liquidGlass(float2 p, float d)
     float facing = dot(n, normalize(float2(-0.55, -0.83)));
     float edge = saturate(1.0 - abs(-d - 1.1) / 1.3);
     float glint = edge * (0.16 + 0.84 * pow(abs(facing), 2.5) * (facing > 0.0 ? 1.0 : 0.7));
-    float sheen = k4 * (0.05 + 0.2 * facing * facing);
+    glint = max(glint, edge * 0.4 * bare);
+    float sheen = k4 * (0.05 + 0.2 * facing * facing) * (1.0 - bare);
     float shine = saturate(glint * 0.85 + sheen);
     result = float4(shine, shine, shine, shine) + result * (1.0 - shine);
     // The far side of the bevel, a touch darker: thickness.
-    float shade = saturate(1.0 - abs(x - 0.35) / 0.35) * 0.10 * (dark ? 1.0 : 0.6) * step(0.001, k);
+    float shade = saturate(1.0 - abs(x - 0.35) / 0.35) * 0.10 * (dark ? 1.0 : 0.6) * step(0.001, k) * (1.0 - bare);
     return float4(result.rgb * (1.0 - shade), result.a + shade * (1.0 - result.a));
 }
 
@@ -195,7 +200,8 @@ float4 ps(VsOut i) : SV_Target
         if (d < 0.5)
             pane = liquidGlass(p, d);
         float away = saturate(d / max(params.z, 1.0));
-        float cast = params.w * (1.0 - away) * (1.0 - away) * step(0.0, d);
+        float cast = params.w * (1.0 - away) * (1.0 - away) * step(0.0, d)
+            * (1.0 - liquidHas.w * (1.0 - liquidTint.w));
         float4 glassy = pane * inside + float4(shadowColor.rgb * cast, cast) * (1.0 - inside);
         if (neonColor.a > 0.0)
         {

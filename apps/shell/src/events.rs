@@ -65,6 +65,10 @@ pub enum Event {
     /// The mouse moved somewhere on the screen (raw input): time to look
     /// where the pointer is.
     PointerMoved,
+    /// Files dragged from another program are over the dashboard, or left.
+    FilesOver(bool),
+    /// Files were let go on the dashboard.
+    FilesDropped(Vec<std::path::PathBuf>),
     WindowsChanged,
     TaskbarCreated,
     Quit,

@@ -741,6 +741,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "shelf_empty",
+        [
+            "Drop files here to keep them at hand, then drag them anywhere",
+            "Suelta archivos aquí para tenerlos a mano y arrástralos a donde quieras",
+            "Déposez des fichiers ici pour les garder, puis glissez-les où vous voulez",
+            "Solte arquivos aqui para tê-los à mão e arraste-os para onde quiser",
+        ],
+    ),
+    (
+        "shelf_drop",
+        [
+            "Let go to keep it here",
+            "Suéltalo para guardarlo aquí",
+            "Relâchez pour le garder ici",
+            "Solte para guardar aqui",
+        ],
+    ),
+    (
         "folder_empty",
         [
             "Drag apps here from the menu, or right-click an app",

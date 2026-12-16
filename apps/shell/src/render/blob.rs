@@ -82,6 +82,9 @@ pub struct Liquid {
     /// How much the frame around the windows may be tinted for its words
     /// (1), or is bare glass (0).
     pub frame: f32,
+    /// The frame is only its edge: nothing of it blurs, bends or shades
+    /// what is behind.
+    pub clear: bool,
 }
 
 #[repr(C)]
@@ -404,6 +407,7 @@ impl Pipeline {
                 lone,
             ];
             constants.liquid_has[2] = liquid.frame;
+            constants.liquid_has[3] = if liquid.clear { 1.0 } else { 0.0 };
             // The shader tints with the plain colour.
             constants.surface = [c.r, c.g, c.b, 1.0];
             if let Some(picture) = &liquid.wallpaper {

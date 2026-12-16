@@ -34,6 +34,12 @@ pub enum Action {
     LauncherView(crate::modules::launcher::View),
     /// Opens a file (a recent document's shortcut) and closes the launcher.
     OpenPath(std::path::PathBuf),
+    /// Takes a file off the dashboard's shelf (the file itself stays).
+    ShelfRemove(std::path::PathBuf),
+    /// Takes every file off the shelf.
+    ShelfClear,
+    /// Shows the shelf's next files (the wheel gives the direction).
+    ShelfScroll(i32),
     /// Windows' screen snip overlay.
     Screenshot,
     /// Windows' clipboard history, for the window that was in front.

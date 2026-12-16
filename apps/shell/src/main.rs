@@ -23,6 +23,7 @@ mod app;
 mod backdrop;
 mod bluetooth;
 mod desktop;
+mod dragdrop;
 mod events;
 mod exclusive;
 mod flyouts;
@@ -41,6 +42,7 @@ mod popup;
 mod previews;
 mod render;
 mod screen;
+mod shelf;
 mod state;
 mod strings;
 mod tokens;
@@ -145,11 +147,30 @@ fn main() -> Result<()> {
     run()
 }
 
+/// One turn of the shell, from inside the message loop Windows runs while
+/// files are dragged out of the shelf.
+unsafe fn step(shell: *mut ()) {
+    // SAFETY: `run` lends its `App` for the drag's length.
+    let app = unsafe { &mut *shell.cast::<app::App>() };
+    while let Some(event) = events::pop() {
+        app.handle(event);
+    }
+    app.handle(events::Event::PointerMoved);
+    app.keep_polling();
+    if app.wants_frame() {
+        app.render();
+    }
+}
+
 fn run() -> Result<()> {
     // SAFETY: Process-wide setup before any window exists.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        // Drag and drop with other programs.
+        if let Err(error) = windows::Win32::System::Ole::OleInitialize(None) {
+            norbanner_shell::log::line(&format!("drag and drop: {error}"));
+        }
     }
     // One shell per session.
     // SAFETY: The mutex lives until the process exits.
@@ -197,6 +218,13 @@ fn run() -> Result<()> {
         }
         if app.quit {
             break;
+        }
+        if let Some(files) = app.drag_out.take() {
+            let shell: *mut app::App = &mut app;
+            // SAFETY: `app` is only used through `shell` until it returns.
+            unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
+            app.drag_ended();
+            continue;
         }
         app.keep_polling();
         if app.wants_frame() {

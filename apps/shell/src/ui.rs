@@ -62,8 +62,10 @@ pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
     }
     let colour = palette.surface;
     let look = Liquid {
-        // The bar's items sit on their own pane.
-        frame: 0.2,
+        // A centred bar's items sit in the frame itself; a whole one has its
+        // own pane.
+        frame: if config.bar.centered { 1.0 } else { 0.2 },
+        clear: config.theme.glass_frame == "clear",
         ..liquid(config.theme.glass_tint, colour)
     };
     Some((look, colour))
@@ -80,6 +82,7 @@ pub fn liquid(tint: f32, colour: Color) -> Liquid {
         blur: 5.0,
         tint: tint.clamp(0.0, 1.0),
         frame: 1.0,
+        clear: false,
         dark: 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b < 0.5,
     }
 }

@@ -233,6 +233,14 @@ pub struct LaunchDrag {
     pub moving: bool,
 }
 
+/// A file pressed on the dashboard's shelf: moved a little, it is dragged
+/// out of Norbanner.
+#[derive(Clone, Debug)]
+pub struct ShelfDrag {
+    pub path: std::path::PathBuf,
+    pub from: (f32, f32),
+}
+
 /// A pinned app being dragged along the bar to a new place.
 #[derive(Clone, Copy, Debug)]
 pub struct PinDrag {
@@ -317,6 +325,8 @@ pub struct Screen {
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
     pub launch_drag: Option<LaunchDrag>,
+    /// A file pressed on the shelf.
+    pub shelf_drag: Option<ShelfDrag>,
     /// Something is held over the bar or a folder, which lights up.
     pub bar_drop: Option<BarDrop>,
     /// The desktop item held over the bar, and the pointer: it is drawn
@@ -426,6 +436,7 @@ impl Screen {
             hwnd
         };
         let surface = gpu.surface(hwnd, width as u32, height as u32)?;
+        crate::dragdrop::register(hwnd);
         // SAFETY: Shows the window without taking the focus.
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -476,6 +487,7 @@ impl Screen {
             drag: None,
             pin_drag: None,
             launch_drag: None,
+            shelf_drag: None,
             bar_drop: None,
             desk_ghost: None,
             dirty: true,
@@ -1097,6 +1109,20 @@ impl Screen {
         };
         self.layout(&ctx, launcher_state, now);
         self.dirty = false;
+        // Files can be let go anywhere on the open dashboard.
+        let zone = self.placements.dashboard.clip.scale(self.scale);
+        let (left, top) = (self.rect.left, self.rect.top);
+        crate::dragdrop::set_zone(
+            self.hwnd,
+            (self.dashboard.wanted && zone.w > 1.0 && zone.h > 1.0).then(|| {
+                [
+                    left + zone.x as i32,
+                    top + zone.y as i32,
+                    left + zone.right() as i32,
+                    top + zone.bottom() as i32,
+                ]
+            }),
+        );
 
         let fs = self.fullscreen.value(now);
         if self.is_fullscreen && fs >= 0.999 && !self.animating(now) {
@@ -1464,6 +1490,7 @@ fn drawer(ui: &mut Ui, placement: &Placement, f: impl FnOnce(&mut Ui, Rect)) {
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        crate::dragdrop::unregister(self.hwnd);
         // SAFETY: Destroys our own window.
         unsafe {
             let _ = DestroyWindow(self.hwnd);

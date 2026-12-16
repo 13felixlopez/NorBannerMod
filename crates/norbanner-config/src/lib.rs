@@ -167,6 +167,9 @@ section!(
         liquid_glass: bool = false,
         /// How much the glass is coloured, so words on it read: 0 is clear.
         glass_tint: f32 = 0.22,
+        /// The glass around the windows: "soft" (it blurs and bends what is
+        /// behind) or "clear" (only its edge shows).
+        glass_frame: String = "soft".into(),
     }
 );
 

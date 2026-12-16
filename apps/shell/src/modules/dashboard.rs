@@ -7,6 +7,8 @@
 //! │ user · uptime               │  weather  │         │
 //! ├────────┬────────────────────┼───────────┤  media  │
 //! │ clock  │    calendar        │  meters   │         │
+//! ├──────────────────────────────────────────────────┤
+//! │ shelf: files kept at hand                        │
 //! └──────────────────────────────────────────────────┘
 //! ```
 
@@ -207,6 +209,7 @@ struct Layout {
     calendar_w: f32,
     resources_w: f32,
     media_w: f32,
+    shelf_h: f32,
 }
 
 fn layout(ui: &Ctx) -> Layout {
@@ -240,6 +243,7 @@ fn layout(ui: &Ctx) -> Layout {
         calendar_w: cell * 7.0 + t.padding.large * 2.0,
         resources_w: t.font.normal * 10.5 + t.padding.large * 2.0,
         media_w: media,
+        shelf_h: t.font.normal * 4.0,
     }
 }
 
@@ -250,7 +254,7 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
     let gap = t.spacing.medium;
     let left = l.date_w + l.calendar_w + l.resources_w + gap * 2.0;
     let w = left + gap + l.media_w + t.padding.large * 2.0;
-    let h = l.user_h + gap + l.row_h + t.padding.large * 2.0;
+    let h = l.user_h + gap + l.row_h + gap + l.shelf_h + t.padding.large * 2.0;
     (w, h)
 }
 
@@ -322,6 +326,9 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
     let t = *ui.t;
     let l = layout(&ui.ctx());
     let gap = t.spacing.medium;
+    let shelf = Rect::new(area.x, area.bottom() - l.shelf_h, area.w, l.shelf_h);
+    super::shelf::draw(ui, shelf);
+    let area = Rect::new(area.x, area.y, area.w, area.h - l.shelf_h - gap);
     let media_x = area.right() - l.media_w;
     let main_w = media_x - gap - area.x;
     // The weather summary gets a little room for its icon badge and its

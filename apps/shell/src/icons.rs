@@ -16,7 +16,6 @@ pub const SIGNAL_WIFI_0_BAR: char = '\u{f0b0}'; // signal_wifi_0_bar
 pub const LAN: char = '\u{eb2f}'; // lan
 pub const BLUETOOTH: char = '\u{e1a7}'; // bluetooth
 pub const BLUETOOTH_DISABLED: char = '\u{e1a9}'; // bluetooth_disabled
-pub const BATTERY_CHARGING_FULL: char = '\u{e1a3}'; // battery_charging_full
 pub const POWER: char = '\u{e63c}'; // power
 pub const POWER_OFF: char = '\u{e646}'; // power_off
 pub const GRAPHIC_EQ: char = '\u{e1b8}'; // graphic_eq

@@ -59,13 +59,35 @@ fn preview() -> Result<()> {
     };
     state.usage = norbanner_shell::sysinfo::Sampler::default().sample();
     state.icons.start(HWND::default());
+    state.battery = Some(norbanner_shell::system::Battery {
+        percent: 79,
+        charging: true,
+        saver: false,
+    });
+    for name in ["wall.png", "back.png"] {
+        let path = folder.join(name);
+        if let Some(image) = wallpaper::thumbnail(&path, 128) {
+            state.shelf.thumbs.insert(path.clone(), Arc::new(image));
+        }
+        state.shelf.items.push(path);
+    }
+    state.shelf.items.push(r"C:\Windows\notepad.exe".into());
     for dark in [true, false] {
         config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
         config.theme.liquid_glass = true;
+        config.theme.glass_frame = "soft".into();
         let palette = Theme::from_source(source, dark, Variant::Fidelity)
             .palette
             .liquid(dark);
-        for view in ["bar", "bar-whole", "dashboard", "launcher", "session"] {
+        for view in [
+            "bar",
+            "bar-side",
+            "bar-clear",
+            "bar-whole",
+            "dashboard",
+            "launcher",
+            "session",
+        ] {
             // Far from every monitor.
             let rect = RECT {
                 left: -20_000,
@@ -75,6 +97,12 @@ fn preview() -> Result<()> {
             };
             let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
             config.bar.centered = view != "bar-whole";
+            config.theme.glass_frame = if view == "bar-clear" { "clear" } else { "soft" }.into();
+            config.bar.side = if view == "bar-side" {
+                norbanner_config::Side::Left
+            } else {
+                norbanner_config::Side::Bottom
+            };
             let now = Instant::now();
             match view {
                 "dashboard" => screen.dashboard.set(true, 0.0, now),

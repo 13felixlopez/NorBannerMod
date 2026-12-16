@@ -209,6 +209,8 @@ enum Work {
     WallpaperPreview(PathBuf, Option<norbanner_shell::icons::IconImage>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
+    /// A picture of a file on the dashboard's shelf.
+    ShelfThumb(PathBuf, Option<IconImage>),
     /// A wallpaper's picture for the launcher's slider.
     WallThumb(PathBuf, Option<IconImage>),
     /// A wallpaper was set (or not).
@@ -1007,6 +1009,8 @@ pub struct App {
     wallpaper_source: Option<u32>,
     /// Rejects wallpaper results from an older file change.
     wallpaper_generation: u64,
+    /// Files to drag out of the shelf, once this event is handled.
+    pub drag_out: Option<Vec<PathBuf>>,
     state: SystemState,
     launcher: LauncherState,
     session: SessionState,
@@ -1212,7 +1216,11 @@ impl App {
             theme: Theme::default(),
             wallpaper_source: None,
             wallpaper_generation: 0,
-            state: SystemState::default(),
+            drag_out: None,
+            state: SystemState {
+                shelf: crate::shelf::Shelf::load(),
+                ..Default::default()
+            },
             launcher: LauncherState::default(),
             session: SessionState::default(),
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
@@ -1326,6 +1334,7 @@ impl App {
         // Notes live apart from their widgets; widgets' text joins them.
         app.state.notes = crate::notes::Notes::load();
         app.adopt_notes();
+        app.request_shelf_thumbs();
         app.resume_update();
         // Wallpaper Engine, if it already runs, has the desktop's wallpaper.
         let engine = norbanner_shell::wallpaper::engine_folder();
@@ -2559,6 +2568,66 @@ impl App {
             screen.bar_drop = lit;
             screen.dirty = true;
         }
+    }
+
+    /// A file pressed on the shelf and moved a little: the main loop hands
+    /// it to Windows' drag and drop.
+    fn drag_from_shelf(&mut self, i: usize, lx: f32, ly: f32) {
+        let screen = &mut self.screens[i];
+        let moved = screen.shelf_drag.as_ref().is_some_and(|d| {
+            let (dx, dy) = (lx - d.from.0, ly - d.from.1);
+            dx * dx + dy * dy > 36.0
+        });
+        if !moved {
+            return;
+        }
+        // Not a click any more, and the window must let the pointer through
+        // to whatever is under it.
+        screen.pressed = None;
+        let Some(drag) = screen.shelf_drag.take() else {
+            return;
+        };
+        if drag.path.exists() {
+            self.drag_out = Some(vec![drag.path]);
+        } else {
+            // Deleted or moved since: nothing to take out.
+            self.perform(Action::ShelfRemove(drag.path));
+        }
+    }
+
+    /// The files dragged out were let go somewhere (or the drag was given
+    /// up).
+    pub fn drag_ended(&mut self) {
+        self.state.shelf.receiving = false;
+        self.poll_pointer();
+        self.mark_all_dirty();
+    }
+
+    /// Reads the shelf's pictures that are not there yet, on a worker.
+    fn request_shelf_thumbs(&mut self) {
+        let shelf = &self.state.shelf;
+        let wanted: Vec<PathBuf> = shelf
+            .items
+            .iter()
+            .filter(|p| crate::shelf::is_picture(p) && !shelf.thumbs.contains_key(*p))
+            .cloned()
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("shelf-thumbs".into())
+            .spawn(move || {
+                // SAFETY: COM for this worker thread only.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                for path in wanted {
+                    let image = norbanner_shell::wallpaper::thumbnail(&path, 128);
+                    let _ = tx.send(Work::ShelfThumb(path, image));
+                    wake(control);
+                }
+            });
     }
 
     /// Lets desktop items go on the bar: pinned, or put in the folder.
@@ -3922,6 +3991,22 @@ impl App {
                     .collect();
                 open_uri(&format!("https://www.google.com/search?q={encoded}"));
             }
+            Action::ShelfRemove(path) => {
+                self.state.shelf.remove(&path);
+                self.state.shelf.save();
+                self.mark_all_dirty();
+            }
+            Action::ShelfClear => {
+                self.state.shelf.clear();
+                self.state.shelf.save();
+                self.mark_all_dirty();
+            }
+            Action::ShelfScroll(step) => {
+                let shelf = &mut self.state.shelf;
+                let last = shelf.items.len().saturating_sub(1);
+                shelf.first = shelf.first.saturating_add_signed(step as isize).min(last);
+                self.mark_all_dirty();
+            }
             Action::OpenPath(path) => {
                 self.close_keyboard_drawers();
                 if let Err(error) = shell_launcher::open(&path.display().to_string()) {
@@ -4808,6 +4893,7 @@ impl App {
                     }
                     self.drag_pin(i, lx, ly);
                     self.drag_to_bar(i, lx, ly);
+                    self.drag_from_shelf(i, lx, ly);
                     self.pointer_moved(i, Some((lx, ly)));
                 }
             }
@@ -4841,6 +4927,18 @@ impl App {
                         from: (lx, ly),
                         moving: false,
                     });
+                // A file on the shelf may be dragged out of Norbanner.
+                screen.shelf_drag = match hit.as_ref().map(|h| &h.kind) {
+                    Some(HitKind::Click(Action::OpenPath(path)))
+                        if screen.dashboard.wanted && self.state.shelf.items.contains(path) =>
+                    {
+                        Some(crate::screen::ShelfDrag {
+                            path: path.clone(),
+                            from: (lx, ly),
+                        })
+                    }
+                    _ => None,
+                };
                 // An app in the launcher may be dragged onto the bar.
                 screen.launch_drag = match hit.as_ref().map(|h| &h.kind) {
                     Some(HitKind::Click(Action::LauncherRun(index))) => self
@@ -4890,6 +4988,7 @@ impl App {
                 let (lx, ly) = self.screens[i].to_logical(x, y);
                 let screen = &mut self.screens[i];
                 screen.drag = None;
+                screen.shelf_drag = None;
                 let pressed = screen.pressed.take();
                 screen.dirty = true;
                 screen.bar_drop = None;
@@ -4973,6 +5072,7 @@ impl App {
                     Some(Action::StepDesktop(_)) => self.perform(Action::StepDesktop(-step)),
                     Some(Action::CalendarMonth(_)) => self.perform(Action::CalendarMonth(-step)),
                     Some(Action::LyricsOffset(_)) => self.perform(Action::LyricsOffset(step)),
+                    Some(Action::ShelfScroll(_)) => self.perform(Action::ShelfScroll(-step)),
                     Some(Action::LauncherListScroll(_)) => {
                         self.perform(Action::LauncherListScroll(-step));
                     }
@@ -5050,6 +5150,16 @@ impl App {
                     ));
                 }
                 self.reserve_space();
+                self.mark_all_dirty();
+            }
+            Event::FilesOver(over) => {
+                self.state.shelf.receiving = over;
+                self.mark_all_dirty();
+            }
+            Event::FilesDropped(paths) => {
+                self.state.shelf.add(paths);
+                self.state.shelf.save();
+                self.request_shelf_thumbs();
                 self.mark_all_dirty();
             }
             Event::PointerMoved => {
@@ -5575,6 +5685,14 @@ impl App {
                     self.mark_all_dirty();
                 }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
+                Work::ShelfThumb(path, image) => {
+                    if let Some(image) = image
+                        && self.state.shelf.items.contains(&path)
+                    {
+                        self.state.shelf.thumbs.insert(path, Arc::new(image));
+                        self.mark_all_dirty();
+                    }
+                }
                 Work::WallThumb(path, image) => {
                     self.launcher.thumbs.insert(path, image.map(Arc::new));
                     self.mark_all_dirty();
