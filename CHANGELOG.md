@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- **Desktop icon sizes**: Settings → Panels → Desktop offers small, medium, large and custom sizes (16–64 px). Icon cells, spacing and labels scale together; changes apply live and are saved in `shell.json`.
+
+### Español
+
+- **Tamaño de los iconos del escritorio**: Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
+
 ## [0.1.88]
 
 ### English
@@ -13,7 +23,6 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **The dashboard is one view again, and more compact**: the user header, clock, month, CPU/memory/disk meters, weather and the playing song are shown together again, without the category tabs. The weather summary opens the full forecast with a click. The large workspaces strip at the bottom of the panel is gone (the desktops stay in the bar), and the rest of the panel is tighter.
 - **The bar's position controls are visible again**: Settings → Bar's first card (persistent, side, centered) was being squeezed to a thin line by the page layout, so it could not be seen or used; it now keeps its height.
 - **Desktop boxes do more**: category boxes cap at the screen height and scroll their rows with the wheel (rows out of view are neither drawn nor clickable); drag a box's bottom-right corner to set its columns and rows. Each box's own menu can lock it (no dragging), make it roll up to its title until hovered, or pick its surface: glass, liquid, frosted, dark, solid or none. The surface follows the widgets' background styles.
-- **Desktop icon sizes**: Settings → Panels → Desktop offers small, medium, large and custom sizes (16–64 px). Icon cells, spacing and labels scale together; changes apply live and are saved in `shell.json`.
 - **Glass that matches the screen**: Settings → Panels → Desktop has a new "Sample the screen for colours" option. Norbanner samples the screen for the glass and theme colours and refreshes it every 10 seconds, so it matches wallpaper programs such as Wallpaper Engine; the lens refracts the full-size capture. Sampling pauses while an app is full screen, including borderless full screen, and the layers hidden for a capture are always shown again.
 - **Font pickers with a live preview**: Settings → Appearance → Fonts lists every installed family in a dropdown, with a preview of the chosen font. A text field remains as the fallback when the list cannot be read.
 - **A redesigned Settings window**: a softer glass look, a clearer sidebar and header, quick-action buttons (dark/light, neon, transparency, maximum performance) and a **Ctrl+K search** that jumps straight to any setting.
@@ -25,7 +34,6 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **El panel vuelve a ser una sola vista, y más compacto**: la cabecera del usuario, el reloj, el mes, los medidores de CPU, memoria y disco, el tiempo y la canción que suena se muestran otra vez juntos, sin las pestañas de categorías. El resumen del tiempo abre el pronóstico completo con un clic. La barra grande de espacios que había abajo del panel ya no está (los espacios siguen en la barra) y el resto del panel es más ajustado.
 - **Los controles de posición de la barra vuelven a verse**: la primera tarjeta de Configuración → Barra (fija, lado, centrada) se comprimía hasta una línea fina por el diseño de la página, así que no se podía ver ni usar; ahora conserva su altura.
 - **Las cajas del escritorio hacen más**: las cajas de categorías se cortan a la altura de la pantalla y desplazan sus filas con la rueda (las filas fuera de vista no se dibujan ni se pueden pulsar); arrastra la esquina inferior derecha de una caja para fijar sus columnas y filas. El menú de cada caja permite bloquearla (sin arrastrarla), hacer que se enrolle hasta su título hasta que el puntero esté encima o elegir su superficie: cristal, líquido, esmerilado, oscuro, sólido o ninguna. La superficie sigue el estilo de fondo de los widgets.
-- **Tamaño de los iconos del escritorio**: Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
 - **Un cristal que coincide con la pantalla**: Configuración → Paneles → Escritorio tiene una opción nueva, "Muestrear la pantalla para los colores". Norbanner toma la pantalla para el cristal y los colores del tema y los refresca cada 10 segundos, así coincide con programas de fondo como Wallpaper Engine; la lente refracta la captura completa. El muestreo se pausa mientras una app está a pantalla completa, incluidas las que no tienen bordes, y las capas que se ocultan para capturar siempre se vuelven a mostrar.
 - **Selector de fuentes con vista previa**: Configuración → Apariencia → Fuentes lista todas las familias instaladas en un desplegable, con una vista previa de la fuente elegida. Un campo de texto queda como respaldo cuando la lista no se puede leer.
 - **Ajustes renovado**: un aspecto más suave, barra lateral y cabecera más claras, botones de acciones rápidas (oscuro/claro, neón, transparencia, rendimiento máximo) y una **búsqueda con Ctrl+K** que lleva directamente a cualquier ajuste.

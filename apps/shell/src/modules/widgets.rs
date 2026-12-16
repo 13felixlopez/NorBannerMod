@@ -45,6 +45,24 @@ pub fn icon_scale(size: u32) -> f32 {
     size as f32 / 46.0
 }
 
+/// Keep text legible when the icon itself is very small.
+#[must_use]
+pub fn icon_label_font_size(size: u32) -> f32 {
+    (12.0 * icon_scale(size)).max(9.0)
+}
+
+/// Keep category headings and their controls usable at the smallest icon size.
+#[must_use]
+pub fn category_scale(size: u32) -> f32 {
+    icon_scale(size).max(0.75)
+}
+
+/// Keep category controls at least as large as their existing medium-size hit areas.
+#[must_use]
+pub fn category_hit_scale(size: u32) -> f32 {
+    icon_scale(size).max(1.0)
+}
+
 /// Desktop icon cell size at the selected icon size.
 #[must_use]
 pub fn icon_cell(size: u32) -> (f32, f32) {
@@ -264,7 +282,7 @@ pub fn draw(
             let target = extras.drop_fence == Some(fence.key);
             let f = extras.drop_fade;
             let (glow, fill) = if target { (0.65, 0.16) } else { (0.22, 0.04) };
-            let scale = icon_scale(ui.config.desktop.icon_size_px());
+            let scale = category_scale(ui.config.desktop.icon_size_px());
             ui.p.glow(
                 fence.rect,
                 18.0 * scale,
@@ -440,7 +458,8 @@ fn wallpaper(ui: &mut Ui, bounds: Rect) {
 fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Palette, bool)) {
     let p = *ui.pal;
     let r = fence.rect;
-    let scale = icon_scale(ui.config.desktop.icon_size_px());
+    let scale = category_scale(ui.config.desktop.icon_size_px());
+    let hit_scale = category_hit_scale(ui.config.desktop.icon_size_px());
     let radius = 18.0 * scale;
     match fence.background.as_str() {
         "none" => {}
@@ -538,10 +557,10 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
     // that moves the box.
     let arrow = (head.right() - 8.0 * scale, head.y + head.h / 2.0);
     let hovered = ui.hovered(Rect::new(
-        r.right() - 30.0 * scale,
+        r.right() - 30.0 * hit_scale,
         r.y,
-        30.0 * scale,
-        34.0 * scale,
+        30.0 * hit_scale,
+        34.0 * hit_scale,
     ));
     let turn = if fence.collapsed { 180.0 } else { 0.0 };
     ui.p.rotated(turn, arrow.0, arrow.1, |painter| {
@@ -769,7 +788,10 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
         r.w - 4.0 * scale,
         r.bottom() - image_rect.bottom() - 4.0 * scale,
     );
-    let style = TextStyle::new(12.0 * scale).weight(500.0).center().wrap();
+    let style = TextStyle::new(icon_label_font_size(ui.config.desktop.icon_size_px()))
+        .weight(500.0)
+        .center()
+        .wrap();
     // A soft shadow keeps names readable on any wallpaper.
     let shadow = Color::rgba(0.0, 0.0, 0.0, 0.75);
     ui.p.text(
@@ -4491,6 +4513,17 @@ mod tests {
     }
 
     #[test]
+    fn icon_labels_keep_a_legible_minimum_size() {
+        assert_eq!(icon_label_font_size(16), 9.0);
+    }
+
+    #[test]
+    fn category_controls_keep_their_minimum_size() {
+        assert_eq!(category_scale(16), 0.75);
+        assert_eq!(category_hit_scale(16), 1.0);
+    }
+
+    #[test]
     fn widgets_find_room_beside_each_other() {
         let bounds = Rect::new(0.0, 0.0, 1000.0, 600.0);
         let other = Rect::new(100.0, 100.0, 300.0, 150.0);
@@ -4582,6 +4615,24 @@ mod tests {
         let blocked = blocked_cells((0.0, 0.0), 3, 1, &[widget], cell);
 
         assert_eq!(blocked, [false, true, false]);
+    }
+
+    #[test]
+    fn scaled_icon_cells_place_items_clear_of_widgets() {
+        for size in [16, 32, 46, 64] {
+            let cell = icon_cell(size);
+            let widget = Rect::new(cell.0, 0.0, cell.0, cell.1);
+            let blocked = blocked_cells((0.0, 0.0), 3, 1, &[widget], cell);
+            let placed = place_icons(3, 1, &blocked, &[Some((1, 0)), None]);
+
+            assert!(
+                placed
+                    .iter()
+                    .all(|cell| cell.is_some_and(|cell| cell != (1, 0))),
+                "icon size {size}"
+            );
+            assert_ne!(placed[0], placed[1], "icon size {size}");
+        }
     }
 
     #[test]

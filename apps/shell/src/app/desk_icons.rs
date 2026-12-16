@@ -121,10 +121,11 @@ impl App {
         let work = self.icon_area(desk);
         let size = self.config.desktop.icon_size_px();
         let scale = widgets::icon_scale(size);
+        let category_scale = widgets::category_scale(size);
         let cell = widgets::icon_cell(size);
-        let fence_head = FENCE_HEAD * scale;
-        let fence_pad = FENCE_PAD * scale;
-        let fence_gap = FENCE_GAP * scale;
+        let fence_head = FENCE_HEAD * category_scale;
+        let fence_pad = FENCE_PAD * category_scale;
+        let fence_gap = FENCE_GAP * category_scale;
         let (bounds, safe) = self.widget_space(desk);
         let mut taken: Vec<Rect> = self
             .config
@@ -173,7 +174,9 @@ impl App {
                     }) as u32
                 };
                 let rows = n.div_ceil(cols as usize) as u32;
-                let w = (cols as f32 * cell.0 + fence_pad * 2.0).max(150.0 * scale);
+                let w = (cols as f32 * cell.0 + fence_pad * 2.0)
+                    .max(150.0 * scale)
+                    .max(120.0);
                 // A box that auto-hides rolls up unless the pointer is over
                 // it (its place in the last frame decides that).
                 let hovered = desk.pointer.is_some_and(|(px, py)| {
@@ -311,7 +314,9 @@ impl App {
     /// A press on a box's title: gets ready to move it (or, on its arrow,
     /// folds it).
     pub(super) fn press_fence(&mut self, i: usize, at: (f32, f32)) -> bool {
-        let scale = widgets::icon_scale(self.config.desktop.icon_size_px());
+        let size = self.config.desktop.icon_size_px();
+        let scale = widgets::category_scale(size);
+        let hit_scale = widgets::category_hit_scale(size);
         let fence_head = FENCE_HEAD * scale;
         let Some((key, rect)) = self.desks[i]
             .fences
@@ -319,15 +324,17 @@ impl App {
             .find(|(_, r)| {
                 r.contains(at.0, at.1)
                     && (at.1 < r.y + fence_head
-                        || (at.0 > r.right() - 22.0 * scale && at.1 > r.bottom() - 22.0 * scale))
+                        || (at.0 > r.right() - 22.0 * hit_scale
+                            && at.1 > r.bottom() - 22.0 * hit_scale))
             })
             .cloned()
         else {
             return false;
         };
         // The corner sizes it; the arrow of the title folds it.
-        let resize = at.0 > rect.right() - 22.0 * scale && at.1 > rect.bottom() - 22.0 * scale;
-        if !resize && at.1 < rect.y + fence_head && at.0 > rect.right() - 30.0 * scale {
+        let resize =
+            at.0 > rect.right() - 22.0 * hit_scale && at.1 > rect.bottom() - 22.0 * hit_scale;
+        if !resize && at.1 < rect.y + fence_head && at.0 > rect.right() - 30.0 * hit_scale {
             self.edit_fence(&key, |f| f.collapsed = !f.collapsed);
             return true;
         }
@@ -343,7 +350,8 @@ impl App {
             return true;
         }
         // The bottom-right corner sizes it.
-        let resize = at.0 > rect.right() - 22.0 * scale && at.1 > rect.bottom() - 22.0 * scale;
+        let resize =
+            at.0 > rect.right() - 22.0 * hit_scale && at.1 > rect.bottom() - 22.0 * hit_scale;
         self.desk_fence_drag = Some(FenceDrag {
             key,
             layer: i,
@@ -458,15 +466,9 @@ impl App {
             .iter()
             .map(|b| !b)
             .collect();
-        let cell_of = |r: &Rect| {
-            (
-                ((r.x - work.x) / cell.0).round().max(0.0) as i64,
-                ((r.y - work.y) / cell.1).round().max(0.0) as i64,
-            )
-        };
         let icons = &self.desks[i].icons;
         for (id, r) in icons {
-            let (c, row) = cell_of(r);
+            let (c, row) = cell_of_rect(work, cell, r);
             if !drag.ids.contains(id) && c < i64::from(cols) && row < i64::from(rows) {
                 free[(c as u32 * rows + row as u32) as usize] = false;
             }
@@ -478,17 +480,14 @@ impl App {
         let anchor = icons
             .iter()
             .find(|(id, _)| *id == drag.anchor)
-            .map(|(_, r)| cell_of(r));
+            .map(|(_, r)| cell_of_rect(work, cell, r));
         let mut targets = Vec::new();
         if let Some(anchor) = anchor {
-            let at = (
-                (((pointer.0 - work.x) / cell.0).floor() as i64).clamp(0, i64::from(cols) - 1),
-                (((pointer.1 - work.y) / cell.1).floor() as i64).clamp(0, i64::from(rows) - 1),
-            );
+            let at = cell_at_point(work, cell, pointer, cols, rows);
             let delta = (at.0 - anchor.0, at.1 - anchor.1);
             for (id, r) in icons {
                 if drag.ids.contains(id) {
-                    let (c, row) = cell_of(r);
+                    let (c, row) = cell_of_rect(work, cell, r);
                     let c = (c + delta.0).clamp(0, i64::from(cols) - 1) as u32;
                     let row = (row + delta.1).clamp(0, i64::from(rows) - 1) as u32;
                     targets.push(cell_rect(work, cell, c, row));
@@ -704,24 +703,15 @@ impl App {
         let cell = widgets::icon_cell(self.config.desktop.icon_size_px());
         let cols = (work.w / cell.0).floor().max(1.0) as u32;
         let rows = (work.h / cell.1).floor().max(1.0) as u32;
-        let cell_of = |r: &Rect| {
-            (
-                ((r.x - work.x) / cell.0).round().max(0.0) as i64,
-                ((r.y - work.y) / cell.1).round().max(0.0) as i64,
-            )
-        };
         let current: Vec<(String, Rect)> = self.desks[i].icons.clone();
         let Some(anchor) = current
             .iter()
             .find(|(id, _)| *id == drag.anchor)
-            .map(|(_, r)| cell_of(r))
+            .map(|(_, r)| cell_of_rect(work, cell, r))
         else {
             return;
         };
-        let target = (
-            (((at.0 - work.x) / cell.0).floor() as i64).clamp(0, i64::from(cols) - 1),
-            (((at.1 - work.y) / cell.1).floor() as i64).clamp(0, i64::from(rows) - 1),
-        );
+        let target = cell_at_point(work, cell, at, cols, rows);
         let delta = (target.0 - anchor.0, target.1 - anchor.1);
         // What stays put holds its cell; widgets hold theirs.
         let mut free: Vec<bool> = self
@@ -732,7 +722,7 @@ impl App {
         let index = |c: i64, r: i64| (c as u32 * rows + r as u32) as usize;
         for (id, r) in &current {
             if !drag.ids.contains(id) {
-                let (c, r) = cell_of(r);
+                let (c, r) = cell_of_rect(work, cell, r);
                 if c < i64::from(cols) && r < i64::from(rows) {
                     free[index(c, r)] = false;
                 }
@@ -741,11 +731,11 @@ impl App {
         let mut moving: Vec<(String, (i64, i64))> = current
             .iter()
             .filter(|(id, _)| drag.ids.contains(id))
-            .map(|(id, r)| (id.clone(), cell_of(r)))
+            .map(|(id, r)| (id.clone(), cell_of_rect(work, cell, r)))
             .collect();
         moving.sort_by_key(|(_, (c, r))| (*c, *r));
         for (id, r) in &current {
-            let (c, row) = cell_of(r);
+            let (c, row) = cell_of_rect(work, cell, r);
             self.config
                 .desktop
                 .icon_cells
@@ -954,6 +944,26 @@ fn cell_rect(work: Rect, cell: (f32, f32), c: u32, r: u32) -> Rect {
     )
 }
 
+fn cell_of_rect(work: Rect, cell: (f32, f32), rect: &Rect) -> (i64, i64) {
+    (
+        ((rect.x - work.x) / cell.0).round().max(0.0) as i64,
+        ((rect.y - work.y) / cell.1).round().max(0.0) as i64,
+    )
+}
+
+fn cell_at_point(
+    work: Rect,
+    cell: (f32, f32),
+    point: (f32, f32),
+    cols: u32,
+    rows: u32,
+) -> (i64, i64) {
+    (
+        (((point.0 - work.x) / cell.0).floor() as i64).clamp(0, i64::from(cols) - 1),
+        (((point.1 - work.y) / cell.1).floor() as i64).clamp(0, i64::from(rows) - 1),
+    )
+}
+
 fn band_rect(a: (f32, f32), b: (f32, f32)) -> Rect {
     Rect::new(
         a.0.min(b.0),
@@ -961,4 +971,29 @@ fn band_rect(a: (f32, f32), b: (f32, f32)) -> Rect {
         (a.0 - b.0).abs(),
         (a.1 - b.1).abs(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_target_uses_the_selected_icon_cell_size() {
+        let work = Rect::new(100.0, 50.0, 1200.0, 800.0);
+        for size in [16, 32, 46, 64] {
+            let cell = widgets::icon_cell(size);
+            let point = (work.x + cell.0 * 1.5, work.y + cell.1 * 2.5);
+
+            assert_eq!(cell_at_point(work, cell, point, 4, 4), (1, 2));
+        }
+    }
+
+    #[test]
+    fn drag_target_clamps_to_the_grid_edges() {
+        let work = Rect::new(100.0, 50.0, 500.0, 400.0);
+        let cell = widgets::icon_cell(32);
+
+        assert_eq!(cell_at_point(work, cell, (0.0, 0.0), 4, 4), (0, 0));
+        assert_eq!(cell_at_point(work, cell, (900.0, 900.0), 4, 4), (3, 3));
+    }
 }

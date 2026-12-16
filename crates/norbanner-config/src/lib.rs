@@ -1147,11 +1147,16 @@ mod tests {
 
     #[test]
     fn desktop_icon_presets_resolve_to_their_sizes() {
-        let mut desktop = Desktop::default();
-        desktop.icon_size = "small".into();
-        assert_eq!(desktop.icon_size_px(), 32);
-        desktop.icon_size = "large".into();
-        assert_eq!(desktop.icon_size_px(), 64);
+        let small = Desktop {
+            icon_size: "small".into(),
+            ..Desktop::default()
+        };
+        assert_eq!(small.icon_size_px(), 32);
+        let large = Desktop {
+            icon_size: "large".into(),
+            ..Desktop::default()
+        };
+        assert_eq!(large.icon_size_px(), 64);
     }
 
     #[test]
