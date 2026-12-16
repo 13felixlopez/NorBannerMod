@@ -3,6 +3,7 @@
 //! everything the user can do.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -35,7 +36,7 @@ use windows::{
         Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
         System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx},
             DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
@@ -195,6 +196,16 @@ enum Work {
         Vec<norbanner_shell::desktop_items::DesktopItem>,
         Vec<(String, i32, i32)>,
     ),
+}
+
+/// What the volume mixer's worker does, off the UI thread.
+enum MixerJob {
+    /// Look again at the apps playing and the sound devices.
+    Refresh,
+    /// Set an app's level (above zero also unmutes it).
+    SetLevel(String, f32),
+    /// Mute or unmute an app.
+    SetMute(String, bool),
 }
 
 unsafe extern "system" fn control_proc(
@@ -1002,6 +1013,8 @@ pub struct App {
     /// is still on its way.
     mixer_asked: Option<Instant>,
     mixer_pending: bool,
+    /// Asks the mixer's worker to look again, or to change an app's level.
+    mixer_tx: Option<Sender<MixerJob>>,
     /// The mixer's microphone test, while it runs.
     mic_test: Option<norbanner_shell::audio_devices::MicTest>,
     /// The session action waiting for the Game Over to end.
@@ -1158,6 +1171,7 @@ impl App {
             seen_counter: 0,
             mixer_asked: None,
             mixer_pending: false,
+            mixer_tx: None,
             mic_test: None,
             after_overlay: None,
             wifi_scanned: None,
@@ -1326,6 +1340,63 @@ impl App {
             });
         if spawned.is_ok() {
             self.brightness_tx = Some(btx);
+        }
+        // The volume mixer: one worker owns its audio sessions, so a drag
+        // never waits on COM in the UI thread nor starts a thread per look.
+        let (mtx, mrx) = mpsc::channel::<MixerJob>();
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let spawned = thread::Builder::new().name("mixer".into()).spawn(move || {
+            // SAFETY: COM for this worker thread only.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            let mut mixer = norbanner_shell::mixer::MixerControl::new();
+            while let Ok(first) = mrx.recv() {
+                // Everything already waiting goes in the same batch. A drag
+                // can send many levels; only the last one matters.
+                let mut batch = vec![first];
+                while let Ok(next) = mrx.try_recv() {
+                    batch.push(next);
+                }
+                let mut levels: HashMap<String, f32> = HashMap::new();
+                let mut mutes: HashMap<String, bool> = HashMap::new();
+                let mut refresh = false;
+                for job in batch {
+                    match job {
+                        MixerJob::Refresh => refresh = true,
+                        MixerJob::SetLevel(path, level) => {
+                            levels.insert(path, level);
+                        }
+                        MixerJob::SetMute(path, muted) => {
+                            mutes.insert(path, muted);
+                        }
+                    }
+                }
+                // Levels first: setting one above zero unmutes it, then the
+                // newest explicit mute (if any) has the last word.
+                for (path, level) in &levels {
+                    mixer.set_level(path, *level);
+                }
+                for (path, muted) in &mutes {
+                    mixer.set_mute(path, *muted);
+                }
+                if refresh {
+                    use norbanner_shell::audio_devices::{Flow, list};
+                    let _ = tx.send(Work::Mixer(mixer.apps()));
+                    let _ = tx.send(Work::AudioDevices(list(Flow::Output), list(Flow::Input)));
+                    // SAFETY: Posting to a possibly destroyed window is harmless.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(HWND(control as *mut _)),
+                            WM_WORKER,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
+        });
+        if spawned.is_ok() {
+            self.mixer_tx = Some(mtx);
         }
     }
 
@@ -1807,44 +1878,62 @@ impl App {
         });
     }
 
-    /// Asks for the mixer's apps off the UI thread: every second and a half
-    /// while the volume slider shows, every six seconds otherwise (so they
-    /// are ready when it opens).
+    /// Asks for the mixer's apps off the UI thread: every second while the
+    /// mixer is open, every two and a half while its slider shows, and every
+    /// six seconds otherwise (so the list is ready when it opens).
     fn mixer_tick(&mut self) {
         if !self.config.osd.enabled || !self.config.osd.enable_mixer || self.mixer_pending {
             return;
         }
         let now = Instant::now();
+        let open = self.screens.iter().any(|s| s.mixer.wanted);
         let shown = self.screens.iter().any(|s| s.osd.wanted);
-        let every = Duration::from_millis(if shown { 1500 } else { 6000 });
+        let every = Duration::from_millis(if open {
+            1000
+        } else if shown {
+            2500
+        } else {
+            6000
+        });
         if self
             .mixer_asked
             .is_some_and(|asked| now.duration_since(asked) < every)
         {
             return;
         }
+        self.request_mixer_refresh(now);
+    }
+
+    /// Sends one refresh of the mixer's apps and sound devices. The worker
+    /// coalesces it with whatever else is already waiting.
+    fn request_mixer_refresh(&mut self, now: Instant) {
+        if !self.config.osd.enabled || !self.config.osd.enable_mixer {
+            return;
+        }
+        let Some(tx) = &self.mixer_tx else {
+            return;
+        };
         self.mixer_asked = Some(now);
         self.mixer_pending = true;
-        let tx = self.work_tx.clone();
-        let control = self.control.0 as isize;
-        let _ = thread::Builder::new().name("mixer".into()).spawn(move || {
-            // SAFETY: COM for this worker thread only.
-            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let _ = tx.send(Work::Mixer(norbanner_shell::mixer::apps()));
-            {
-                use norbanner_shell::audio_devices::{Flow, list};
-                let _ = tx.send(Work::AudioDevices(list(Flow::Output), list(Flow::Input)));
+        let _ = tx.send(MixerJob::Refresh);
+    }
+
+    /// Sends an app's level or mute change to the mixer's worker, without
+    /// waiting for COM in the UI thread.
+    fn mixer_job(&self, job: MixerJob) {
+        if let Some(tx) = &self.mixer_tx {
+            let _ = tx.send(job);
+        }
+    }
+
+    /// Marks the screens that show the mixer (or its volume slider) for
+    /// redrawing. A change in the apps' list does not touch the other screens.
+    fn mark_mixer_dirty(&mut self) {
+        for screen in &mut self.screens {
+            if screen.mixer.wanted || screen.osd.wanted {
+                screen.dirty = true;
             }
-            // SAFETY: As in `start_workers`.
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    Some(HWND(control as *mut _)),
-                    WM_WORKER,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
-            }
-        });
+        }
     }
 
     /// Takes pictures of `windows` for the windows panel, off the UI thread.
@@ -3497,15 +3586,18 @@ impl App {
             }
             Action::AppVolumeStep(id, delta) => {
                 let step = self.config.services.audio_increment;
-                if let Some(app) = self.state.mixer.iter_mut().find(|a| a.id == id) {
+                let job = self.state.mixer.iter_mut().find(|a| a.id == id).map(|app| {
                     app.level = (app.level + delta as f32 * step).clamp(0.0, 1.0);
                     if app.level > 0.0 {
                         app.muted = false;
                     }
-                    norbanner_shell::mixer::set_level(&app.path, app.level);
+                    MixerJob::SetLevel(app.path.clone(), app.level)
+                });
+                if let Some(job) = job {
+                    self.mixer_job(job);
                 }
                 self.show_osd();
-                self.mark_all_dirty();
+                self.mark_mixer_dirty();
             }
             Action::SetAudioDevice(id) => {
                 if norbanner_shell::audio_devices::set_default(&id) {
@@ -3531,8 +3623,9 @@ impl App {
                 }
                 // Fresh lists and levels for the new device.
                 self.mixer_asked = None;
+                self.request_mixer_refresh(Instant::now());
                 self.show_osd();
-                self.mark_all_dirty();
+                self.mark_mixer_dirty();
             }
             Action::ToggleMicTest => {
                 self.mic_test = match self.mic_test.take() {
@@ -3541,19 +3634,23 @@ impl App {
                 };
                 self.state.mic_level = self.mic_test.as_ref().map(|_| 0.0);
                 self.show_osd();
-                self.mark_all_dirty();
+                self.mark_mixer_dirty();
             }
             Action::OpenSpatialSound => {
                 open_uri("ms-settings:sound-defaultoutputproperties");
             }
             Action::MixerMute(id) => {
-                if let Some(app) = self.state.mixer.iter_mut().find(|a| a.id == id)
-                    && let Some(muted) = norbanner_shell::mixer::toggle_mute(&app.path)
-                {
-                    app.muted = muted;
+                let job = self.state.mixer.iter_mut().find(|a| a.id == id).map(|app| {
+                    // The UI follows the click at once; the worker applies
+                    // it and the next look corrects it if Windows refused.
+                    app.muted = !app.muted;
+                    MixerJob::SetMute(app.path.clone(), app.muted)
+                });
+                if let Some(job) = job {
+                    self.mixer_job(job);
                 }
                 self.show_osd();
-                self.mark_all_dirty();
+                self.mark_mixer_dirty();
             }
             Action::ToggleWifi => self.toggle_wifi(),
             Action::WifiRefresh => {
@@ -3712,14 +3809,20 @@ impl App {
             }
             Action::ToggleMixer => {
                 let (scale, now) = (self.config.appearance.anim(), Instant::now());
+                let mut opened = false;
                 if let Some(i) = self.pointer_screen() {
                     let screen = &mut self.screens[i];
                     let open = !screen.mixer.wanted;
                     screen.mixer.set(open, scale, now);
                     screen.dirty = true;
+                    opened = open;
                 }
-                // Fresh levels as it opens.
+                // Fresh levels as it opens; its worker rebuilds the session
+                // cache when the default sound device has changed.
                 self.mixer_asked = None;
+                if opened {
+                    self.request_mixer_refresh(Instant::now());
+                }
             }
             Action::OpenSettings => {
                 self.close_keyboard_drawers();
@@ -3978,14 +4081,19 @@ impl App {
                 }
             }
             Slider::App(id) => {
-                if let Some(app) = self.state.mixer.iter_mut().find(|a| a.id == id) {
+                let job = self.state.mixer.iter_mut().find(|a| a.id == id).map(|app| {
                     app.level = value;
                     if value > 0.0 {
                         app.muted = false;
                     }
-                    norbanner_shell::mixer::set_level(&app.path, value);
+                    MixerJob::SetLevel(app.path.clone(), value)
+                });
+                if let Some(job) = job {
+                    // The worker coalesces this drag's values, so the UI
+                    // never waits for audio COM on every pointer move.
+                    self.mixer_job(job);
                 }
-                self.mark_all_dirty();
+                self.mark_mixer_dirty();
             }
         }
         if let Some(i) = self.pointer_screen() {
@@ -4936,23 +5044,29 @@ impl App {
                             name: app.name,
                             level: app.level,
                             muted: app.muted,
+                            active: app.active,
                             icon: app.icon.map(Arc::new),
                         })
                         .collect();
                     let changed = entries.len() != self.state.mixer.len()
                         || entries.iter().zip(&self.state.mixer).any(|(a, b)| {
-                            a.id != b.id || (a.level - b.level).abs() > 0.004 || a.muted != b.muted
+                            a.id != b.id
+                                || a.name != b.name
+                                || (a.level - b.level).abs() > 0.004
+                                || a.muted != b.muted
+                                || a.active != b.active
+                                || a.icon.is_some() != b.icon.is_some()
                         });
                     self.state.mixer = entries;
                     if changed {
-                        self.mark_all_dirty();
+                        self.mark_mixer_dirty();
                     }
                 }
                 Work::AudioDevices(outputs, inputs) => {
                     if outputs != self.state.outputs || inputs != self.state.inputs {
                         self.state.outputs = outputs;
                         self.state.inputs = inputs;
-                        self.mark_all_dirty();
+                        self.mark_mixer_dirty();
                     }
                 }
                 Work::Tray(apps) => {

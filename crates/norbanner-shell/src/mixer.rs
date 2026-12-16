@@ -2,6 +2,9 @@
 //! shows it: the audio sessions of the default output, one per program
 //! (a browser's many processes count as one), with their level and mute.
 //!
+//! A worker owns a [`MixerControl`]: it caches the sessions of the last look
+//! so a drag changes their levels without enumerating every session again.
+//!
 //! Requires COM to be initialized on the calling thread.
 
 use std::{
@@ -145,12 +148,10 @@ fn looks(path: &str) -> (String, Option<IconImage>) {
     found
 }
 
-/// The programs with sound on the default speakers, in a steady order
-/// (by name), each once.
-#[must_use]
-pub fn apps() -> Vec<AppVolume> {
+/// The programs of `sessions`, one per path, sorted by name.
+fn apps_of(sessions: &[Session]) -> Vec<AppVolume> {
     let mut apps: Vec<AppVolume> = Vec::new();
-    for session in sessions() {
+    for session in sessions {
         // SAFETY: Plain queries on a live session.
         let (level, muted) = unsafe {
             (
@@ -167,7 +168,7 @@ pub fn apps() -> Vec<AppVolume> {
         }
         let (name, icon) = looks(&session.path);
         apps.push(AppVolume {
-            path: session.path,
+            path: session.path.clone(),
             name,
             level: level.clamp(0.0, 1.0),
             muted,
@@ -179,12 +180,64 @@ pub fn apps() -> Vec<AppVolume> {
     apps
 }
 
-/// Sets the level (0–1) of every session of the program at `path`; a level
-/// above zero unmutes it, as Windows' mixer does.
-pub fn set_level(path: &str, level: f32) {
+/// The mixer's sessions, kept alive on one worker thread so dragging a
+/// slider can change them without enumerating every audio session again.
+///
+/// A worker owns it: COM interfaces are used from the thread that made them.
+pub struct MixerControl {
+    sessions: Vec<Session>,
+}
+
+impl Default for MixerControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MixerControl {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            sessions: Vec::new(),
+        }
+    }
+
+    /// The programs with sound now, and a fresh cache of their sessions.
+    #[must_use]
+    pub fn apps(&mut self) -> Vec<AppVolume> {
+        self.sessions = sessions();
+        apps_of(&self.sessions)
+    }
+
+    /// Sets the level (0–1) of every session of `path`; above zero also
+    /// unmutes it, as Windows' mixer does. Returns whether the app was found.
+    pub fn set_level(&mut self, path: &str, level: f32) -> bool {
+        if set_level_of(&self.sessions, path, level) {
+            return true;
+        }
+        // The app appeared since the cache was made: look once more.
+        self.sessions = sessions();
+        set_level_of(&self.sessions, path, level)
+    }
+
+    /// Mutes or unmutes every session of `path`. Returns whether the app was
+    /// found.
+    pub fn set_mute(&mut self, path: &str, muted: bool) -> bool {
+        if set_mute_of(&self.sessions, path, muted) {
+            return true;
+        }
+        self.sessions = sessions();
+        set_mute_of(&self.sessions, path, muted)
+    }
+}
+
+/// Sets `level` on the sessions at `path`; returns whether any matched.
+fn set_level_of(sessions: &[Session], path: &str, level: f32) -> bool {
     let level = level.clamp(0.0, 1.0);
-    for session in sessions() {
+    let mut found = false;
+    for session in sessions {
         if session.path.eq_ignore_ascii_case(path) {
+            found = true;
             // SAFETY: Calls on a live session; no event context.
             unsafe {
                 let _ = session.volume.SetMasterVolume(level, std::ptr::null());
@@ -194,20 +247,41 @@ pub fn set_level(path: &str, level: f32) {
             }
         }
     }
+    found
 }
 
-/// Mutes or unmutes the program at `path`; returns whether it is muted now.
-pub fn toggle_mute(path: &str) -> Option<bool> {
-    let mut now = None;
-    for session in sessions() {
+/// Mutes or unmutes the sessions at `path`; returns whether any matched.
+fn set_mute_of(sessions: &[Session], path: &str, muted: bool) -> bool {
+    let mut found = false;
+    for session in sessions {
         if session.path.eq_ignore_ascii_case(path) {
+            found = true;
             // SAFETY: Calls on a live session; no event context.
             unsafe {
-                let muted = *now
-                    .get_or_insert_with(|| !session.volume.GetMute().is_ok_and(|m| m.as_bool()));
                 let _ = session.volume.SetMute(muted, std::ptr::null());
             }
         }
     }
-    now
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+    /// Prints the sessions and their levels (run with `--ignored --nocapture`).
+    #[test]
+    #[ignore = "needs an app with an audio session"]
+    fn lists_sessions() {
+        // SAFETY: COM for this test thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut mixer = MixerControl::new();
+        for app in mixer.apps() {
+            println!(
+                "{}: level={:.2} muted={} active={}",
+                app.name, app.level, app.muted, app.active
+            );
+        }
+    }
 }

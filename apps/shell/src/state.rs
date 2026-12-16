@@ -306,6 +306,8 @@ pub struct MixerEntry {
     /// 0–1.
     pub level: f32,
     pub muted: bool,
+    /// Whether the app is making sound now.
+    pub active: bool,
     /// Image cache key of its icon.
     pub key: u64,
     pub icon: Option<Arc<IconImage>>,

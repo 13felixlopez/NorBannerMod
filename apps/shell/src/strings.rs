@@ -1218,6 +1218,23 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Nenhum app está com som",
         ],
     ),
+    (
+        "mixer_apps",
+        ["apps", "aplicaciones", "applications", "aplicativos"],
+    ),
+    (
+        "mixer_one_app",
+        ["app", "aplicación", "application", "aplicativo"],
+    ),
+    (
+        "sound_settings",
+        [
+            "Sound settings",
+            "Configuración de sonido",
+            "Paramètres du son",
+            "Configurações de som",
+        ],
+    ),
     ("spectrum", ["Spectrum", "Espectro", "Spectre", "Espectro"]),
     (
         "flip",
