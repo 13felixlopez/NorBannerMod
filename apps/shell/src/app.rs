@@ -2490,12 +2490,7 @@ impl App {
     /// Whether lyrics are looked up for the island, the visible Media page,
     /// or a desktop widget that needs them.
     fn lyrics_wanted(&self) -> bool {
-        self.config.dashboard.lyrics
-            || self.desk_wants_lyrics()
-            || self.screens.iter().any(|screen| {
-                screen.dashboard.wanted
-                    && screen.dash_state.page == crate::modules::dashboard::Page::Media
-            })
+        self.config.dashboard.lyrics || self.desk_wants_lyrics()
     }
 
     /// Brings the lyrics island up to date with the playing song: looks the
@@ -3282,13 +3277,7 @@ impl App {
                 let now = Instant::now();
                 let visible = self.screens[i].dashboard.wanted;
                 self.screens[i].dash_state.select(page, now);
-                if visible
-                    && matches!(
-                        page,
-                        crate::modules::dashboard::Page::Dashboard
-                            | crate::modules::dashboard::Page::Performance
-                    )
-                {
+                if visible && matches!(page, crate::modules::dashboard::Page::Dashboard) {
                     self.state.usage = self.sampler.sample();
                 }
                 self.screens[i].dirty = true;
@@ -4488,7 +4477,6 @@ impl App {
                             && matches!(
                                 screen.dash_state.page,
                                 crate::modules::dashboard::Page::Dashboard
-                                    | crate::modules::dashboard::Page::Media
                             )
                     });
                     let neon = self.config.appearance.neon();
@@ -4499,7 +4487,6 @@ impl App {
                                 && matches!(
                                     screen.dash_state.page,
                                     crate::modules::dashboard::Page::Dashboard
-                                        | crate::modules::dashboard::Page::Media
                                 );
                             screen.dirty |=
                                 !screen.is_fullscreen && (music_page || neon || bar_music);
@@ -5154,7 +5141,6 @@ impl App {
                 && matches!(
                     screen.dash_state.page,
                     crate::modules::dashboard::Page::Dashboard
-                        | crate::modules::dashboard::Page::Media
                 )
         });
         let shown = self.config.appearance.neon()
@@ -5190,7 +5176,6 @@ impl App {
                 && matches!(
                     screen.dash_state.page,
                     crate::modules::dashboard::Page::Dashboard
-                        | crate::modules::dashboard::Page::Media
                 )
         });
         let media_advancing = media_visible
@@ -5203,7 +5188,7 @@ impl App {
         if media_advancing {
             for screen in &mut self.screens {
                 if screen.dashboard.wanted
-                    && screen.dash_state.page == crate::modules::dashboard::Page::Media
+                    && screen.dash_state.page == crate::modules::dashboard::Page::Dashboard
                 {
                     screen.dirty = true;
                 }
@@ -5273,7 +5258,6 @@ impl App {
                 && matches!(
                     screen.dash_state.page,
                     crate::modules::dashboard::Page::Dashboard
-                        | crate::modules::dashboard::Page::Performance
                 )
         });
         if resources_visible {
@@ -5285,7 +5269,6 @@ impl App {
                         && matches!(
                             screen.dash_state.page,
                             crate::modules::dashboard::Page::Dashboard
-                                | crate::modules::dashboard::Page::Performance
                         )
                     {
                         screen.dirty = true;
@@ -5608,7 +5591,6 @@ impl App {
                 && matches!(
                     s.dash_state.page,
                     crate::modules::dashboard::Page::Dashboard
-                        | crate::modules::dashboard::Page::Media
                 )
         });
         // The lyrics follow the song's position too.
