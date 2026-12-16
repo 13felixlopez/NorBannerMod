@@ -62,8 +62,8 @@ pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
     }
     let colour = palette.surface;
     let look = Liquid {
-        // A centred bar's items sit on their own pane.
-        frame: if config.bar.centered { 0.2 } else { 1.0 },
+        // The bar's items sit on their own pane.
+        frame: 0.2,
         ..liquid(config.theme.glass_tint, colour)
     };
     Some((look, colour))

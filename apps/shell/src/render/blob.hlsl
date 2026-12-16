@@ -162,8 +162,10 @@ float4 liquidGlass(float2 p, float d)
     bool dark = liquidTint.y > 0.5;
     float clash = dark ? smoothstep(0.2, 0.75, luma) : 1.0 - smoothstep(0.25, 0.8, luma);
     // The bare frame carries no words: it stays clear.
-    clash *= lerp(liquidHas.z, 1.0, max(window, liquidTint.w));
-    float tint = saturate(liquidTint.x * (0.6 + 2.7 * clash));
+    float carries = max(window, liquidTint.w);
+    clash *= lerp(liquidHas.z, 1.0, carries);
+    // Even the clearest glass keeps its words readable.
+    float tint = saturate(liquidTint.x * 0.6 + max(liquidTint.x, 0.22 * carries) * 2.7 * clash);
     float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
     result = float4(ink * tint, tint) + result * (1.0 - tint);
 

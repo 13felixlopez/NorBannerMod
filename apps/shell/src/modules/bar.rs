@@ -195,8 +195,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         0.0
     };
     let spacing = t.spacing.medium;
-    let v_padding = t.padding.large;
     let centered = ui.config.bar.centered;
+    // Liquid glass: a bar along the whole edge is one long pane, its items
+    // clear of the pane's round ends.
+    let pane = !centered && ui.p.glass.is_some();
+    let v_padding = t.padding.large * if pane { 2.0 } else { 1.0 };
     let music_len = if entries.iter().any(|e| matches!(e, Entry::Music)) {
         music_length(ui, vertical)
     } else {
@@ -323,6 +326,14 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         let pad = t.padding.large;
         let island = along.rect(
             (first.0 - pad, used + pad * 2.0),
+            (cross - pad * 0.5, inner + pad),
+        );
+        glass_island(ui, island);
+    } else if pane {
+        let pad = t.padding.large;
+        let (start, length) = along.span(bar);
+        let island = along.rect(
+            (start + pad, length - pad * 2.0),
             (cross - pad * 0.5, inner + pad),
         );
         glass_island(ui, island);

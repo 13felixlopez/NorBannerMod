@@ -65,7 +65,7 @@ fn preview() -> Result<()> {
         let palette = Theme::from_source(source, dark, Variant::Fidelity)
             .palette
             .liquid(dark);
-        for view in ["bar", "dashboard", "launcher", "session"] {
+        for view in ["bar", "bar-whole", "dashboard", "launcher", "session"] {
             // Far from every monitor.
             let rect = RECT {
                 left: -20_000,
@@ -74,6 +74,7 @@ fn preview() -> Result<()> {
                 bottom: h,
             };
             let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            config.bar.centered = view != "bar-whole";
             let now = Instant::now();
             match view {
                 "dashboard" => screen.dashboard.set(true, 0.0, now),
