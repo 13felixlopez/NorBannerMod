@@ -494,8 +494,6 @@ dashboard-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1
   transition: border-color 180ms, box-shadow 180ms;
 }
 .text-input.wide { width: 100%; }
-mascot-source { width: 100%; display: grid; gap: 10px; }
-.mascot-source-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .text-input:focus { outline: none; border-bottom-color: var(--m3-primary); }
 .text-input:focus { outline: none; border-color: color-mix(in srgb, var(--m3-primary) 70%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--m3-primary) 12%, transparent); }
 .font-preview {

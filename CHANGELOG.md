@@ -6,6 +6,32 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.94]
+
+### English
+
+- **Keyboard language in the bar**: with two or more layouts installed, the bar shows the one in use (ES, EN; LAA or ESP with both Spanish keyboards). Click it to open a bubble and change to another, or to add languages. Turn it off in Settings → Bar → Status icons.
+- **Win+Space is Norbanner's**: it goes to the next keyboard language (with Shift, the previous one) and shows the bubble instead of Windows' switcher.
+- **The Windows key opens the launcher over administrator apps too**: with Task Manager or similar in front, Windows kept the key and opened its own Start menu; Norbanner's launcher now takes its place.
+- **App folders open as a gallery**, and no longer overlap the window previews of other apps.
+- **Drag from the desktop into app folders**: onto a folder in the bar or into its open gallery.
+- **Volume and brightness on the side opposite the bar**: with the bar on the right they come out on the left, and the other way round. At an edge shared with another monitor, rest the pointer there for a moment.
+- Closing the launcher gives the keyboard back to the app you were using.
+- The battery panel has its background again.
+- The bar's mascot and its settings are gone.
+
+### Español
+
+- **Idioma del teclado en la barra**: con dos o más distribuciones instaladas, la barra muestra la que está en uso (ES, EN; LAA o ESP si tienes los dos teclados de español). Haz clic para abrir una burbuja y cambiar a otra, o para añadir idiomas. Se desactiva en Ajustes → Barra → Iconos de estado.
+- **Win+Espacio es de Norbanner**: pasa al siguiente idioma del teclado (con Mayús, al anterior) y muestra la burbuja en vez del selector de Windows.
+- **La tecla Windows abre el lanzador también sobre apps de administrador**: con el Administrador de tareas o similares delante, Windows se quedaba la tecla y abría su menú Inicio; ahora el lanzador de Norbanner ocupa su lugar.
+- **Las carpetas de apps se abren como una galería** y ya no se montan sobre las vistas previas de otras apps.
+- **Arrastra desde el escritorio a las carpetas de apps**: sobre una carpeta de la barra o dentro de su galería abierta.
+- **Volumen y brillo en el lado opuesto a la barra**: con la barra a la derecha salen a la izquierda, y viceversa. En un borde compartido con otro monitor, deja el puntero quieto un momento.
+- Al cerrar el lanzador, el teclado vuelve a la app que estabas usando.
+- El panel de la batería vuelve a tener fondo.
+- Se han quitado la mascota de la barra y sus ajustes.
+
 ## [0.1.93]
 
 ### English

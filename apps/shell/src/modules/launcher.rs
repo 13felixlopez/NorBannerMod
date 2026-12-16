@@ -709,14 +709,14 @@ fn commands(
                 command(
                     crate::strings::word("folder_type_name"),
                     crate::strings::word("new_folder_desc"),
-                    icons::FOLDER,
+                    icons::APPS,
                     Kind::Complete("folder ".into()),
                 )
             } else {
                 command(
                     name,
                     crate::strings::word("folder_create"),
-                    icons::FOLDER,
+                    icons::APPS,
                     Kind::Run(Action::CreateFolder(name.to_string())),
                 )
             }];
@@ -808,7 +808,7 @@ fn commands(
             command(
                 crate::strings::word("new_folder"),
                 crate::strings::word("new_folder_desc"),
-                icons::FOLDER,
+                icons::APPS,
                 Kind::Complete("folder ".into()),
             ),
         ),

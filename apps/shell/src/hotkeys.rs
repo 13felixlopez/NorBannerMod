@@ -14,6 +14,9 @@
 //! or Space then "pressed" that button and opened Start. Those two keys are
 //! kept from the hidden taskbar.
 //!
+//! Win+Space goes to the shell while it shows the keyboard language, for its
+//! own switcher to answer instead of Windows'.
+//!
 //! While Norbanner's sliders are on, the volume keys go to the shell, not
 //! to Windows: Windows would show its own indicator for a frame or two
 //! before the shell could hide it.
@@ -36,8 +39,8 @@ use windows::Win32::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
             KEYBDINPUT, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
             RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_DOWN, VK_LEFT,
-            VK_LWIN, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SPACE, VK_UP, VK_VOLUME_DOWN,
-            VK_VOLUME_MUTE, VK_VOLUME_UP,
+            VK_LWIN, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP,
+            VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
@@ -62,6 +65,8 @@ pub fn set_star_play(waiting: bool) {
 }
 /// The volume keys change the volume through the shell (see the top).
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
+/// Win+Space changes the keyboard language through the shell.
+static LANGUAGE_KEY: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static TRACE_ARROW_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
@@ -78,6 +83,21 @@ pub const HOTKEY_SESSION: i32 = 2;
 /// Whether the shell takes the volume keys from Windows.
 pub fn set_volume_keys(enabled: bool) {
     VOLUME_KEYS.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether the shell answers Win+Space instead of Windows.
+pub fn set_language_key(enabled: bool) {
+    LANGUAGE_KEY.store(enabled, Ordering::Relaxed);
+}
+
+/// See [`set_language_key`].
+pub fn language_key() -> bool {
+    LANGUAGE_KEY.load(Ordering::Relaxed)
+}
+
+/// Whether the Windows key alone opens the shell's launcher.
+pub fn super_opens_launcher() -> bool {
+    SUPER_TAP.load(Ordering::Relaxed)
 }
 
 /// The volume step a key asks for: +1, −1, or 0 for mute.
@@ -346,6 +366,26 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 }
             } else if down {
                 WIN_ALONE.store(false, Ordering::Relaxed);
+                if vk == VK_SPACE && LANGUAGE_KEY.load(Ordering::Relaxed) {
+                    // The key's real state, not what the hook remembers: a
+                    // release it missed must not eat the spaces typed later.
+                    // SAFETY: Reads key states.
+                    let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+                    let win = held(VK_LWIN) || held(VK_RWIN);
+                    let repeat = SWALLOWED.load(Ordering::Relaxed) == vk.0;
+                    // Held down it repeats: one step per press.
+                    if win && !repeat {
+                        SWALLOWED.store(vk.0, Ordering::Relaxed);
+                        // Explorer never sees the space: without another key
+                        // it would open Start on the release.
+                        send_mask();
+                        let step = if held(VK_SHIFT) { -1 } else { 1 };
+                        events::push(Event::LanguageKey(step));
+                    }
+                    if win || repeat {
+                        return (LRESULT(1), true);
+                    }
+                }
                 // Win+1 … Win+9: workspaces, as Super+N on Hyprland, instead
                 // of Windows' "open the Nth taskbar app".
                 if WIN_DOWN.load(Ordering::Relaxed) && (0x31..=0x39).contains(&vk.0) {

@@ -1,6 +1,7 @@
-//! Volume and brightness sliders on the right edge. They show when the
-//! level changes (keys, another app) or when the pointer rests on the right
-//! edge, and can be dragged or scrolled.
+//! Volume and brightness sliders on the right edge (on the left one when the
+//! bar is on the right). They show when the level changes (keys, another
+//! app) or when the pointer rests on that edge, and can be dragged or
+//! scrolled.
 //!
 //! Each slider is a slim column: the percentage on top, a narrow track
 //! filling with the accent gradient and a knob at the level, the icon

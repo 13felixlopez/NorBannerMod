@@ -27,10 +27,29 @@ pub struct Context {
 
 pub struct Layout {
     pub handle: isize,
+    /// The layout: "Latinoamericano", "Estados Unidos".
     pub name: String,
+    /// The language it types: "Español (Colombia)".
+    pub language: String,
+    /// Two or three capital letters for the bar: "ES", "EN"; with two
+    /// layouts of one language, what tells them apart ("LAA", "ESP").
+    pub code: String,
 }
 
 impl Context {
+    /// The layout its thread uses now, once a request was handled.
+    #[must_use]
+    pub fn layout_now(&self) -> isize {
+        // SAFETY: Read-only query; a thread that ended reads as zero.
+        unsafe { GetKeyboardLayout(self.thread).0 as isize }
+    }
+
+    /// The window that was in front.
+    #[must_use]
+    pub fn window(&self) -> isize {
+        self.window
+    }
+
     #[must_use]
     pub fn current() -> Option<Self> {
         // SAFETY: Read-only queries. A missing focus window falls back to the
@@ -95,7 +114,47 @@ impl Context {
     }
 }
 
-fn handles() -> Vec<isize> {
+/// Changes the session's layout from the calling thread, which must own the
+/// window in front and have COM: for applications that cannot be asked,
+/// because they run as administrator.
+pub fn activate_session(layout: isize) -> Result<()> {
+    use windows::Win32::{
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+        UI::{
+            Input::KeyboardAndMouse::{ActivateKeyboardLayout, KLF_SETFORPROCESS},
+            TextServices::{
+                CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr,
+                TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_FORSESSION,
+                TF_PROFILETYPE_KEYBOARDLAYOUT,
+            },
+        },
+    };
+    if !handles().contains(&layout) {
+        return Err(ERROR_INVALID_PARAMETER.into());
+    }
+    let hkl = HKL(layout as *mut _);
+    let none = windows::core::GUID::zeroed();
+    // SAFETY: `hkl` is one of the session's loaded layouts; the interface
+    // lives for the call.
+    unsafe {
+        let profiles: ITfInputProcessorProfileMgr =
+            CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        let session = profiles.ActivateProfile(
+            TF_PROFILETYPE_KEYBOARDLAYOUT,
+            (layout as usize & 0xFFFF) as u16,
+            &none,
+            &none,
+            hkl,
+            TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+        );
+        ActivateKeyboardLayout(hkl, KLF_SETFORPROCESS)?;
+        session
+    }
+}
+
+/// The handles of the layouts loaded in this session, in Windows' order.
+#[must_use]
+pub fn handles() -> Vec<isize> {
     // SAFETY: Windows writes at most the allocated number of layout handles.
     unsafe {
         let count = GetKeyboardLayoutList(None).max(0) as usize;
@@ -109,31 +168,119 @@ fn handles() -> Vec<isize> {
     }
 }
 
+/// The layouts of the languages the user chose in Windows. Applications
+/// (remote desktops, games) load others into the session, which the user
+/// never asked for.
+#[must_use]
+pub fn installed() -> Vec<isize> {
+    let all = handles();
+    let chosen: Vec<u32> = (1..=32)
+        .map_while(|n| {
+            let language = user_text(r"Keyboard Layout\Preload", &n.to_string())?;
+            u32::from_str_radix(&language, 16).ok()
+        })
+        .map(|id| id & 0xFFFF)
+        .collect();
+    let ours: Vec<isize> = all
+        .iter()
+        .copied()
+        .filter(|&h| chosen.contains(&(h as u32 & 0xFFFF)))
+        .collect();
+    if ours.is_empty() { all } else { ours }
+}
+
 #[must_use]
 pub fn layouts(fallback: &str) -> Vec<Layout> {
-    handles()
+    let handles = installed();
+    let codes = codes(&handles);
+    handles
         .into_iter()
+        .zip(codes)
         .enumerate()
-        .map(|(index, handle)| {
+        .map(|(index, (handle, code))| {
+            let language = locale_name(handle);
             let name = layout_name(handle)
-                .or_else(|| locale_name(handle))
+                .or_else(|| language.clone())
                 .unwrap_or_else(|| format!("{fallback} {}", index + 1));
-            Layout { handle, name }
+            Layout {
+                handle,
+                language: language.unwrap_or_else(|| name.clone()),
+                name,
+                code,
+            }
+        })
+        .collect()
+}
+
+/// The locale of a layout's language: "es-CO".
+fn locale_tag(handle: isize) -> Option<String> {
+    let mut name = [0u16; 85];
+    // SAFETY: Read-only locale query into a live UTF-16 buffer.
+    let len = unsafe {
+        windows::Win32::Globalization::LCIDToLocaleName(
+            (handle as usize & 0xFFFF) as u32,
+            Some(&mut name),
+            0,
+        )
+    };
+    (len > 1).then(|| String::from_utf16_lossy(&name[..len as usize - 1]))
+}
+
+/// What the bar calls each layout (see [`Layout::code`]).
+fn codes(handles: &[isize]) -> Vec<String> {
+    let tags: Vec<String> = handles
+        .iter()
+        .map(|&h| locale_tag(h).unwrap_or_default())
+        .collect();
+    let short = |tag: &str| tag.split('-').next().unwrap_or_default().to_uppercase();
+    handles
+        .iter()
+        .zip(&tags)
+        .map(|(&handle, tag)| {
+            let language = short(tag);
+            if language.is_empty() {
+                return "?".to_string();
+            }
+            if tags.iter().filter(|t| short(t) == language).count() < 2 {
+                return language;
+            }
+            // Spanish comes in two keyboards, known by these letters in
+            // Windows; anything else by its country.
+            match handle as u32 >> 16 {
+                0x080A => "LAA".to_string(),
+                0x040A | 0x0C0A => "ESP".to_string(),
+                _ => tag.rsplit('-').next().map_or(language, str::to_uppercase),
+            }
         })
         .collect()
 }
 
 fn registry_text(key: &str, value: &str) -> Option<String> {
-    let path = HSTRING::from(format!(
-        r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{key}"
-    ));
+    let path = format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{key}");
+    read_text(HKEY_LOCAL_MACHINE, &path, value)
+}
+
+fn user_text(key: &str, value: &str) -> Option<String> {
+    read_text(
+        windows::Win32::System::Registry::HKEY_CURRENT_USER,
+        key,
+        value,
+    )
+}
+
+fn read_text(
+    root: windows::Win32::System::Registry::HKEY,
+    path: &str,
+    value: &str,
+) -> Option<String> {
+    let path = HSTRING::from(path);
     let value = HSTRING::from(value);
     let mut buffer = [0u16; 512];
     let mut bytes = size_of_val(&buffer) as u32;
     // SAFETY: Read-only registry query into a bounded UTF-16 buffer.
     unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE,
+            root,
             &path,
             &value,
             RRF_RT_REG_SZ,
@@ -167,7 +314,10 @@ fn direct_key(handle: isize) -> Option<String> {
 
 fn layout_name(handle: isize) -> Option<String> {
     if let Some(key) = direct_key(handle) {
-        return display_name(&key);
+        // One language typing with another's layout (Spanish of Colombia
+        // with the Latin American): the layout is in the high word.
+        return display_name(&key)
+            .or_else(|| display_name(&format!("{:08X}", handle as u32 >> 16)));
     }
     use windows::{
         Win32::System::Registry::{HKEY, KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW},
@@ -263,6 +413,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn codes_tell_layouts_of_one_language_apart() {
+        // Spanish (Colombia) on the Latin American keyboard, English (US).
+        assert_eq!(codes(&[0x080A_240A, 0x0409_0409]), ["ES", "EN"]);
+        // Latin American and Spain's together.
+        assert_eq!(codes(&[0x080A_080A, 0x040A_0C0A]), ["LAA", "ESP"]);
+        assert_eq!(codes(&[0x0409_0409, 0x0809_0809]), ["US", "GB"]);
+    }
+
+    #[test]
     fn layout_handles_are_not_registry_identifiers() {
         assert_eq!(direct_key(0x04090409), Some("00000409".into()));
         assert_eq!(direct_key(0x080A080A), Some("0000080A".into()));
@@ -272,7 +431,7 @@ mod tests {
 
     #[test]
     fn installed_layouts_have_names_and_preserve_all_handles() {
-        let expected = handles();
+        let expected = installed();
         assert!(!expected.is_empty());
         let layouts = layouts("Keyboard");
         assert_eq!(

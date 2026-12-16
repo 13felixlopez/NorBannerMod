@@ -19,29 +19,6 @@ export type Section = "style" | "bar" | "panels" | "look" | "performance" | "gen
 /** Quick choices for the system's main colour (`theme.sourceColor`). */
 const MAIN_COLOURS = ["#d32f2f", "#f57c00", "#fbc02d", "#388e3c", "#00897b", "#1e88e5", "#5e35b1", "#d81b60"];
 
-function DashboardMascotSource({ value, label, hint, browse, reset, onSave }: {
-  value: string; label: string; hint: string; browse: string; reset: string; onSave: (value: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return <Row label={label} hint={hint} stacked>
-    <div className="mascot-source">
-      <input className="text-input wide" value={draft} aria-label={label}
-        placeholder="https://… or local file path" onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => { if (draft !== value) onSave(draft); }}
-        onKeyDown={(e) => { if (e.key === "Enter") { onSave(draft); e.currentTarget.blur(); } }} />
-      <div className="mascot-source-actions">
-        <button type="button" className="tonal-button" onClick={() => {
-          void pickLogo(browse).then((path) => {
-            if (path) { setDraft(path); onSave(path); }
-          });
-        }}>{browse}</button>
-        <button type="button" className="text-link" onClick={() => { setDraft(""); onSave(""); }}>{reset}</button>
-      </div>
-    </div>
-  </Row>;
-}
-
 const SECTIONS: readonly Section[] = ["style", "bar", "panels", "look", "performance", "general", "about"];
 
 type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
@@ -392,6 +369,7 @@ export function App() {
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
     { section: "bar", label: t.statusIcons, target: "bar-status", keywords: "status icons estado iconos wifi bluetooth bateria" },
+    { section: "bar", label: t.keyboardLanguage, hint: t.keyboardLanguageHint, target: "bar-status", keywords: "keyboard language layout teclado idioma distribucion español ingles win espacio space" },
     { section: "bar", label: t.scroll, target: "bar-scroll", keywords: "scroll rueda barra" },
     { section: "bar", label: t.clockIcon, target: "bar-clock", keywords: "clock icon reloj icono" },
     { section: "bar", label: t.clockDate, target: "bar-clock", keywords: "clock date fecha reloj" },
@@ -666,6 +644,13 @@ export function App() {
         </Row>
       </Card>
       <Card id="bar-status" title={t.statusIcons}>
+        <Row label={t.keyboardLanguage} hint={t.keyboardLanguageHint}>
+          <Toggle label={t.keyboardLanguage}
+            checked={config.bar.statusIcons.some((e) => e.id === "kbLayout" && e.enabled)}
+            onChange={(enabled) => change({ bar: {
+              statusIcons: config.bar.statusIcons.map((e) => e.id === "kbLayout" ? { ...e, enabled } : e),
+            } })} />
+        </Row>
         <ListEditor items={config.bar.statusIcons} names={statusNames} upLabel={t.moveUp} downLabel={t.moveDown}
           onChange={(statusIcons) => change({ bar: { statusIcons } })} />
       </Card>
@@ -803,9 +788,6 @@ export function App() {
             ]}
             onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
-        <DashboardMascotSource value={config.dashboard.mascot ?? ""}
-          label={t.dashboardMascot} hint={t.dashboardMascotHint} browse={t.dashboardMascotBrowse}
-          reset={t.dashboardMascotReset} onSave={(mascot) => change({ dashboard: { mascot } })} />
       </Card>
       <Card id="launcher" title={t.launcher}>
         <Row label={t.enabled} hint={t.launcherHint}>

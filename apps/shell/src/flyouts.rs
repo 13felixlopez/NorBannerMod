@@ -57,6 +57,27 @@ pub fn set_enabled(enabled: bool) {
     }
 }
 
+/// Hides `hwnd` if it is Windows' language switcher (Win+Space), just
+/// shown; returns whether it was. The shell keeps that shortcut from
+/// Windows, except with a program running as administrator in front, whose
+/// keys it cannot see.
+pub fn hide_if_language_switcher(hwnd: HWND) -> bool {
+    if !crate::hotkeys::language_key() {
+        return false;
+    }
+    let mut class = [0u16; 64];
+    // SAFETY: A read-only query into a buffer of the size passed, then a
+    // request to hide that does not wait for the other process.
+    unsafe {
+        let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+        if String::from_utf16_lossy(&class[..len]) != "Shell_InputSwitchTopLevelWindow" {
+            return false;
+        }
+        let _ = ShowWindowAsync(hwnd, SW_HIDE);
+    }
+    true
+}
+
 /// Hides `hwnd` if it is Windows' volume or brightness indicator, just
 /// shown; returns whether it was.
 pub fn hide_if_indicator(hwnd: HWND) -> bool {

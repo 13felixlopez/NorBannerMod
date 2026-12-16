@@ -136,6 +136,60 @@ pub struct DesktopApp {
     pub windows: Vec<isize>,
 }
 
+/// The keyboard layouts the user can change between.
+#[derive(Default)]
+pub struct KeyboardView {
+    pub layouts: Vec<norbanner_shell::keyboard::Layout>,
+    /// The handle of the one the window in front uses.
+    pub current: isize,
+}
+
+impl KeyboardView {
+    /// What the bar shows; nothing with a single layout, as there is no
+    /// choice to show.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        if self.layouts.len() < 2 {
+            return None;
+        }
+        self.layouts
+            .iter()
+            .find(|l| l.handle == self.current)
+            .or(self.layouts.first())
+            .map(|l| l.code.as_str())
+    }
+
+    /// The one of the installed layouts an app using `layout` types with:
+    /// some report the same keyboard under another country (Mexico for the
+    /// Latin American one).
+    #[must_use]
+    pub fn installed(&self, layout: isize) -> isize {
+        let has = |same: &dyn Fn(isize) -> bool| {
+            self.layouts
+                .iter()
+                .map(|l| l.handle)
+                .find(|&handle| same(handle))
+        };
+        has(&|h| h == layout)
+            .or_else(|| has(&|h| h as u32 >> 16 == layout as u32 >> 16))
+            // The same language: the low ten bits.
+            .or_else(|| has(&|h| h as u32 & 0x3FF == layout as u32 & 0x3FF))
+            .unwrap_or(layout)
+    }
+
+    /// The layout `by` places from the current one, going around.
+    #[must_use]
+    pub fn step(&self, by: i32) -> Option<isize> {
+        let n = self.layouts.len() as i32;
+        if n < 2 {
+            return None;
+        }
+        let at = self.layouts.iter().position(|l| l.handle == self.current);
+        let next = at.map_or(0, |at| (at as i32 + by).rem_euclid(n));
+        self.layouts.get(next as usize).map(|l| l.handle)
+    }
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -150,7 +204,8 @@ pub struct SystemState {
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,
-    pub kb_layout: Option<String>,
+    /// The keyboard layouts installed, and the one in use.
+    pub keyboard: KeyboardView,
     pub desktops: Desktops,
     /// App ids of the windows on each desktop, in `desktops.list` order.
     pub desktop_apps: Vec<Vec<DesktopApp>>,
@@ -184,10 +239,6 @@ pub struct SystemState {
     pub user_name: String,
     pub avatar: Option<Arc<IconImage>>,
     pub logo: Option<Arc<IconImage>>,
-    /// The currently selected dashboard mascot animation, bounded to a few
-    /// dozen decoded frames and shared across screens.
-    pub dashboard_mascot: Vec<Arc<IconImage>>,
-    pub dashboard_mascot_version: u64,
     /// The wallpaper, small and blurred, for frosted panels; the number
     /// changes with each new one (the image cache key).
     pub backdrop: Option<(u32, Arc<IconImage>)>,
@@ -434,4 +485,29 @@ pub fn image_key(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboards_step_around_and_match_other_countries() {
+        let layout = |handle| norbanner_shell::keyboard::Layout {
+            handle,
+            name: String::new(),
+            language: String::new(),
+            code: String::new(),
+        };
+        let view = KeyboardView {
+            layouts: vec![layout(0x080A_240A), layout(0x0409_0409)],
+            current: 0x0409_0409,
+        };
+        assert_eq!(view.step(1), Some(0x080A_240A));
+        assert_eq!(view.step(-1), Some(0x080A_240A));
+        assert_eq!(view.installed(0x080A_080A), 0x080A_240A);
+        assert_eq!(view.installed(0x040A_0C0A), 0x080A_240A);
+        assert_eq!(view.installed(0x0409_0409), 0x0409_0409);
+        assert_eq!(view.installed(0x0407_0407), 0x0407_0407);
+    }
 }

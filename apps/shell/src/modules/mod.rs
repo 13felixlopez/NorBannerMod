@@ -9,10 +9,10 @@ pub mod clocks;
 pub mod dashboard;
 pub mod drip;
 pub mod folder;
+pub mod keyboard;
 pub mod launcher;
 pub mod lyric_fx;
 pub mod lyrics;
-pub mod mascot;
 pub mod mixer;
 pub mod neon;
 pub mod osd;
@@ -82,6 +82,21 @@ impl Drawer {
                 .set(1.0, Curve::ExpressiveDefaultSpatial, anim_scale, now);
         } else {
             self.open.set(0.0, Curve::Emphasized, anim_scale * 0.8, now);
+        }
+    }
+
+    /// Closes at once: another drawer takes its place.
+    pub fn close_now(&mut self) {
+        self.wanted = false;
+        self.open.snap(0.0);
+    }
+
+    /// Goes on opening from `progress` (where the drawer it replaces was).
+    pub fn open_from(&mut self, progress: f32, anim_scale: f32, now: Instant) {
+        if self.wanted && self.open.value(now) < progress {
+            self.open.snap(progress);
+            self.open
+                .set(1.0, Curve::ExpressiveDefaultSpatial, anim_scale, now);
         }
     }
 
@@ -182,9 +197,67 @@ pub fn place(
     }
 }
 
+/// Of several drawers sharing a place beside the bar only one shows: those
+/// still closing go at once and the one opening carries on from there, so
+/// their contents are never drawn over each other. `taken` is whether some
+/// other panel is already open there. Returns whether anything changed.
+pub fn hand_over(drawers: &mut [&mut Drawer], taken: bool, anim_scale: f32, now: Instant) -> bool {
+    let closing = drawers
+        .iter()
+        .filter(|d| !d.wanted)
+        .map(|d| d.progress(now))
+        .fold(0.0, f32::max);
+    if closing <= 0.0 || !(taken || drawers.iter().any(|d| d.wanted)) {
+        return false;
+    }
+    for drawer in drawers {
+        if drawer.wanted {
+            drawer.open_from(closing, anim_scale, now);
+        } else {
+            drawer.close_now();
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawer_taking_over_leaves_no_other_showing() {
+        let now = Instant::now();
+        let (mut windows, mut folder) = (Drawer::default(), Drawer::default());
+        windows.set(true, 0.0, now);
+        // The pointer goes from an app to the folder beside it.
+        windows.set(false, 1.0, now);
+        folder.set(true, 1.0, now);
+        assert!(hand_over(&mut [&mut windows, &mut folder], false, 1.0, now));
+        assert_eq!(windows.progress(now), 0.0);
+        assert!(!windows.animating(now));
+        assert!(folder.progress(now) >= 1.0);
+        assert!(!hand_over(
+            &mut [&mut windows, &mut folder],
+            false,
+            1.0,
+            now
+        ));
+    }
+
+    #[test]
+    fn a_drawer_closing_alone_keeps_its_animation() {
+        let now = Instant::now();
+        let (mut windows, mut folder) = (Drawer::default(), Drawer::default());
+        windows.set(true, 0.0, now);
+        windows.set(false, 1.0, now);
+        assert!(!hand_over(
+            &mut [&mut windows, &mut folder],
+            false,
+            1.0,
+            now
+        ));
+        assert!(windows.animating(now));
+    }
 
     #[test]
     fn closed_drawers_have_no_shape() {

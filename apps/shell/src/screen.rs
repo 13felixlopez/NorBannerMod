@@ -202,6 +202,26 @@ pub struct Drag {
     pub horizontal: bool,
 }
 
+/// Where something dragged over the bar lands when let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarDrop {
+    /// Beside the pinned apps.
+    Pins,
+    /// In the app folder at this place.
+    Folder(usize),
+}
+
+/// The screen edge the volume and brightness sliders use: the right one, or
+/// the left one when the bar is on the right, so they never share a side.
+#[must_use]
+pub fn indicator_edge(bar: Side) -> Edge {
+    if bar == Side::Right {
+        Edge::Left
+    } else {
+        Edge::Right
+    }
+}
+
 /// An app being dragged from the launcher, to be dropped on the bar.
 #[derive(Clone, Debug)]
 pub struct LaunchDrag {
@@ -250,6 +270,10 @@ pub struct Screen {
     pub bluetooth: Drawer,
     /// The battery panel beside the bar's battery icon.
     pub battery: Drawer,
+    /// The keyboard languages beside the bar's indicator.
+    pub keyboard: Drawer,
+    /// Until when that bubble stays with the pointer elsewhere.
+    pub keyboard_until: Option<Instant>,
     /// The panel listing an app's windows, beside its tile.
     pub windows: Drawer,
     /// Which app that panel lists, and the height it opens at.
@@ -268,8 +292,11 @@ pub struct Screen {
     pub dash_state: DashState,
     pub osd_state: OsdState,
     /// Another monitor continues past this edge: the pointer crosses it on
-    /// its way there, so hovering it must not open anything.
+    /// its way there, so only resting on it opens something.
     pub right_shared: bool,
+    pub left_shared: bool,
+    /// Since when the pointer rests on the shared edge the sliders use.
+    pub osd_dwell: Option<Instant>,
     pub top_shared: bool,
     /// The bar's width while it slides in and out (non-persistent bar).
     bar_width: Anim,
@@ -288,8 +315,11 @@ pub struct Screen {
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
     pub launch_drag: Option<LaunchDrag>,
-    /// Something pinnable is held over the bar: it lights up.
-    pub bar_drop: bool,
+    /// Something is held over the bar or a folder, which lights up.
+    pub bar_drop: Option<BarDrop>,
+    /// The desktop item held over the bar, and the pointer: it is drawn
+    /// here, as the desktop itself is behind the bar.
+    pub desk_ghost: Option<(String, (f32, f32))>,
     pub dirty: bool,
     transparent: bool,
     activatable: bool,
@@ -309,6 +339,7 @@ pub struct Placements {
     pub wifi: Placement,
     pub bluetooth: Placement,
     pub battery: Placement,
+    pub keyboard: Placement,
     pub windows: Placement,
     pub folder: Placement,
     /// Where each drawer would be fully open (for hover triggers).
@@ -333,6 +364,24 @@ impl Screen {
             norbanner_config::Side::Top => y < depth,
             norbanner_config::Side::Bottom => y > h - depth,
         }
+    }
+
+    /// Where something let go at a logical point lands: a folder when over
+    /// its tile or its open gallery, else the bar's pins.
+    pub fn drop_at(&self, x: f32, y: f32, side: Side) -> Option<BarDrop> {
+        let tile = self
+            .bar_state
+            .folder_tiles
+            .iter()
+            .find(|(r, _)| r.inset(-4.0).contains(x, y))
+            .map(|(_, k)| *k);
+        let gallery = self
+            .bar_state
+            .folder_open
+            .filter(|_| self.folder.wanted && self.placements.folder.clip.contains(x, y));
+        tile.or(gallery)
+            .map(BarDrop::Folder)
+            .or_else(|| self.over_bar(x, y, side).then_some(BarDrop::Pins))
     }
 
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
@@ -393,6 +442,8 @@ impl Screen {
             wifi: Drawer::default(),
             bluetooth: Drawer::default(),
             battery: Drawer::default(),
+            keyboard: Drawer::default(),
+            keyboard_until: None,
             lyrics: Drawer::default(),
             tray: Drawer::default(),
             update: Drawer::default(),
@@ -406,6 +457,8 @@ impl Screen {
             dash_state: DashState::default(),
             osd_state: OsdState::default(),
             right_shared: false,
+            left_shared: false,
+            osd_dwell: None,
             top_shared: false,
             bar_width: Anim::new(-1.0),
             bar_hovered: false,
@@ -420,7 +473,8 @@ impl Screen {
             drag: None,
             pin_drag: None,
             launch_drag: None,
-            bar_drop: false,
+            bar_drop: None,
+            desk_ghost: None,
             dirty: true,
             transparent: true,
             activatable: false,
@@ -489,6 +543,8 @@ impl Screen {
             self.wifi.set(false, anim_scale, now);
             self.bluetooth.set(false, anim_scale, now);
             self.battery.set(false, anim_scale, now);
+            self.keyboard.set(false, anim_scale, now);
+            self.keyboard_until = None;
             self.windows.set(false, anim_scale, now);
             self.folder.set(false, anim_scale, now);
         } else if self.hidden {
@@ -513,6 +569,7 @@ impl Screen {
             || self.wifi.animating(now)
             || self.bluetooth.animating(now)
             || self.battery.animating(now)
+            || self.keyboard.animating(now)
             || self.windows.animating(now)
             || self.folder.animating(now)
             || self.dash_state.animating(now)
@@ -660,8 +717,9 @@ impl Screen {
         let center_y = inner.y + inner.h / 2.0;
         let session_p = self.session.progress(now);
         // The session bubble comes out beside the power button; without one
-        // in the bar, on the right edge.
-        let (session_place, session_right) = match self.bar_state.power {
+        // in the bar, on the edge the sliders use.
+        let side_edge = indicator_edge(config.bar.side);
+        let (session_place, session_apart) = match self.bar_state.power {
             Some(button) => {
                 let along = hug(button, across(sh, sw));
                 (
@@ -673,21 +731,31 @@ impl Screen {
                 )
             }
             None => (
-                place(inner, Edge::Right, center_y, sw, sh, session_p, radius, k),
+                place(inner, side_edge, center_y, sw, sh, session_p, radius, k),
                 true,
             ),
         };
-        // The OSD sits beside a session menu on the right when both are open.
-        let session_room = if session_right {
+        // The OSD sits beside a session menu on that edge when both are open.
+        let session_room = if session_apart {
             sw * session_p.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let osd_inner = Rect::new(inner.x, inner.y, inner.w - session_room, inner.h);
+        let on_left = side_edge == Edge::Left;
+        let osd_inner = Rect::new(
+            if on_left {
+                inner.x + session_room
+            } else {
+                inner.x
+            },
+            inner.y,
+            inner.w - session_room,
+            inner.h,
+        );
         // The OSD, then the mixer out of its side toward the middle.
         let osd_place = place(
             osd_inner,
-            Edge::Right,
+            side_edge,
             center_y,
             ow,
             oh,
@@ -696,20 +764,24 @@ impl Screen {
             k,
         );
         let (mw, mh) = mixer::size(ctx);
-        let osd_left = if osd_place.blob.is_some() {
-            osd_place.clip.x
+        let osd_shown = if osd_place.blob.is_some() {
+            osd_place.clip.w
         } else {
-            osd_inner.right()
+            0.0
         };
         let mixer_inner = Rect::new(
-            osd_inner.x,
+            if on_left {
+                osd_inner.x + osd_shown
+            } else {
+                osd_inner.x
+            },
             osd_inner.y,
-            (osd_left - osd_inner.x).max(0.0),
+            (osd_inner.w - osd_shown).max(0.0),
             osd_inner.h,
         );
         let mixer_place = place(
             mixer_inner,
-            Edge::Right,
+            side_edge,
             center_y,
             mw,
             mh,
@@ -833,6 +905,26 @@ impl Screen {
                     inner,
                 )
             },
+            keyboard: {
+                let (kw, kh) = crate::modules::keyboard::size(ctx);
+                let along = hug_along(
+                    self.bar_state.keyboard.map_or(center_along, along_of),
+                    across(kh, kw),
+                );
+                melt_into_frame(
+                    place(
+                        inner,
+                        bar_edge,
+                        along,
+                        kw,
+                        kh,
+                        self.keyboard.progress(now),
+                        radius,
+                        k,
+                    ),
+                    inner,
+                )
+            },
             update: {
                 let (uw, uh) = update::size(ctx);
                 // At the bar's far end, clear of the frame's corner.
@@ -934,8 +1026,22 @@ impl Screen {
                 Edge::Left => Rect::new(inner.x, center_y - dh / 2.0, dw, dh),
                 Edge::Right => Rect::new(inner.right() - dw, center_y - dh / 2.0, dw, dh),
             },
-            osd_open: Rect::new(inner.right() - ow, center_y - oh / 2.0, ow, oh),
-            mixer_open: Rect::new(inner.right() - ow - mw, center_y - mh / 2.0, mw, mh),
+            osd_open: Rect::new(
+                if on_left { inner.x } else { inner.right() - ow },
+                center_y - oh / 2.0,
+                ow,
+                oh,
+            ),
+            mixer_open: Rect::new(
+                if on_left {
+                    inner.x + ow
+                } else {
+                    inner.right() - ow - mw
+                },
+                center_y - mh / 2.0,
+                mw,
+                mh,
+            ),
             bar_width: bar_w,
             border,
             size: (w, h),
@@ -951,6 +1057,8 @@ impl Screen {
             self.placements.update,
             self.placements.wifi,
             self.placements.bluetooth,
+            self.placements.battery,
+            self.placements.keyboard,
             self.placements.windows,
             self.placements.folder,
         ]
@@ -1090,7 +1198,8 @@ impl Screen {
             .launch_drag
             .as_ref()
             .filter(|d| d.moving)
-            .map(|d| (d.app_id.clone(), d.at));
+            .map(|d| (d.app_id.clone(), d.at))
+            .or_else(|| self.desk_ghost.clone());
         gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, |p| {
             let mut ui = Ui {
                 p,
@@ -1134,7 +1243,7 @@ impl Screen {
                 ui.p.unclip();
             }
             // An app held over the bar: the bar lights up where it lands.
-            if drop_hint {
+            if drop_hint == Some(BarDrop::Pins) {
                 let lit = bar_rect.inset(3.0);
                 let radius = lit.w.min(lit.h) / 2.0;
                 ui.p.glow(lit, radius, palette.primary.with_alpha(0.55), 14.0);
@@ -1175,6 +1284,11 @@ impl Screen {
             drawer(&mut ui, &placements.wifi, wifi::draw);
             drawer(&mut ui, &placements.bluetooth, bluetooth::draw);
             drawer(&mut ui, &placements.battery, battery::draw);
+            drawer(
+                &mut ui,
+                &placements.keyboard,
+                crate::modules::keyboard::draw,
+            );
             let window_app = window_app.as_ref().map(|(_, app)| app);
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app);
@@ -1182,6 +1296,20 @@ impl Screen {
             drawer(&mut ui, &placements.folder, |ui, r| {
                 crate::modules::folder::draw(ui, r, open_folder.as_ref());
             });
+            // Held over a folder: its tile and its gallery light up.
+            if let Some(BarDrop::Folder(k)) = drop_hint {
+                if let Some((tile, _)) = bar_state.folder_tiles.iter().find(|(_, n)| *n == k) {
+                    let radius = tile.w * 0.24;
+                    ui.p.glow(*tile, radius, palette.primary.with_alpha(0.7), 10.0);
+                    ui.p.outline(*tile, radius, 2.0, palette.primary);
+                }
+                if bar_state.folder_open == Some(k) {
+                    let area = placements.folder.clip.inset(5.0);
+                    let radius = tokens.rounding.large;
+                    ui.p.rect(area, radius, palette.primary.with_alpha(0.12));
+                    ui.p.outline(area, radius, 1.5, palette.primary.with_alpha(0.8));
+                }
+            }
             // The charger's notice, in the lower right corner of the main
             // screen.
             if primary {

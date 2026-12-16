@@ -39,6 +39,8 @@ pub struct BarState {
     pub network: Option<Rect>,
     /// The Bluetooth icon last frame, for the Bluetooth panel.
     pub bluetooth: Option<Rect>,
+    /// The keyboard language last frame, for its bubble.
+    pub keyboard: Option<Rect>,
     /// The battery icon last frame, for the battery panel.
     pub battery: Option<Rect>,
     /// The power button (the user's picture) last frame, for the session
@@ -61,6 +63,7 @@ impl Default for BarState {
             tray: None,
             network: None,
             bluetooth: None,
+            keyboard: None,
             battery: None,
             power: None,
             folder_tiles: Vec::new(),
@@ -311,6 +314,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.tray = None;
     state.network = None;
     state.bluetooth = None;
+    state.keyboard = None;
     state.battery = None;
     state.power = None;
     if let Some(first) = centered.then(|| slots.iter().flatten().next()).flatten() {
@@ -849,15 +853,11 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
             .take(4)
             .cloned()
             .collect();
-        if apps.is_empty() {
-            let (x, y) = tile.center();
-            ui.p.icon(crate::icons::FOLDER, x, y, side * 0.5, 1.0, a);
-            continue;
-        }
-        // Four little icons in a square, as phones show folders.
+        // A little gallery: four places in a square, filled with the first
+        // apps' icons.
         let inner = square.inset(side * 0.1);
         let mini = inner.w / 2.0 - 1.0;
-        for (n, id) in apps.iter().enumerate() {
+        for n in 0..4 {
             let (col, row) = ((n % 2) as f32, (n / 2) as f32);
             let at = Rect::new(
                 inner.x + col * (mini + 2.0),
@@ -865,6 +865,17 @@ fn folders(ui: &mut Ui, state: &mut BarState, tiles: &[(usize, Rect)], side: f32
                 mini,
                 mini,
             );
+            let Some(id) = apps.get(n) else {
+                // Still empty. A group with no apps at all shows its four
+                // places in the accent colour, so it reads as a gallery.
+                let (colour, alpha) = if apps.is_empty() {
+                    (a, 0.75)
+                } else {
+                    (pal.on_surface, 0.1)
+                };
+                ui.p.rect(at.inset(1.0), mini * 0.28, colour.with_alpha(alpha));
+                continue;
+            };
             if let Some(image) = ui.state.icons.get(id) {
                 ui.p.image_fit(image_key(id), &image, at);
             } else {
@@ -1101,7 +1112,7 @@ fn statuses(ui: &Ui) -> Vec<Status> {
                 "lockStatus" if ui.state.caps_lock || ui.state.num_lock => Status::Lock,
                 "audio" => Status::Audio,
                 "microphone" => Status::Microphone,
-                "kbLayout" if ui.state.kb_layout.is_some() => Status::KbLayout,
+                "kbLayout" if ui.state.keyboard.code().is_some() => Status::KbLayout,
                 "network" => Status::Network,
                 "bluetooth" if ui.state.bluetooth.is_some() => Status::Bluetooth,
                 "battery" if ui.state.battery.is_some() => Status::Battery,
@@ -1307,14 +1318,18 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                 ui.click(cell, Action::OpenSoundSettings);
             }
             Status::KbLayout => {
-                let layout = ui.state.kb_layout.clone().unwrap_or_default();
-                let short: String = layout.chars().take(2).collect::<String>().to_uppercase();
-                ui.p.text(
-                    &short,
-                    cell,
-                    TextStyle::new(t.font.smaller).weight(700.0).center().mono(),
-                    a,
-                );
+                let code = ui.state.keyboard.code().unwrap_or_default();
+                // Three letters fit the same place as two.
+                let size = if code.len() > 2 {
+                    t.font.small * 0.95
+                } else {
+                    t.font.smaller
+                };
+                let style = TextStyle::new(size).weight(700.0).center();
+                ui.p.text(code, cell, style, a);
+                // The languages come out beside it.
+                state.keyboard = Some(cell);
+                ui.click(cell, Action::ToggleKeyboard);
             }
             Status::Network => {
                 let online = !matches!(ui.state.network, Some(Network::Offline) | None);

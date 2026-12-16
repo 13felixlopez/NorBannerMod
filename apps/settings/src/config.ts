@@ -86,8 +86,6 @@ export interface Config {
     mediaStyle?: "front" | "classic";
     /** Arrangement of the Performance page gauges. */
     performanceStyle?: "rings" | "tiles" | "caelestia";
-    /** Local GIF/image path or an HTTPS URL for the Dashboard mascot. */
-    mascot?: string;
   };
   launcher: {
     enabled: boolean; showOnHover: boolean; dragThreshold: number; maxShown: number;

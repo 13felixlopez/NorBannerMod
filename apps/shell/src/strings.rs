@@ -1124,6 +1124,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "keyboard_title",
+        [
+            "Keyboard language",
+            "Idioma del teclado",
+            "Langue du clavier",
+            "Idioma do teclado",
+        ],
+    ),
+    (
+        "keyboard_settings",
+        [
+            "Add or remove languages",
+            "Añadir o quitar idiomas",
+            "Ajouter ou retirer des langues",
+            "Adicionar ou remover idiomas",
+        ],
+    ),
+    (
         "battery_title",
         ["Battery", "Batería", "Batterie", "Bateria"],
     ),

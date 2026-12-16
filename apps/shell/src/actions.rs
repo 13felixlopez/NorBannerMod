@@ -99,6 +99,12 @@ pub enum Action {
     ToggleBluetooth,
     /// Opens or closes the battery panel beside the bar's battery icon.
     ToggleBattery,
+    /// Opens or closes the keyboard languages beside the bar's indicator.
+    ToggleKeyboard,
+    /// Types with the installed layout that has this handle.
+    SetKeyboard(isize),
+    /// Windows' settings for languages and keyboards.
+    OpenKeyboardSettings,
     /// Looks for Bluetooth devices nearby.
     BluetoothSearch,
     /// Turns the Bluetooth radio on or off.

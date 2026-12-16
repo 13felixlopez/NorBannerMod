@@ -189,6 +189,24 @@ pub(crate) fn tap(keys: &[VIRTUAL_KEY]) {
     }
 }
 
+/// Sends a mouse event that does nothing: Windows lets the program behind the
+/// last input bring its window to the front.
+pub fn claim_input() {
+    let input = INPUT {
+        r#type: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_MOUSE,
+        ..Default::default()
+    };
+    // SAFETY: The array lives for the duration of the call.
+    unsafe {
+        SendInput(&[input], size_of::<INPUT>() as i32);
+    }
+}
+
+/// Presses Esc: closes a Windows panel that has the focus.
+pub fn press_escape() {
+    tap(&[VK_ESCAPE]);
+}
+
 /// Opens the Windows Start menu, exactly as the Windows key does.
 pub fn open_start_menu() {
     tap(&[VK_LWIN]);

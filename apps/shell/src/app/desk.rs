@@ -22,6 +22,7 @@ use crate::{
     desktop::{DesktopLayer, Drag, Grab},
     menu::Entry,
     modules::widgets::{self, DeskIcon, DeskView, GRID},
+    screen::BarDrop,
     strings::{self, word},
     tokens::Tokens,
     ui::{HitKind, Ui},
@@ -961,17 +962,23 @@ impl App {
                 drag.moved = true;
                 self.desks[i].dirty = true;
             }
-            let pinnable = drag.moved && drag.ids.iter().any(|id| super::pinnable_path(id));
-            // Over the bar (another window): it lights up where they land.
-            let over = if pinnable {
-                self.bar_under(i, x, y).map(|(s, _, _)| s)
-            } else {
-                None
-            };
+            let held = drag.moved.then(|| (drag.ids.clone(), drag.anchor.clone()));
+            // Over the bar or a folder (another window): it lights up where
+            // they land, and the item is drawn there.
+            let over = held.and_then(|(ids, anchor)| {
+                let (n, drop, at) = self.bar_under(i, x, y)?;
+                ids.iter()
+                    .any(|id| super::lands(drop, id))
+                    .then_some((n, drop, (anchor, at)))
+            });
             for (n, screen) in self.screens.iter_mut().enumerate() {
-                let lit = over == Some(n);
-                if screen.bar_drop != lit {
-                    screen.bar_drop = lit;
+                let (drop, ghost) = match &over {
+                    Some((s, drop, ghost)) if *s == n => (Some(*drop), Some(ghost.clone())),
+                    _ => (None, None),
+                };
+                if screen.bar_drop != drop || screen.desk_ghost != ghost {
+                    screen.bar_drop = drop;
+                    screen.desk_ghost = ghost;
                     screen.dirty = true;
                 }
             }
@@ -1110,10 +1117,10 @@ impl App {
         }
     }
 
-    /// The screen whose bar is under the point (`x`, `y`) of desktop layer
-    /// `i` (its window's pixels), with the point in that screen's logical
-    /// pixels.
-    fn bar_under(&self, i: usize, x: i32, y: i32) -> Option<(usize, f32, f32)> {
+    /// The screen whose bar (or open folder) is under the point (`x`, `y`)
+    /// of desktop layer `i` (its window's pixels), where a drop there lands,
+    /// and the point in that screen's logical pixels.
+    fn bar_under(&self, i: usize, x: i32, y: i32) -> Option<(usize, BarDrop, (f32, f32))> {
         let rect = self.desks[i].rect;
         let (px, py) = (rect.left + x, rect.top + y);
         let side = self.config.bar.side;
@@ -1124,7 +1131,7 @@ impl App {
                 return None;
             }
             let (lx, ly) = s.to_logical(px - s.rect.left, py - s.rect.top);
-            s.over_bar(lx, ly, side).then_some((n, lx, ly))
+            s.drop_at(lx, ly, side).map(|drop| (n, drop, (lx, ly)))
         })
     }
 
@@ -1155,28 +1162,16 @@ impl App {
         }
         if let Some(drag) = self.desk_icon_drag.take() {
             for screen in &mut self.screens {
-                if screen.bar_drop {
-                    screen.bar_drop = false;
+                if screen.bar_drop.take().is_some() | screen.desk_ghost.take().is_some() {
                     screen.dirty = true;
                 }
             }
             // Let go over the bar: pinned (or put in the folder under the
             // pointer), not moved on the desktop.
             if drag.moved
-                && let Some((s, bx, by)) = self.bar_under(i, x, y)
+                && let Some((_, drop, _)) = self.bar_under(i, x, y)
             {
-                let folder = self.screens[s]
-                    .bar_state
-                    .folder_tiles
-                    .iter()
-                    .find(|(r, _)| r.inset(-4.0).contains(bx, by))
-                    .map(|(_, k)| *k);
-                for id in drag.ids.iter().filter(|id| super::pinnable_path(id)) {
-                    match folder {
-                        Some(k) => self.add_to_folder(k, id),
-                        None => self.pin_path(id),
-                    }
-                }
+                self.drop_on_bar(drop, &drag.ids);
                 self.mark_desks_dirty();
                 return;
             }
