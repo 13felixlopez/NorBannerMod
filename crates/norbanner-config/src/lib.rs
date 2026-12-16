@@ -170,6 +170,9 @@ section!(
         /// The glass around the windows: "soft" (it blurs and bends what is
         /// behind) or "clear" (only its edge shows).
         glass_frame: String = "soft".into(),
+        /// How much shows through the glass of the bar and the frame: 1 is
+        /// all of it, 0 the theme's solid colour.
+        frame_transparency: f32 = 1.0,
     }
 );
 

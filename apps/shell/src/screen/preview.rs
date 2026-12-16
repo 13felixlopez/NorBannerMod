@@ -83,6 +83,7 @@ fn preview() -> Result<()> {
             "bar",
             "bar-side",
             "bar-clear",
+            "bar-half",
             "bar-whole",
             "dashboard",
             "launcher",
@@ -97,7 +98,13 @@ fn preview() -> Result<()> {
             };
             let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
             config.bar.centered = view != "bar-whole";
-            config.theme.glass_frame = if view == "bar-clear" { "clear" } else { "soft" }.into();
+            config.theme.glass_frame = if matches!(view, "bar-clear" | "bar-half") {
+                "clear"
+            } else {
+                "soft"
+            }
+            .into();
+            config.theme.frame_transparency = if view == "bar-half" { 0.4 } else { 1.0 };
             config.bar.side = if view == "bar-side" {
                 norbanner_config::Side::Left
             } else {

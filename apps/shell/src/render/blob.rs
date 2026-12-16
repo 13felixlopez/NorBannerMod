@@ -85,6 +85,9 @@ pub struct Liquid {
     /// The frame is only its edge: nothing of it blurs, bends or shades
     /// what is behind.
     pub clear: bool,
+    /// How much the theme's colour fills the frame: 0 lets everything
+    /// through, 1 is solid.
+    pub solid: f32,
 }
 
 #[repr(C)]
@@ -104,6 +107,7 @@ struct Constants {
     liquid_tint: [f32; 4],
     behind_cover: [f32; 4],
     liquid_has: [f32; 4],
+    liquid_frame: [f32; 4],
     blobs: [[f32; 4]; MAX_BLOBS],
     radii: [[f32; 4]; MAX_BLOBS],
 }
@@ -380,6 +384,7 @@ impl Pipeline {
             liquid_tint: [0.0, 0.0, 1.0, 0.0],
             behind_cover: [0.0; 4],
             liquid_has: [0.0; 4],
+            liquid_frame: [0.0; 4],
             blobs: [[0.0; 4]; MAX_BLOBS],
             radii: [[0.0; 4]; MAX_BLOBS],
         };
@@ -407,6 +412,7 @@ impl Pipeline {
                 lone,
             ];
             constants.liquid_has[2] = liquid.frame;
+            constants.liquid_frame[0] = liquid.solid;
             constants.liquid_has[3] = if liquid.clear { 1.0 } else { 0.0 };
             // The shader tints with the plain colour.
             constants.surface = [c.r, c.g, c.b, 1.0];

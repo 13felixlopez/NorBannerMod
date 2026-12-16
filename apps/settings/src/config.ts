@@ -56,6 +56,8 @@ export interface Config {
     liquidGlass?: boolean; glassTint?: number;
     /** The glass around the windows: blurred, or only its edge. */
     glassFrame?: "soft" | "clear";
+    /** How much shows through the bar and the frame (0-1). */
+    frameTransparency?: number;
   };
   general: {
     language: Language;

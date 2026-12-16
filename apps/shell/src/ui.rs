@@ -66,6 +66,7 @@ pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
         // own pane.
         frame: if config.bar.centered { 1.0 } else { 0.2 },
         clear: config.theme.glass_frame == "clear",
+        solid: 1.0 - config.theme.frame_transparency.clamp(0.0, 1.0),
         ..liquid(config.theme.glass_tint, colour)
     };
     Some((look, colour))
@@ -83,6 +84,7 @@ pub fn liquid(tint: f32, colour: Color) -> Liquid {
         tint: tint.clamp(0.0, 1.0),
         frame: 1.0,
         clear: false,
+        solid: 0.0,
         dark: 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b < 0.5,
     }
 }

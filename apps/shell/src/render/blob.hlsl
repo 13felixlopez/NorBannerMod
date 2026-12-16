@@ -18,6 +18,7 @@ cbuffer Scene : register(b0)
     float4 liquidTint;   // x: tint 0-1, y: dark theme (0/1), z: opacity, w: lone lens (0/1)
     float4 behindCover;  // behind uv = pixel * xy + zw
     float4 liquidHas;    // x: sharp wallpaper, y: picture of what is behind, z: how much the frame tints, w: the frame is only its edge (0/1)
+    float4 liquidFrame;  // x: how much the theme's colour fills the frame (0-1)
     float4 blobs[24];    // x, y, w, h
     float4 blobRadii[24];// radius in x
 };
@@ -169,9 +170,12 @@ float4 liquidGlass(float2 p, float d)
     // Even the clearest glass keeps its words readable.
     float words = max(carries, liquidHas.z);
     float tint = saturate(liquidTint.x * 0.6 * (1.0 - bare)
-        + max(liquidTint.x, 0.22 * words) * 2.7 * clash * lerp(1.0, step(0.5, words), bare));
+        + max(liquidTint.x, 0.22 * words) * 2.7 * clash * (1.0 - bare));
     float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
     result = float4(ink * tint, tint) + result * (1.0 - tint);
+    // The frame and the bar as solid as asked for.
+    float solid = liquidFrame.x * (1.0 - liquidTint.w) * smoothstep(-3.0, 3.0, hole);
+    result = float4(surfaceColor.rgb * solid, solid) + result * (1.0 - solid);
 
     // Light: a bright hairline on the edge that faces it and on the one
     // opposite, where it leaves the glass, and a soft sheen on the bevel.

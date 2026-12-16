@@ -365,7 +365,8 @@ export function App() {
     { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
     { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
     { section: "style", label: t.liquidGlass, hint: t.liquidGlassHint, target: "liquid-glass", keywords: "liquid glass cristal liquido vidrio transparente apple ios" },
-    { section: "style", label: t.glassFrame, target: "liquid-glass", keywords: "glass frame edge border clear borde marco transparente borroso" },
+    { section: "style", label: t.glassFrame, target: "liquid-glass", keywords: "glass frame edge border clear borde marco fondo barra transparente borroso" },
+    { section: "style", label: t.frameTransparency, target: "liquid-glass", keywords: "bar frame background transparency opacity fondo barra marco transparencia opacidad" },
     { section: "style", label: t.variant, target: "theme-colour", keywords: "variant variante esquema scheme" },
     { section: "style", label: t.wallpaperGalleryTitle, target: "wallpaper", keywords: "wallpaper background fondo pantalla imagen" },
     { section: "style", label: t.transparency, hint: t.transparencyHint, target: "transparency", keywords: "transparency blur glass transparencia cristal" },
@@ -551,10 +552,14 @@ export function App() {
         <SubRow open={config.theme.liquidGlass ?? false} label={t.glassFrame}>
           <Segmented<"soft" | "clear"> label={t.glassFrame} value={config.theme.glassFrame ?? "soft"}
             options={[
-              { value: "soft", label: t.glassFrameSoft },
               { value: "clear", label: t.glassFrameClear },
+              { value: "soft", label: t.glassFrameSoft },
             ]}
             onChange={(glassFrame) => change({ theme: { glassFrame } })} />
+        </SubRow>
+        <SubRow open={config.theme.liquidGlass ?? false} label={t.frameTransparency}>
+          <Slider label={t.frameTransparency} unit="%" min={0} max={100} value={Math.round((config.theme.frameTransparency ?? 1) * 100)}
+            onChange={(v) => change({ theme: { frameTransparency: v / 100 } })} />
         </SubRow>
         <Row label={t.variant} stacked>
           <div className="chips" role="radiogroup" aria-label={t.variant}>
