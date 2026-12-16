@@ -718,6 +718,101 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "star_continue",
+        ["CONTINUE?", "CONTINUAR?", "CONTINUER ?", "CONTINUAR?"],
+    ),
+    ("star_yes", ["YES", "SI", "OUI", "SIM"]),
+    (
+        "live_wallpaper",
+        [
+            "Animated wallpaper (GIF or video)…",
+            "Fondo animado (GIF o vídeo)…",
+            "Fond animé (GIF ou vidéo)…",
+            "Fundo animado (GIF ou vídeo)…",
+        ],
+    ),
+    (
+        "live_wallpaper_off",
+        [
+            "Remove the animated wallpaper",
+            "Quitar el fondo animado",
+            "Retirer le fond animé",
+            "Remover o fundo animado",
+        ],
+    ),
+    (
+        "folder_empty",
+        [
+            "Drag apps here from the menu, or right-click an app",
+            "Arrastra apps aquí desde el menú, o clic derecho en una app",
+            "Glissez des apps ici depuis le menu, ou clic droit sur une app",
+            "Arraste apps para cá do menu, ou clique com o botão direito numa app",
+        ],
+    ),
+    (
+        "new_folder",
+        [
+            "New app folder",
+            "Nueva carpeta de apps",
+            "Nouveau dossier d'apps",
+            "Nova pasta de apps",
+        ],
+    ),
+    (
+        "new_folder_desc",
+        [
+            "A folder in the bar for your apps (Games, Office…)",
+            "Una carpeta en la barra para tus apps (Juegos, Office…)",
+            "Un dossier dans la barre pour vos apps (Jeux, Office…)",
+            "Uma pasta na barra para as suas apps (Jogos, Office…)",
+        ],
+    ),
+    (
+        "folder_type_name",
+        [
+            "Type the folder's name",
+            "Escribe el nombre de la carpeta",
+            "Tapez le nom du dossier",
+            "Escreva o nome da pasta",
+        ],
+    ),
+    (
+        "folder_create",
+        [
+            "Create the folder",
+            "Crear la carpeta",
+            "Créer le dossier",
+            "Criar a pasta",
+        ],
+    ),
+    (
+        "folder_add",
+        ["Add to {}", "Añadir a {}", "Ajouter à {}", "Adicionar a {}"],
+    ),
+    (
+        "folder_remove",
+        [
+            "Remove from {}",
+            "Quitar de {}",
+            "Retirer de {}",
+            "Remover de {}",
+        ],
+    ),
+    (
+        "folder_rename",
+        ["Rename", "Renombrar", "Renommer", "Renomear"],
+    ),
+    (
+        "folder_delete",
+        [
+            "Delete the folder",
+            "Eliminar la carpeta",
+            "Supprimer le dossier",
+            "Excluir a pasta",
+        ],
+    ),
+    ("star_no", ["NO", "NO", "NON", "NAO"]),
+    (
         "star_auto",
         ["STARTING IN", "EMPIEZA EN", "DEBUT DANS", "COMECA EM"],
     ),

@@ -202,6 +202,17 @@ pub struct Drag {
     pub horizontal: bool,
 }
 
+/// An app being dragged from the launcher, to be dropped on the bar.
+#[derive(Clone, Debug)]
+pub struct LaunchDrag {
+    pub app_id: String,
+    /// Where the press started, and where the pointer is now.
+    pub from: (f32, f32),
+    pub at: (f32, f32),
+    /// Past the threshold: a drag, not a click.
+    pub moving: bool,
+}
+
 /// A pinned app being dragged along the bar to a new place.
 #[derive(Clone, Copy, Debug)]
 pub struct PinDrag {
@@ -243,6 +254,8 @@ pub struct Screen {
     pub windows: Drawer,
     /// Which app that panel lists, and the height it opens at.
     pub window_app: Option<(Rect, crate::state::DesktopApp)>,
+    /// The bubble of an app folder, beside its tile.
+    pub folder: Drawer,
     /// The dashboard was opened by a shortcut or click, not hover: it stays
     /// until the pointer has been over it and left.
     pub dashboard_pinned: bool,
@@ -274,6 +287,9 @@ pub struct Screen {
     pub pressed: Option<crate::actions::Action>,
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
+    pub launch_drag: Option<LaunchDrag>,
+    /// Something pinnable is held over the bar: it lights up.
+    pub bar_drop: bool,
     pub dirty: bool,
     transparent: bool,
     activatable: bool,
@@ -294,6 +310,7 @@ pub struct Placements {
     pub bluetooth: Placement,
     pub battery: Placement,
     pub windows: Placement,
+    pub folder: Placement,
     /// Where each drawer would be fully open (for hover triggers).
     pub dashboard_open: Rect,
     pub osd_open: Rect,
@@ -304,6 +321,20 @@ pub struct Placements {
 }
 
 impl Screen {
+    /// Whether a point (logical) is over the bar's edge strip, where a
+    /// dragged app is pinned. A bar that slides away still takes drops on
+    /// its edge.
+    pub fn over_bar(&self, x: f32, y: f32, side: norbanner_config::Side) -> bool {
+        let (w, h) = self.placements.size;
+        let depth = self.placements.bar_width.max(32.0);
+        match side {
+            norbanner_config::Side::Left => x < depth,
+            norbanner_config::Side::Right => x > w - depth,
+            norbanner_config::Side::Top => y < depth,
+            norbanner_config::Side::Bottom => y > h - depth,
+        }
+    }
+
     pub fn new(gpu: &Gpu, monitor: isize, rect: RECT, scale: f32) -> Result<Self> {
         // One pixel short on the right edge of the primary monitor only
         // (the one at the virtual screen's origin). A window covering it
@@ -366,6 +397,7 @@ impl Screen {
             tray: Drawer::default(),
             update: Drawer::default(),
             windows: Drawer::default(),
+            folder: Drawer::default(),
             window_app: None,
             dashboard_pinned: false,
             session_pinned: false,
@@ -387,6 +419,8 @@ impl Screen {
             pressed: None,
             drag: None,
             pin_drag: None,
+            launch_drag: None,
+            bar_drop: false,
             dirty: true,
             transparent: true,
             activatable: false,
@@ -456,6 +490,7 @@ impl Screen {
             self.bluetooth.set(false, anim_scale, now);
             self.battery.set(false, anim_scale, now);
             self.windows.set(false, anim_scale, now);
+            self.folder.set(false, anim_scale, now);
         } else if self.hidden {
             // SAFETY: Shows our own window again without focusing it.
             unsafe {
@@ -479,6 +514,7 @@ impl Screen {
             || self.bluetooth.animating(now)
             || self.battery.animating(now)
             || self.windows.animating(now)
+            || self.folder.animating(now)
             || self.dash_state.animating(now)
             || self.bar_width.animating(now)
             || self.fullscreen.animating(now)
@@ -856,6 +892,40 @@ impl Screen {
                     k,
                 )
             },
+            folder: {
+                let open = self.bar_state.folder_open;
+                let anchor = open.and_then(|k| {
+                    self.bar_state
+                        .folder_tiles
+                        .iter()
+                        .find(|(_, n)| *n == k)
+                        .map(|(r, _)| *r)
+                });
+                let apps = open
+                    .and_then(|k| config.bar.folders.get(k))
+                    .map_or(0, |f| f.apps.len());
+                let (fw, fh) = crate::modules::folder::size(ctx, apps);
+                let along = match bar_edge {
+                    Edge::Left | Edge::Right => {
+                        anchor.map_or(center_along, |r| r.center().1) - ctx.t.bar_inner * 0.4
+                            + fh / 2.0
+                    }
+                    Edge::Top | Edge::Bottom => {
+                        anchor.map_or(center_along, |r| r.center().0) - ctx.t.bar_inner * 0.4
+                            + fw / 2.0
+                    }
+                };
+                place(
+                    inner,
+                    bar_edge,
+                    along,
+                    fw,
+                    fh,
+                    self.folder.progress(now),
+                    radius,
+                    k,
+                )
+            },
             osd: osd_place,
             mixer: mixer_place,
             dashboard_open: match Edge::from(config.dashboard.side) {
@@ -882,6 +952,7 @@ impl Screen {
             self.placements.wifi,
             self.placements.bluetooth,
             self.placements.windows,
+            self.placements.folder,
         ]
         .iter()
         .filter_map(|p| p.blob)
@@ -1011,6 +1082,15 @@ impl Screen {
         let monitor = self.monitor;
         let mixer_open = self.mixer.wanted;
         let window_app = self.window_app.clone();
+        let open_folder = bar_state
+            .folder_open
+            .and_then(|k| config.bar.folders.get(k).cloned());
+        let drop_hint = self.bar_drop;
+        let ghost = self
+            .launch_drag
+            .as_ref()
+            .filter(|d| d.moving)
+            .map(|d| (d.app_id.clone(), d.at));
         gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, |p| {
             let mut ui = Ui {
                 p,
@@ -1053,6 +1133,13 @@ impl Screen {
                 ui.p.opacity = before;
                 ui.p.unclip();
             }
+            // An app held over the bar: the bar lights up where it lands.
+            if drop_hint {
+                let lit = bar_rect.inset(3.0);
+                let radius = lit.w.min(lit.h) / 2.0;
+                ui.p.glow(lit, radius, palette.primary.with_alpha(0.55), 14.0);
+                ui.p.rect(lit, radius, palette.primary.with_alpha(0.14));
+            }
             drawer(&mut ui, &placements.lyrics, lyrics::draw);
             drawer(&mut ui, &placements.dashboard, |ui, r| {
                 // Drawn with the dashboard's own size.
@@ -1092,10 +1179,23 @@ impl Screen {
             drawer(&mut ui, &placements.windows, |ui, r| {
                 window_list::draw(ui, r, window_app);
             });
+            drawer(&mut ui, &placements.folder, |ui, r| {
+                crate::modules::folder::draw(ui, r, open_folder.as_ref());
+            });
             // The charger's notice, in the lower right corner of the main
             // screen.
             if primary {
                 battery::plug_notice(&mut ui, scene_inner, now);
+            }
+            // The app dragged out of the launcher follows the pointer.
+            if let Some((app_id, (x, y))) = &ghost
+                && let Some(image) = ui.state.icons.get(app_id)
+            {
+                let side = 44.0;
+                let rect = Rect::new(x - side / 2.0, y - side / 2.0, side, side);
+                ui.p.faded(0.85, |p| {
+                    p.image_fit(crate::state::image_key(app_id), &image, rect);
+                });
             }
             // The intro or the Game Over, over everything.
             if let Some(overlay) = state.overlay {

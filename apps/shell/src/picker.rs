@@ -18,6 +18,26 @@ use windows::{
 /// as itself, not what it points to, so its own icon and arguments are
 /// kept. Blocks until the picker closes; needs COM on this thread.
 pub fn program(owner: HWND, title: &str) -> Option<String> {
+    pick(
+        owner,
+        title,
+        w!("Programs and shortcuts"),
+        w!("*.exe;*.lnk;*.url;*.bat;*.cmd"),
+    )
+}
+
+/// Asks for a GIF or a video (an animated wallpaper) and returns its path,
+/// or `None` when cancelled. Blocks until the picker closes; needs COM.
+pub fn animation(owner: HWND, title: &str) -> Option<String> {
+    pick(
+        owner,
+        title,
+        w!("GIF and video"),
+        w!("*.gif;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi"),
+    )
+}
+
+fn pick(owner: HWND, title: &str, kind: PCWSTR, spec: PCWSTR) -> Option<String> {
     let title = HSTRING::from(title);
     // SAFETY: COM calls on this (COM) thread; the strings outlive them and
     // the returned path is freed with CoTaskMemFree.
@@ -25,8 +45,8 @@ pub fn program(owner: HWND, title: &str) -> Option<String> {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let filters = [COMDLG_FILTERSPEC {
-            pszName: w!("Programs and shortcuts"),
-            pszSpec: w!("*.exe;*.lnk;*.url;*.bat;*.cmd"),
+            pszName: kind,
+            pszSpec: spec,
         }];
         dialog.SetFileTypes(&filters).ok()?;
         let options = dialog.GetOptions().ok()?;

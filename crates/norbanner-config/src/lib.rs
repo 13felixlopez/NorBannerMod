@@ -318,8 +318,20 @@ section!(
         /// first pin or unpin in the bar starts this list from them.
         #[serde(skip_serializing_if = "Option::is_none")]
         pins: Option<Vec<String>> = None,
+        /// The user's app folders beside the pins (Games, Office…), each
+        /// opening as a bubble of its apps.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        folders: Vec<BarFolder> = Vec::new(),
     }
 );
+
+/// An app folder in the bar: a name the user gave it and its apps' ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarFolder {
+    pub name: String,
+    pub apps: Vec<String>,
+}
 
 section!(
     /// The drawer at the top: date, calendar, media, resources.
@@ -788,6 +800,11 @@ section!(
         icon_categories: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// Each category box's place, columns and state, by category key.
         fences: std::collections::BTreeMap<String, FenceSetting> = std::collections::BTreeMap::new(),
+        /// An animated wallpaper behind the icons and widgets: a GIF or a
+        /// video file. Empty: Windows' wallpaper shows. Wallpaper Engine,
+        /// while it runs, always comes first.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        live_wallpaper: String = String::new(),
         /// Arrangements the user saved as themes.
         themes: Vec<DesktopTheme> = Vec::new(),
         /// The widgets of each arrangement of screens (keyed by their sizes,

@@ -49,7 +49,7 @@ mod theme {
     pub const PAGE_SLIDE_SECONDS: f32 = 0.28;
     pub const CALENDAR_SLIDE_SECONDS: f32 = 0.26;
     pub const UPTIME_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
-    pub const PROFILE_AVATAR_HEIGHT: f32 = 64.0;
+    pub const PROFILE_AVATAR_HEIGHT: f32 = 52.0;
     pub const CALENDAR_WEEKDAY_WIDTH: f32 = 0.72;
     pub const CALENDAR_MUTED_ALPHA: f32 = 0.46;
     pub const CALENDAR_MONTH_HEADER_EM: f32 = 2.0;
@@ -211,7 +211,9 @@ struct Layout {
 
 fn layout(ui: &Ctx) -> Layout {
     let t = ui.t;
-    let cell = t.font.normal * 2.2;
+    // Compact: the calendar's cell sets the panel's height and much of its
+    // width.
+    let cell = t.font.normal * 1.85;
     // Base the compact clock column on the widest abbreviated weekday in
     // the user's locale, so even long native abbreviations fit cleanly.
     static WEEKDAY_ABBREVIATION_CHARS: OnceLock<usize> = OnceLock::new();
@@ -227,7 +229,7 @@ fn layout(ui: &Ctx) -> Layout {
     // The cover style wants room: the song takes more width.
     let front = ui.config.dashboard.media_style != "classic";
     let media = if front {
-        t.dash_media_width * 1.3
+        t.dash_media_width * 1.1
     } else {
         t.dash_media_width
     };
@@ -236,7 +238,7 @@ fn layout(ui: &Ctx) -> Layout {
         row_h: cell * 7.0 + t.font.large * 2.0 + t.padding.large * 2.0,
         date_w,
         calendar_w: cell * 7.0 + t.padding.large * 2.0,
-        resources_w: t.font.normal * 11.0 + t.padding.large * 2.0,
+        resources_w: t.font.normal * 9.0 + t.padding.large * 2.0,
         media_w: media,
     }
 }
@@ -671,7 +673,9 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
             pal.tertiary
         },
     ];
-    let labels = [text().cpu, text().memory, text().storage];
+    // Each meter is told by its icon (chip, memory, drive) rather than a
+    // title, which kept the panel wide.
+    let glyphs = [icons::MEMORY, icons::MEMORY_ALT, icons::HARD_DRIVE];
 
     let area = rect.inset(t.padding.medium);
     let gap = t.spacing.small;
@@ -692,10 +696,12 @@ fn resources_card(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let cx = tile.center().0;
         let label_y = tile.y + t.padding.medium;
         let label_h = t.font.small * 1.35;
-        ui.p.text(
-            labels[index],
-            Rect::new(tile.x + 2.0, label_y, tile.w - 4.0, label_h),
-            TextStyle::new(t.font.small * 0.84).weight(600.0).center(),
+        ui.p.icon(
+            glyphs[index],
+            cx,
+            label_y + label_h / 2.0,
+            t.icon.small,
+            0.0,
             pal.on_surface_variant,
         );
 

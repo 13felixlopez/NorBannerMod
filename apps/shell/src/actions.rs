@@ -127,6 +127,9 @@ pub enum Action {
     InstallUpdate,
     /// PLAY on the Star Play start screen.
     StarPlay,
+    /// Star Play's answer picked with the pointer: YES (`true`) enters
+    /// Norbanner, NO goes back to plain Windows.
+    StarChoose(bool),
     /// Puts the update bubble away until a newer version still.
     DismissUpdate,
     FocusWindow(isize),
@@ -134,6 +137,12 @@ pub enum Action {
     CloseWindow(isize),
     /// Pins an app to the bar, or unpins it (an app's id or a window's).
     TogglePin(String),
+    /// The bar's +: a new app folder, named in the launcher.
+    NewFolder,
+    /// The app folder at this place in the bar: its bubble opens.
+    OpenFolder(usize),
+    /// Makes an app folder with this name (or renames the one asked for).
+    CreateFolder(String),
     /// Something done to the desktop's widgets.
     Desk(Desk),
     CalendarMonth(i32),

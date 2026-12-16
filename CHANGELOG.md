@@ -6,15 +6,29 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [Unreleased]
+## [0.1.91]
 
 ### English
 
-- **Desktop icon sizes**: Settings → Panels → Desktop offers small, medium, large and custom sizes (16–64 px). Icon cells, spacing and labels scale together; changes apply live and are saved in `shell.json`.
+- **CONTINUE? at startup**: the intro now asks "CONTINUE?" in a glitchy arcade style painted with your theme's colours. YES (the default, after the countdown) enters Norbanner; NO goes back to plain Windows with its own taskbar. Choose with the arrows, Enter/Space or the mouse.
+- **App folders in the bar**: a new **+** after your apps creates a folder (type its name, e.g. "Games" or "Office"). Hover or click a folder to open a bubble with its apps. Add apps by dragging them from the launcher onto the folder, or with right-click → "Add to…"; right-click an app in the bubble to remove it, and right-click a folder to rename or delete it. Typing `>folder Name` in the launcher works too.
+- **Drag to pin**: drag an app from the launcher, or programs and shortcuts from the desktop, onto the bar to pin them. The bar lights up where they land.
+- **Animated wallpapers (GIF and video)**: desktop right-click → "Animated wallpaper (GIF or video)…". Videos play muted in a loop and are decoded by the graphics card, so they stay smooth and light. GIFs play with their own timing. Playback pauses while windows cover the desktop, and **Wallpaper Engine always comes first**: while it runs, Norbanner leaves the wallpaper to it.
+- **Google Fonts**: Settings → Appearance → Fonts can now search Google's free fonts, install one for your user with one click and use it in Norbanner (and in any app).
+- **A smaller dashboard top row**: a shorter profile and cells, and icons instead of the CPU, RAM and Disk titles on the meters.
+- **Desktop icon sizes** (thanks to @greikol4321-hub): Settings → Panels → Desktop offers small, medium, large and custom sizes (16–64 px). Icon cells, spacing and labels scale together; changes apply live and are saved in `shell.json`.
+- **The visualizer widget is back** in the desktop's right-click "Add widget" menu.
 
 ### Español
 
-- **Tamaño de los iconos del escritorio**: Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
+- **¿CONTINUAR? al empezar**: la intro ahora pregunta "¿CONTINUAR?" con un estilo arcade con glitch pintado con los colores de tu tema. SÍ (la opción por defecto, al acabar la cuenta atrás) entra en Norbanner; NO vuelve al Windows normal con su propia barra de tareas. Elige con las flechas, Enter/Espacio o el ratón.
+- **Carpetas de apps en la barra**: un nuevo **+** tras tus apps crea una carpeta (escribe su nombre, p. ej. "Juegos" u "Office"). Pasa el ratón o haz clic sobre una carpeta para abrir una burbuja con sus apps. Añade apps arrastrándolas desde el menú hasta la carpeta, o con clic derecho → "Añadir a…"; clic derecho en una app de la burbuja para quitarla, y clic derecho en una carpeta para renombrarla o eliminarla. También funciona escribir `>folder Nombre` en el menú.
+- **Arrastrar para anclar**: arrastra una app desde el menú, o programas y accesos directos desde el escritorio, hasta la barra para anclarlos. La barra se ilumina donde caen.
+- **Fondos animados (GIF y vídeo)**: clic derecho en el escritorio → "Fondo animado (GIF o vídeo)…". Los vídeos se reproducen en silencio y en bucle, decodificados por la tarjeta gráfica, así que van fluidos y ligeros. Los GIF se reproducen con sus propios tiempos. Se pausan mientras hay ventanas tapando el escritorio, y **Wallpaper Engine siempre tiene prioridad**: mientras esté abierto, Norbanner le deja el fondo a él.
+- **Google Fonts**: Ajustes → Apariencia → Fuentes ahora busca las fuentes gratuitas de Google, instala una para tu usuario con un clic y la usa en Norbanner (y en cualquier app).
+- **Fila de arriba del panel más pequeña**: perfil y celdas más bajos, e iconos en lugar de los títulos CPU, RAM y Disco en los medidores.
+- **Tamaño de los iconos del escritorio** (gracias a @greikol4321-hub): Configuración → Paneles → Escritorio ofrece tamaños pequeño, mediano, grande y personalizado (16–64 px). Las celdas, el espaciado y las etiquetas se ajustan juntos; los cambios se aplican al momento y se guardan en `shell.json`.
+- **Vuelve el widget visualizador** al menú "Añadir widget" del clic derecho del escritorio.
 
 ## [0.1.90]
 

@@ -307,6 +307,16 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
             }
             return (LRESULT(1), true);
         }
+        // Star Play's arrows move between YES and NO.
+        if !injected
+            && STAR_PLAY.load(Ordering::Relaxed)
+            && matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN)
+        {
+            if down {
+                events::push(Event::Service(crate::app::WM_STAR_TOGGLE));
+            }
+            return (LRESULT(1), true);
+        }
         if !injected {
             // Enter and Space never reach the hidden taskbar (see the top).
             // Injected ones still do: opening the hidden icons sends Enter.

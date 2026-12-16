@@ -12,6 +12,7 @@ import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n"
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { DesktopThemes } from "./DesktopThemes";
+import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
 export type Section = "style" | "bar" | "panels" | "look" | "performance" | "general" | "about";
@@ -64,7 +65,11 @@ function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
 function FontRow({ label, value, onChange }: { label: string; value: string; onChange: (font: string) => void }) {
   const [fonts, setFonts] = useState<string[]>([]);
   useEffect(() => {
-    listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
+    const load = () => listFonts().then(setFonts).catch(() => { /* The typed name still works. */ });
+    void load();
+    // A font installed from Google Fonts joins the list.
+    window.addEventListener(FONTS_CHANGED, load);
+    return () => window.removeEventListener(FONTS_CHANGED, load);
   }, []);
   // The configured font may not be installed: keep it visible as the choice.
   const options = fonts.includes(value) || !value ? fonts : [value, ...fonts];
@@ -939,6 +944,9 @@ export function App() {
           onChange={(sans) => change({ appearance: { font: { family: { sans } } } })} />
         <FontRow label={t.fontMono} value={config.appearance.font.family.mono}
           onChange={(mono) => change({ appearance: { font: { family: { mono } } } })} />
+        <Row label={t.googleFonts} stacked>
+          <GoogleFonts t={t} onUse={(sans) => change({ appearance: { font: { family: { sans } } } })} />
+        </Row>
       </Card>
     </>,
     performance: <>

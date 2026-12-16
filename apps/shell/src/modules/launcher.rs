@@ -702,6 +702,25 @@ fn commands(
         "wallpaper" if rest.contains(' ') => {
             return wallpapers(argument, config, wallpaper_previews);
         }
+        // `>folder Games`: a new app folder in the bar.
+        "folder" if rest.contains(' ') => {
+            let name = argument.trim();
+            return vec![if name.is_empty() {
+                command(
+                    crate::strings::word("folder_type_name"),
+                    crate::strings::word("new_folder_desc"),
+                    icons::FOLDER,
+                    Kind::Complete("folder ".into()),
+                )
+            } else {
+                command(
+                    name,
+                    crate::strings::word("folder_create"),
+                    icons::FOLDER,
+                    Kind::Run(Action::CreateFolder(name.to_string())),
+                )
+            }];
+        }
         "variant" if rest.contains(' ') => {
             return norbanner_theme::Variant::ALL
                 .iter()
@@ -781,6 +800,16 @@ fn commands(
                 }),
                 icons::BRIGHTNESS_HIGH,
                 Kind::Run(Action::ToggleNeon),
+            ),
+        ),
+        (
+            "folder",
+            2,
+            command(
+                crate::strings::word("new_folder"),
+                crate::strings::word("new_folder_desc"),
+                icons::FOLDER,
+                Kind::Complete("folder ".into()),
             ),
         ),
         (

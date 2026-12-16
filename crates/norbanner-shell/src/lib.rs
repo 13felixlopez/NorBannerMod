@@ -10,6 +10,7 @@ pub mod brightness;
 pub mod claude_usage;
 pub mod desktop_items;
 pub mod desktops;
+pub mod google_fonts;
 pub mod icon_cache;
 pub mod icons;
 pub mod imagery;

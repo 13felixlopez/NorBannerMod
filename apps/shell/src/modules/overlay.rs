@@ -68,10 +68,13 @@ impl Farewell {
 /// What fills the screen, and since when.
 #[derive(Clone, Copy, Debug)]
 pub enum Overlay {
-    /// The start screen; `pressed` once PLAY was pressed.
+    /// The start screen: CONTINUE? YES (Norbanner) or NO (plain Windows).
+    /// `pressed` once YES was chosen; `no` while NO is selected, which
+    /// holds the countdown.
     StarPlay {
         start: Instant,
         pressed: Option<Instant>,
+        no: bool,
     },
     /// The session ending.
     Bye(Instant, Farewell),
@@ -83,7 +86,31 @@ impl Overlay {
         Self::StarPlay {
             start: Instant::now(),
             pressed: None,
+            no: false,
         }
+    }
+
+    /// Star Play with the other answer selected. The countdown starts over,
+    /// and stays still while NO is selected.
+    #[must_use]
+    pub fn toggled(self, now: Instant) -> Self {
+        match self {
+            Self::StarPlay {
+                pressed: None, no, ..
+            } => Self::StarPlay {
+                start: now
+                    .checked_sub(std::time::Duration::from_secs_f32(ENTRANCE))
+                    .unwrap_or(now),
+                pressed: None,
+                no: !no,
+            },
+            other => other,
+        }
+    }
+
+    /// Star Play with NO selected.
+    pub fn says_no(self) -> bool {
+        matches!(self, Self::StarPlay { no: true, .. })
     }
 
     /// Seconds since it started.
@@ -104,10 +131,12 @@ impl Overlay {
     /// the countdown), or `None` while it still waits.
     pub fn entering(self, now: Instant) -> Option<f32> {
         match self {
-            Self::StarPlay { pressed, .. } => {
+            Self::StarPlay { pressed, no, .. } => {
                 let t = self.elapsed(now);
                 match pressed {
                     Some(at) => Some(now.saturating_duration_since(at).as_secs_f32()),
+                    // NO selected: no countdown runs out.
+                    None if no => None,
                     None => (t >= ENTRANCE + COUNTDOWN).then_some(t - ENTRANCE - COUNTDOWN),
                 }
             }
@@ -155,7 +184,7 @@ fn out_cubic(x: f32) -> f32 {
 pub fn draw(ui: &mut Ui, r: Rect, overlay: Overlay, now: Instant) {
     let t = overlay.elapsed(now);
     match overlay {
-        Overlay::StarPlay { .. } => star_play(ui, r, t, overlay.entering(now)),
+        Overlay::StarPlay { no, .. } => star_play(ui, r, t, overlay.entering(now), no),
         Overlay::Bye(_, farewell) => outro(ui, r, t, farewell),
     }
 }
@@ -335,7 +364,7 @@ fn pixel_text(p: &mut Painter, text: &str, cx: f32, top: f32, cell: f32, c: Colo
 
 // ---- Star Play -------------------------------------------------------------
 
-fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>) {
+fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>, no: bool) {
     let pal = *ui.pal;
     let (cx, cy) = r.center();
     let s = r.w.min(r.h);
@@ -378,130 +407,178 @@ fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>) {
             }
         }
 
-        // STAR PLAY dropping in.
+        // Light streaks across the screen, as on a worn tube.
+        for k in 0..7u32 {
+            let y = r.y + r.h * rnd(k, 31);
+            let drift = (t * (0.05 + 0.08 * rnd(k, 32))).fract() * r.h;
+            let y = r.y + (y - r.y + drift) % r.h;
+            let thick = s * (0.002 + 0.006 * rnd(k, 33));
+            let colour = if k % 2 == 0 {
+                pal.primary
+            } else {
+                pal.tertiary
+            };
+            p.rect(
+                Rect::new(r.x, y, r.w, thick),
+                0.0,
+                colour.with_alpha(0.05 + 0.07 * rnd(k, 34)),
+            );
+        }
+
+        // STAR PLAY dropping in, glitching: the theme's two accents split
+        // apart from the white letters, jumping every few frames.
         let arrive = out_cubic(ramp(t, 0.35, ENTRANCE));
         let lift = (1.0 - arrive) * -s * 0.25 - warp * s * 0.05;
         let title = "STAR PLAY";
         let cell = (r.w * 0.82 / (6.0 * title.len() as f32)).min(s * 0.019);
         let title_top = cy - s * 0.27 + lift;
+        let tick = (t * 9.0) as u32;
+        let jump = if rnd(tick, 41) > 0.7 {
+            1.0 + 2.5 * rnd(tick, 42)
+        } else {
+            1.0
+        };
+        let split = cell * 0.55 * jump;
+        let shake = if rnd(tick, 43) > 0.85 {
+            cell * (rnd(tick, 44) - 0.5)
+        } else {
+            0.0
+        };
         p.faded(arrive, |p| {
-            // A colour-split shadow, as on an arcade cabinet.
             pixel_text(
                 p,
                 title,
-                cx + cell * 0.6,
-                title_top + cell * 0.6,
+                cx + split + shake,
+                title_top,
                 cell,
-                pal.tertiary,
+                pal.tertiary.with_alpha(0.9),
             );
             pixel_text(
                 p,
                 title,
-                cx - cell * 0.3,
-                title_top - cell * 0.3,
+                cx - split + shake,
+                title_top,
                 cell,
-                pal.primary.with_alpha(0.8),
+                pal.primary.with_alpha(0.9),
             );
-            pixel_text(p, title, cx, title_top, cell, white);
+            pixel_text(p, title, cx + shake, title_top, cell, white);
         });
     });
 
-    // PLAY, the countdown and its pips: these answer the pointer.
+    // CONTINUE? YES (Norbanner) or NO (plain Windows), the countdown and
+    // its pips: these answer the pointer and the arrows.
     let shown = ramp(t, 0.6, ENTRANCE) * scene;
     if shown > 0.0 {
-        let cell = s * 0.011;
-        let text_w = pixel_width("PLAY", cell);
-        let button = Rect::new(
-            cx - text_w / 2.0 - cell * 5.0,
-            cy - cell * 2.0,
-            text_w + cell * 10.0,
-            cell * 11.0,
-        );
-        let hovered = !going && ui.hovered(button);
-        // Pressed: it flashes.
-        let flash = going && ((e * 14.0) as u32).is_multiple_of(2) && e < 0.3;
-        let border = if hovered || flash {
-            white
-        } else {
-            pal.primary.mix(white, 0.3)
-        };
+        let cell = s * 0.009;
+        let ask_top = cy - cell * 3.0;
         ui.p.faded(shown, |p| {
-            if hovered || flash {
-                p.glow(button, 0.0, pal.primary.with_alpha(0.6), cell * 3.0);
-            }
-            p.rect(
-                button,
-                0.0,
-                pal.primary
-                    .with_alpha(if hovered || flash { 0.5 } else { 0.18 }),
-            );
-            // A border of pixels.
-            let b = cell * 0.9;
-            p.rect(Rect::new(button.x, button.y, button.w, b), 0.0, border);
-            p.rect(
-                Rect::new(button.x, button.bottom() - b, button.w, b),
-                0.0,
-                border,
-            );
-            p.rect(Rect::new(button.x, button.y, b, button.h), 0.0, border);
-            p.rect(
-                Rect::new(button.right() - b, button.y, b, button.h),
-                0.0,
-                border,
-            );
-            pixel_text(p, "PLAY", cx, button.y + cell * 2.0, cell, white);
-        });
-        if !going {
-            ui.click(button.inset(-cell * 2.0), Action::StarPlay);
-        }
-        // "PRESS PLAY", blinking, and the countdown under it.
-        let small = s * 0.0042;
-        let below = button.bottom() + cell * 3.0;
-        let blink = ((t * 1.6).fract() < 0.62) || going;
-        let left = (COUNTDOWN - (t - ENTRANCE).max(0.0)).max(0.0);
-        let seconds = left.ceil() as u32;
-        ui.p.faded(shown, |p| {
-            if blink {
-                pixel_text(
-                    p,
-                    word("star_press"),
-                    cx,
-                    below,
-                    small,
-                    white.with_alpha(0.85),
-                );
-            }
-            let caption = format!(
-                "{} {}",
-                word("star_auto"),
-                seconds.max(if going { 0 } else { 1 })
-            );
             pixel_text(
                 p,
-                &caption,
+                word("star_continue"),
                 cx,
-                below + small * 12.0,
-                small,
-                pal.tertiary.mix(white, 0.3),
+                ask_top,
+                cell,
+                white.with_alpha(0.9),
             );
-            // Five pips, one going out each second (the current one fades).
-            let pip = small * 5.0;
-            let gap = small * 3.0;
-            let row_w = pip * 5.0 + gap * 4.0;
-            let y = below + small * 24.0;
-            for k in 0..5u32 {
-                let x = cx - row_w / 2.0 + k as f32 * (pip + gap);
-                let lit = (left - k as f32).clamp(0.0, 1.0);
-                p.rect(Rect::new(x, y, pip, pip), 0.0, white.with_alpha(0.12));
-                if lit > 0.0 {
-                    p.rect(
-                        Rect::new(x, y, pip, pip),
-                        0.0,
-                        pal.primary.mix(white, 0.2).with_alpha(lit),
+        });
+        let choice_cell = s * 0.011;
+        let row_top = ask_top + cell * 12.0;
+        let gap = choice_cell * 14.0;
+        let answers = [
+            (word("star_yes"), "NORBANNER", false, cx - gap),
+            (word("star_no"), "WINDOWS", true, cx + gap),
+        ];
+        let small = s * 0.0042;
+        for (label, detail, is_no, x) in answers {
+            let selected = is_no == no;
+            let w = pixel_width(label, choice_cell);
+            let hit = Rect::new(
+                x - w / 2.0 - choice_cell * 4.0,
+                row_top - choice_cell * 2.0,
+                w + choice_cell * 8.0,
+                choice_cell * 11.0 + small * 12.0,
+            );
+            let hovered = !going && ui.hovered(hit);
+            // Chosen and going in: it flashes.
+            let flash =
+                going && selected && ((entering.unwrap_or(0.0) * 14.0) as u32).is_multiple_of(2);
+            let ink = if selected {
+                if is_no { pal.error } else { pal.primary }
+            } else if hovered {
+                white
+            } else {
+                white.with_alpha(0.55)
+            };
+            ui.p.faded(shown, |p| {
+                if selected {
+                    p.glow(hit, 0.0, ink.with_alpha(0.35), choice_cell * 3.0);
+                    // The arrow before the chosen answer.
+                    pixel_text(
+                        p,
+                        ">",
+                        x - w / 2.0 - choice_cell * 4.0,
+                        row_top,
+                        choice_cell,
+                        ink,
                     );
                 }
+                if !flash {
+                    // The same split as the title, softer.
+                    if selected {
+                        pixel_text(
+                            p,
+                            label,
+                            x + choice_cell * 0.5,
+                            row_top,
+                            choice_cell,
+                            pal.tertiary.with_alpha(0.6),
+                        );
+                    }
+                    pixel_text(p, label, x, row_top, choice_cell, ink);
+                }
+                pixel_text(
+                    p,
+                    detail,
+                    x,
+                    row_top + choice_cell * 9.0,
+                    small,
+                    white.with_alpha(if selected { 0.8 } else { 0.4 }),
+                );
+            });
+            if !going {
+                ui.click(hit, Action::StarChoose(!is_no));
             }
-        });
+        }
+        // The countdown for YES, and five pips going out; held on NO.
+        let below = row_top + choice_cell * 9.0 + small * 16.0;
+        let left = (COUNTDOWN - (t - ENTRANCE).max(0.0)).max(0.0);
+        let seconds = left.ceil() as u32;
+        if !no {
+            ui.p.faded(shown, |p| {
+                let caption = format!(
+                    "{} {}",
+                    word("star_auto"),
+                    seconds.max(if going { 0 } else { 1 })
+                );
+                pixel_text(p, &caption, cx, below, small, pal.tertiary.mix(white, 0.3));
+                let pip = small * 5.0;
+                let gap = small * 3.0;
+                let row_w = pip * 5.0 + gap * 4.0;
+                let y = below + small * 12.0;
+                for k in 0..5u32 {
+                    let x = cx - row_w / 2.0 + k as f32 * (pip + gap);
+                    let lit = (left - k as f32).clamp(0.0, 1.0);
+                    p.rect(Rect::new(x, y, pip, pip), 0.0, white.with_alpha(0.12));
+                    if lit > 0.0 {
+                        p.rect(
+                            Rect::new(x, y, pip, pip),
+                            0.0,
+                            pal.primary.mix(white, 0.2).with_alpha(lit),
+                        );
+                    }
+                }
+            });
+        }
     }
 
     // Going in: a flash, then pixels clearing away to the desktop.
