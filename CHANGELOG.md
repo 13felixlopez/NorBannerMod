@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.92]
+
+### English
+
+- **Updates come from Norbanner again**: since 0.1.89, Settings looked for updates in a contributor's fork (and trusted its signing key) instead of this project, so 0.1.90 and 0.1.91 never showed up. Settings checks this project's releases with this project's key again. **If you have 0.1.89, 0.1.90 or 0.1.91, install 0.1.92 once by hand** (download `Norbanner-Setup.exe` from this release); updates then arrive on their own again.
+- Releases now refuse to publish if the updater points anywhere else or trusts a different key.
+
+### Español
+
+- **Las actualizaciones vuelven a llegar desde Norbanner**: desde la 0.1.89, Ajustes buscaba actualizaciones en el fork de un colaborador (y confiaba en su clave de firma) en vez de en este proyecto, así que la 0.1.90 y la 0.1.91 nunca aparecían. Ajustes vuelve a consultar las versiones de este proyecto con su propia clave. **Si tienes la 0.1.89, 0.1.90 o 0.1.91, instala la 0.1.92 a mano una vez** (descarga `Norbanner-Setup.exe` de esta versión); después las actualizaciones vuelven a llegar solas.
+- Las publicaciones ahora se niegan a salir si el actualizador apunta a otro sitio o confía en otra clave.
+
 ## [0.1.91]
 
 ### English

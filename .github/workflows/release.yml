@@ -277,6 +277,20 @@ jobs:
           if (Test-Path "$nsis/$setup.sig") {
             $signature = Get-Content "$nsis/$setup.sig" -Raw
             $repo = "https://github.com/$env:GITHUB_REPOSITORY"
+            # Installed copies look for updates where tauri.conf.json says and
+            # trust only its public key: both must be this repository's, or
+            # they would never see this release (or would trust another).
+            $updater = (Get-Content apps/settings/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).plugins.updater
+            $endpoint = "$repo/releases/latest/download/latest.json"
+            if (@($updater.endpoints) -notcontains $endpoint) {
+              throw "The updater looks for updates at $($updater.endpoints -join ', '), not $endpoint."
+            }
+            $keyId = { param($b64, $line) ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) -split "`n")[$line] }
+            $publicKey = [Convert]::FromBase64String((& $keyId $updater.pubkey 1).Trim())[2..9]
+            $signedBy = [Convert]::FromBase64String((& $keyId $signature.Trim() 1).Trim())[2..9]
+            if (Compare-Object $publicKey $signedBy) {
+              throw 'The updater public key in tauri.conf.json is not the key this release is signed with.'
+            }
             $manifest = [ordered]@{
               version   = $env:VERSION
               notes     = "$repo/releases/tag/$env:GITHUB_REF_NAME"
