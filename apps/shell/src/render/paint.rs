@@ -3,7 +3,8 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
 };
 
 use norbanner_core::geom::Rect;
@@ -23,7 +24,7 @@ use windows::{
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
             D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap1,
-            ID2D1BitmapBrush1, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+            ID2D1BitmapBrush1, ID2D1Geometry, ID2D1Image, ID2D1SolidColorBrush, ID2D1StrokeStyle,
         },
         DirectWrite::{
             DWRITE_FONT_AXIS_VALUE, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -177,6 +178,15 @@ pub struct Cache {
     pub sans: String,
     pub mono: String,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
+    /// Texts laid out (the costly part of drawing them), and the frame
+    /// each was last used in: what moves redraws the same words many times
+    /// a second.
+    layouts: HashMap<u64, (IDWriteTextLayout, u64)>,
+    /// The outlines of hollow letters, the same way.
+    outlines: HashMap<u64, (Vec<ID2D1Geometry>, u64)>,
+    /// Pictures of things drawn once and shown as they are for a while
+    /// (the lyrics' lines out of focus), the same way.
+    kept: HashMap<u64, (ID2D1Bitmap1, u64)>,
     /// Pictures uploaded to the GPU, with their size in bytes.
     images: HashMap<u64, (ID2D1Bitmap1, usize)>,
     /// The order they were uploaded in, oldest first, to let the oldest go
@@ -200,6 +210,9 @@ impl Default for Cache {
             sans: "Rubik".into(),
             mono: "Cascadia Code".into(),
             formats: HashMap::new(),
+            layouts: HashMap::new(),
+            outlines: HashMap::new(),
+            kept: HashMap::new(),
             images: HashMap::new(),
             image_order: VecDeque::new(),
             image_bytes: 0,
@@ -214,7 +227,55 @@ impl Default for Cache {
 impl Cache {
     pub fn clear_fonts(&mut self) {
         self.formats.clear();
+        self.layouts.clear();
+        self.outlines.clear();
+        self.kept.clear();
     }
+
+    /// A new frame: what has not been drawn for a while goes.
+    fn next_frame(&mut self) {
+        self.frame += 1;
+        let now = self.frame;
+        if self.layouts.len() > LAYOUTS_KEPT {
+            self.layouts
+                .retain(|_, (_, used)| now - *used < LAYOUT_FRAMES);
+        }
+        if self.outlines.len() > OUTLINES_KEPT {
+            self.outlines
+                .retain(|_, (_, used)| now - *used < LAYOUT_FRAMES);
+        }
+        if self.kept.len() > PICTURES_KEPT {
+            self.kept.retain(|_, (_, used)| now - *used < 16);
+        }
+    }
+
+    /// The layout under `key`, made by `make` the first time.
+    fn layout(
+        &mut self,
+        key: u64,
+        make: impl FnOnce() -> Option<IDWriteTextLayout>,
+    ) -> Option<IDWriteTextLayout> {
+        let now = self.frame;
+        if let Some((layout, used)) = self.layouts.get_mut(&key) {
+            *used = now;
+            return Some(layout.clone());
+        }
+        let layout = make()?;
+        self.layouts.insert(key, (layout.clone(), now));
+        Some(layout)
+    }
+}
+
+/// Past these many, those unused for `LAYOUT_FRAMES` frames are dropped.
+const LAYOUTS_KEPT: usize = 600;
+const OUTLINES_KEPT: usize = 24;
+const PICTURES_KEPT: usize = 24;
+const LAYOUT_FRAMES: u64 = 120;
+
+fn hashed(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 thread_local! {
@@ -273,6 +334,28 @@ fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
+/// What tells one laid out text from another.
+fn layout_key(text: &str, style: TextStyle, max_w: f32, max_h: f32) -> u64 {
+    hashed((
+        text,
+        style.size.to_bits(),
+        style.weight.to_bits(),
+        (style.mono, style.face, style.wrap),
+        style.align == Align::Center,
+        max_w.to_bits(),
+        max_h.to_bits(),
+    ))
+}
+
+/// A picture being drawn to be kept (`Painter::begin_keep`).
+pub struct Keep {
+    key: u64,
+    bitmap: ID2D1Bitmap1,
+    previous: ID2D1Image,
+    tilted: bool,
+    opacity: f32,
+}
+
 pub struct Painter<'a> {
     gpu: &'a Gpu,
     transforms: Vec<Matrix3x2>,
@@ -289,7 +372,7 @@ impl<'a> Painter<'a> {
     pub(super) fn new(gpu: &'a Gpu, _dpi: f32) -> Self {
         // SAFETY: Resets the device context's transform for this frame.
         unsafe { gpu.dc.SetTransform(&Matrix3x2::identity()) };
-        with_cache(|cache| cache.frame += 1);
+        with_cache(Cache::next_frame);
         Self {
             gpu,
             transforms: Vec::new(),
@@ -504,8 +587,9 @@ impl<'a> Painter<'a> {
             Family::Sans
         };
         let format = self.format(family, style.size, style.weight, 0.0)?;
+        let key = layout_key(text, style, max_w, max_h);
         // SAFETY: Plain factory calls on owned objects.
-        unsafe {
+        let make = || unsafe {
             let layout = self
                 .gpu
                 .dwrite
@@ -531,7 +615,8 @@ impl<'a> Painter<'a> {
                 );
             }
             Some(layout)
-        }
+        };
+        with_cache(|cache| cache.layout(key, make))
     }
 
     /// Width and height `text` takes in `style`, unconstrained.
@@ -611,7 +696,20 @@ impl<'a> Painter<'a> {
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER
             });
         }
-        let shapes = super::outline::shapes(&self.gpu.d2d_factory, &layout, rect.x, rect.y);
+        let key = hashed((
+            layout_key(text, style, rect.w, rect.h),
+            rect.x.to_bits(),
+            rect.y.to_bits(),
+        ));
+        let shapes = with_cache(|cache| {
+            let now = cache.frame;
+            let (shapes, used) = cache.outlines.entry(key).or_insert_with(|| {
+                let shapes = super::outline::shapes(&self.gpu.d2d_factory, &layout, rect.x, rect.y);
+                (shapes, now)
+            });
+            *used = now;
+            shapes.clone()
+        });
         let stroke = if dotted {
             let dashes = [0.0, 2.2];
             // SAFETY: Plain factory call; the dashes outlive it.
@@ -670,17 +768,29 @@ impl<'a> Painter<'a> {
         let mut buffer = [0u16; 2];
         let text = glyph.encode_utf16(&mut buffer);
         let box_size = size * 2.0;
-        // SAFETY: As in `text`.
-        unsafe {
-            let Ok(layout) = self
+        let key = hashed((
+            "icon",
+            glyph,
+            size.to_bits(),
+            weight.to_bits(),
+            fill.to_bits(),
+        ));
+        // SAFETY: Plain factory calls on owned objects.
+        let make = || unsafe {
+            let layout = self
                 .gpu
                 .dwrite
                 .CreateTextLayout(text, &format, box_size, box_size)
-            else {
-                return;
-            };
+                .ok()?;
             let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            Some(layout)
+        };
+        let Some(layout) = with_cache(|cache| cache.layout(key, make)) else {
+            return;
+        };
+        // SAFETY: As in `text`.
+        unsafe {
             self.gpu.dc.DrawTextLayout(
                 Vector2 {
                     X: cx - box_size / 2.0,
@@ -1347,6 +1457,7 @@ impl<'a> Painter<'a> {
                     height,
                     &scene,
                     Some((clip, self.opacity)),
+                    None,
                 )
                 .is_ok()
     }
@@ -1534,6 +1645,121 @@ impl<'a> Painter<'a> {
                 cache.tilt_pool.swap_remove(oldest);
             }
         });
+    }
+
+    /// The key of what `what` describes, at the size it is drawn now.
+    pub fn keep_key(&self, what: impl Hash) -> u64 {
+        hashed((
+            what,
+            self.current().M11.to_bits(),
+            self.dpi_scale().to_bits(),
+        ))
+    }
+
+    /// Shows the picture kept under `key` in `r`; `false` when there is
+    /// none (yet).
+    pub fn draw_kept(&mut self, key: u64, r: Rect) -> bool {
+        let Some(bitmap) = with_cache(|cache| {
+            let now = cache.frame;
+            let (bitmap, used) = cache.kept.get_mut(&key)?;
+            *used = now;
+            Some(bitmap.clone())
+        }) else {
+            return false;
+        };
+        // SAFETY: Drawing between BeginDraw and EndDraw.
+        unsafe {
+            self.gpu.dc.DrawBitmap(
+                &bitmap,
+                Some(&d2d_rect(r)),
+                self.opacity,
+                windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                None,
+            );
+        }
+        true
+    }
+
+    /// Starts drawing what falls inside `r` into a picture to keep under
+    /// `key`, until `end_keep`. `None` when it is kept already, or inside a
+    /// clip, where it cannot be made.
+    pub fn begin_keep(&mut self, key: u64, r: Rect) -> Option<Keep> {
+        if !self.clips.is_empty()
+            || r.w < 1.0
+            || r.h < 1.0
+            || with_cache(|cache| cache.kept.contains_key(&key))
+        {
+            return None;
+        }
+        let dc = self.gpu.dc.clone();
+        let zoom = self.current().M11;
+        // SAFETY: The bitmap is this device's; `end_keep` puts the previous
+        // target back.
+        unsafe {
+            let (mut dpi_x, mut dpi_y) = (96.0, 96.0);
+            dc.GetDpi(&mut dpi_x, &mut dpi_y);
+            let scale = dpi_x / 96.0 * zoom;
+            let bitmap = dc
+                .CreateBitmap(
+                    D2D_SIZE_U {
+                        width: (r.w * scale).round().max(1.0) as u32,
+                        height: (r.h * scale).round().max(1.0) as u32,
+                    },
+                    None,
+                    0,
+                    &D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: dpi_x,
+                        dpiY: dpi_y,
+                        bitmapOptions:
+                            windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_TARGET,
+                        ..Default::default()
+                    },
+                )
+                .ok()?;
+            let previous = dc.GetTarget().ok()?;
+            dc.SetTarget(&bitmap);
+            dc.Clear(Some(&D2D1_COLOR_F::default()));
+            self.transforms
+                .push(Matrix3x2::translation(-r.x, -r.y) * Matrix3x2::scale(zoom, zoom));
+            self.apply();
+            let keep = Keep {
+                key,
+                bitmap,
+                previous,
+                tilted: self.tilted,
+                opacity: self.opacity,
+            };
+            self.tilted = true;
+            self.opacity = 1.0;
+            Some(keep)
+        }
+    }
+
+    pub fn end_keep(&mut self, keep: Keep) {
+        self.transforms.pop();
+        // SAFETY: Puts back the target `begin_keep` replaced.
+        unsafe { self.gpu.dc.SetTarget(&keep.previous) };
+        self.apply();
+        self.tilted = keep.tilted;
+        self.opacity = keep.opacity;
+        with_cache(|cache| {
+            let now = cache.frame;
+            cache.kept.insert(keep.key, (keep.bitmap, now));
+        });
+    }
+
+    /// Empties `r` (what was drawn there is gone), for a frame that only
+    /// draws some parts again.
+    pub fn wipe(&mut self, r: Rect) {
+        self.clip(r);
+        // SAFETY: Drawing between BeginDraw and EndDraw.
+        unsafe { self.gpu.dc.Clear(Some(&D2D1_COLOR_F::default())) };
+        self.unclip();
     }
 
     /// Scales what is drawn next by `scale` around `(cx, cy)`, until

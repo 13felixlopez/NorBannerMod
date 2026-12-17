@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use norbanner_shell::icons::IconImage;
 use windows::{
     Win32::{
-        Foundation::{HMODULE, HWND},
+        Foundation::{HMODULE, HWND, RECT},
         Graphics::{
             Direct2D::{
                 Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT},
@@ -39,8 +39,9 @@ use windows::{
                     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN,
                     DXGI_SAMPLE_DESC,
                 },
-                CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH,
-                DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT,
+                DXGI_PRESENT_PARAMETERS, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+                DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISurface,
                 IDXGISwapChain1,
             },
@@ -179,6 +180,9 @@ impl Gpu {
                 views: None,
                 width: desc.Width,
                 height: desc.Height,
+                steady: 0,
+                parts: Vec::new(),
+                steady_at: std::time::Instant::now(),
             };
             surface.create_views(self)?;
             Ok(surface)
@@ -192,9 +196,10 @@ impl Gpu {
         surface: &mut Surface,
         scene: &BlobScene,
         dpi: f32,
+        parts: Option<&[RECT]>,
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
-        self.frame_over(surface, Some(scene), dpi, content)
+        self.frame_over(surface, Some(scene), dpi, parts, content)
     }
 
     /// Draws one frame of `content` alone over a transparent surface (the
@@ -205,7 +210,19 @@ impl Gpu {
         dpi: f32,
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
-        self.frame_over(surface, None, dpi, content)
+        self.frame_over(surface, None, dpi, None, content)
+    }
+
+    /// As `frame_clear`, with only `parts` changed: the rest keeps what it
+    /// has, and `content` wipes and draws those (see `Surface::in_parts`).
+    pub fn frame_parts(
+        &self,
+        surface: &mut Surface,
+        dpi: f32,
+        parts: &[RECT],
+        content: impl FnOnce(&mut Painter),
+    ) -> Result<()> {
+        self.frame_over(surface, None, dpi, Some(parts), content)
     }
 
     fn frame_over(
@@ -213,6 +230,7 @@ impl Gpu {
         surface: &mut Surface,
         scene: Option<&BlobScene>,
         dpi: f32,
+        parts: Option<&[RECT]>,
         content: impl FnOnce(&mut Painter),
     ) -> Result<()> {
         if surface.views.is_none() {
@@ -223,11 +241,20 @@ impl Gpu {
         };
         match scene {
             Some(scene) => {
-                self.blob
-                    .draw(&self.ctx, &views.rtv, surface.width, surface.height, scene)?;
+                self.blob.draw(
+                    &self.ctx,
+                    &views.rtv,
+                    surface.width,
+                    surface.height,
+                    scene,
+                    parts,
+                )?;
             }
             // SAFETY: Clears our own render target to transparent.
-            None => unsafe { self.ctx.ClearRenderTargetView(&views.rtv, &[0.0; 4]) },
+            None if parts.is_none() => unsafe {
+                self.ctx.ClearRenderTargetView(&views.rtv, &[0.0; 4])
+            },
+            None => {}
         }
         // SAFETY: The target bitmap belongs to this device; it is unset
         // before the swap chain can be resized.
@@ -247,10 +274,22 @@ impl Gpu {
         // SAFETY: Releases the target so ResizeBuffers can succeed.
         unsafe { self.dc.SetTarget(None) };
         drawn.context("Direct2D could not draw")?;
-        // SAFETY: Presents the frame just drawn, synced to vblank.
-        unsafe { surface.swapchain.Present(1, DXGI_PRESENT(0)) }
-            .ok()
-            .context("could not present")?;
+        let sync = u32::from(!cfg!(test));
+        let shown = match parts {
+            Some(parts) => {
+                let mut rects = parts.to_vec();
+                let changed = DXGI_PRESENT_PARAMETERS {
+                    DirtyRectsCount: rects.len() as u32,
+                    pDirtyRects: rects.as_mut_ptr(),
+                    ..Default::default()
+                };
+                // SAFETY: The rectangles outlive the call.
+                unsafe { surface.swapchain.Present1(sync, DXGI_PRESENT(0), &changed) }
+            }
+            // SAFETY: Presents the frame just drawn.
+            None => unsafe { surface.swapchain.Present(sync, DXGI_PRESENT(0)) },
+        };
+        shown.ok().context("could not present")?;
         Ok(())
     }
 
@@ -288,6 +327,63 @@ impl Gpu {
         Painter::new(self, 96.0).measure(text, style)
     }
 
+    /// Runs `work` and returns the milliseconds the graphics card took.
+    #[cfg(test)]
+    pub fn timed(&self, work: impl FnOnce()) -> f64 {
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT, D3D11_QUERY_DESC, D3D11_QUERY_TIMESTAMP,
+            D3D11_QUERY_TIMESTAMP_DISJOINT,
+        };
+        let query = |kind| {
+            let mut query = None;
+            // SAFETY: Plain device call with a valid out-pointer.
+            let _ = unsafe {
+                self.d3d.CreateQuery(
+                    &D3D11_QUERY_DESC {
+                        Query: kind,
+                        MiscFlags: 0,
+                    },
+                    Some(&mut query),
+                )
+            };
+            query
+        };
+        let (Some(span), Some(from), Some(to)) = (
+            query(D3D11_QUERY_TIMESTAMP_DISJOINT),
+            query(D3D11_QUERY_TIMESTAMP),
+            query(D3D11_QUERY_TIMESTAMP),
+        ) else {
+            return 0.0;
+        };
+        let (mut a, mut b) = (0_u64, 0_u64);
+        let mut rate = D3D11_QUERY_DATA_TIMESTAMP_DISJOINT::default();
+        // SAFETY: The queries are this device's; each result has its
+        // query's size.
+        unsafe {
+            self.ctx.Begin(&span);
+            self.ctx.End(&from);
+            work();
+            self.ctx.End(&to);
+            self.ctx.End(&span);
+            let wait = |query: &_, data: *mut core::ffi::c_void, size: usize| {
+                for _ in 0..2000 {
+                    let _ = self.ctx.GetData(query, Some(data), size as u32, 0);
+                    if std::slice::from_raw_parts(data.cast::<u8>(), 8) != [0; 8] {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+            };
+            wait(&span, (&raw mut rate).cast(), size_of_val(&rate));
+            wait(&from, (&raw mut a).cast(), 8);
+            wait(&to, (&raw mut b).cast(), 8);
+        }
+        if rate.Frequency == 0 {
+            return 0.0;
+        }
+        b.saturating_sub(a) as f64 * 1000.0 / rate.Frequency as f64
+    }
+
     /// Whether the device still works (it is lost when the driver resets).
     pub fn is_lost(&self) -> bool {
         // SAFETY: Read-only status query.
@@ -308,9 +404,35 @@ pub struct Surface {
     views: Option<Views>,
     pub width: u32,
     pub height: u32,
+    /// How many whole frames in a row hold the same still content, the
+    /// parts that move over it, and when the last one was drawn.
+    steady: u32,
+    parts: Vec<RECT>,
+    steady_at: std::time::Instant,
 }
 
 impl Surface {
+    /// Whether the next frame can draw only `parts`, the rest being what
+    /// it was. `fresh`: something else changed too. There are two buffers,
+    /// used in turns: both must hold the still content first, drawn at
+    /// nearly the same moment.
+    pub fn in_parts(&mut self, fresh: bool, parts: &[RECT]) -> bool {
+        let now = std::time::Instant::now();
+        if fresh || parts.is_empty() || self.parts != parts {
+            self.steady = 0;
+            self.parts = parts.to_vec();
+        }
+        if self.steady >= 2 {
+            return true;
+        }
+        if now.duration_since(self.steady_at).as_millis() > 100 {
+            self.steady = 0;
+        }
+        self.steady += 1;
+        self.steady_at = now;
+        false
+    }
+
     fn create_views(&mut self, gpu: &Gpu) -> Result<()> {
         // SAFETY: Buffer 0 of a flip-model swap chain is always the current
         // back buffer in Direct3D 11; the views keep it alive.
@@ -388,6 +510,7 @@ impl Surface {
             return Ok(());
         }
         self.views = None;
+        self.steady = 0;
         // SAFETY: Every view of the old buffers was just released.
         unsafe {
             gpu.ctx.ClearState();

@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- **Much lighter while music plays**: the Beautiful lyrics on the desktop took about ten times more processor than they do now. Only what moves is drawn again (the lyrics, the bar, the neon frame), not the whole screen, and it looks the same.
+
+### Español
+
+- **Mucho más ligero mientras suena música**: la letra «Beautiful» del escritorio gastaba unas diez veces más procesador que ahora. Solo se vuelve a dibujar lo que se mueve (la letra, la barra, el marco neón), no la pantalla entera, y se ve igual.
+
 ## [0.1.95]
 
 ### English

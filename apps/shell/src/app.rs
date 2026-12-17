@@ -5258,8 +5258,8 @@ impl App {
                                     screen.dash_state.page,
                                     crate::modules::dashboard::Page::Dashboard
                                 );
-                            screen.dirty |=
-                                !screen.is_fullscreen && (music_page || neon || bar_music);
+                            screen.dirty |= !screen.is_fullscreen && music_page;
+                            screen.tick |= !screen.is_fullscreen && (neon || bar_music);
                         }
                     }
                 }
@@ -6586,7 +6586,7 @@ impl App {
         let mut animating = false;
         for screen in &mut self.screens {
             let moving = screen.animating(now);
-            if !(screen.dirty || moving) {
+            if !(screen.dirty || screen.tick || moving) {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
@@ -6750,7 +6750,10 @@ impl App {
 
     pub fn wants_frame(&self) -> bool {
         let now = Instant::now();
-        self.screens.iter().any(|s| s.dirty || s.animating(now)) || self.desk_wants_frame()
+        self.screens
+            .iter()
+            .any(|s| s.dirty || s.tick || s.animating(now))
+            || self.desk_wants_frame()
     }
 }
 

@@ -333,6 +333,9 @@ pub struct Screen {
     /// here, as the desktop itself is behind the bar.
     pub desk_ghost: Option<(String, (f32, f32))>,
     pub dirty: bool,
+    /// Only what follows the music (the neon frame, the bar) has to be
+    /// drawn again.
+    pub tick: bool,
     transparent: bool,
     activatable: bool,
     hidden: bool,
@@ -491,6 +494,7 @@ impl Screen {
             bar_drop: None,
             desk_ghost: None,
             dirty: true,
+            tick: false,
             transparent: true,
             activatable: false,
             hidden: false,
@@ -1108,7 +1112,9 @@ impl Screen {
             state,
         };
         self.layout(&ctx, launcher_state, now);
+        let fresh = self.dirty;
         self.dirty = false;
+        self.tick = false;
         // Files can be let go anywhere on the open dashboard.
         let zone = self.placements.dashboard.clip.scale(self.scale);
         let (left, top) = (self.rect.left, self.rect.top);
@@ -1222,6 +1228,8 @@ impl Screen {
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
+        let parts = self.music_parts(config, state, &blob_scene, now);
+        let in_parts = self.surface.in_parts(fresh, &parts);
         let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.
         let primary = self.rect.left == 0 && self.rect.top == 0;
@@ -1246,7 +1254,8 @@ impl Screen {
             .filter(|d| d.moving)
             .map(|d| (d.app_id.clone(), d.at))
             .or_else(|| self.desk_ghost.clone());
-        gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, |p| {
+        let only = in_parts.then_some(parts.as_slice());
+        gpu.frame(&mut self.surface, &blob_scene, 96.0 * s, only, |p| {
             p.glass = glass;
             let mut ui = Ui {
                 p,
@@ -1382,6 +1391,80 @@ impl Screen {
         Ok(())
     }
 
+    /// The parts of the screen that follow the music, in physical pixels:
+    /// the bar, and the frame's edge when its neon light is on. None while
+    /// anything else shows or moves: then the whole screen is drawn.
+    fn music_parts(
+        &self,
+        config: &Config,
+        state: &SystemState,
+        scene: &BlobScene,
+        now: Instant,
+    ) -> Vec<RECT> {
+        let p = &self.placements;
+        let busy = !self.scene.blobs.is_empty()
+            || self.animating(now)
+            || self.fullscreen.value(now) > 0.0
+            || self.bar_drop.is_some()
+            || self.desk_ghost.is_some()
+            || self.launch_drag.is_some()
+            || state.overlay.is_some()
+            || state
+                .plug
+                .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)
+            || p.bar_width <= config.border.thickness + 1.0;
+        if busy {
+            return Vec::new();
+        }
+        let (w, h) = p.size;
+        let (wide, tall) = (self.surface.width as i32, self.surface.height as i32);
+        let s = self.scale;
+        // How far from the hole's edge the light reaches, to both sides.
+        let clear = scene.liquid.as_ref().is_some_and(|l| l.clear);
+        let light = if scene.neon.a <= 0.0 {
+            None
+        } else if clear {
+            Some(scene.neon_width / s + 2.0)
+        } else {
+            // Falls off as e^-x: nothing is left of it there.
+            Some(
+                (6.0 + 10.0 * config.appearance.neon_expand.clamp(0.0, 3.0))
+                    * config.appearance.neon_height.clamp(0.25, 4.0)
+                    * 5.5,
+            )
+        };
+        let inner = self.scene.inner;
+        let bar = p.bar_width.ceil();
+        let side = config.bar.side;
+        // Each edge's strip, the round corners included.
+        let deep = |outer: f32, edge: Side| {
+            let lit = light.map_or(0.0, |l| outer + l + self.scene.inner_radius * 0.3 + 1.0);
+            lit.max(if side == edge { bar } else { 0.0 })
+        };
+        let left = deep(inner.x, Side::Left);
+        let top = deep(inner.y, Side::Top);
+        let right = deep(w - inner.right(), Side::Right);
+        let bottom = deep(h - inner.bottom(), Side::Bottom);
+        let px = |v: f32| (v * s).ceil() as i32;
+        let (l, t) = (px(left).min(wide), px(top).min(tall));
+        let (r, b) = ((wide - px(right)).max(l), (tall - px(bottom)).max(t));
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        [
+            rect(0, 0, wide, t),
+            rect(0, b, wide, tall),
+            rect(0, t, l, b),
+            rect(r, t, wide, b),
+        ]
+        .into_iter()
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .collect()
+    }
+
     /// Takes a picture of what is behind the window as a panel starts to
     /// open, before any of it shows, and drops it once all are closed. The
     /// lyrics and the update bubble stay for long: they are clear glass
@@ -1502,6 +1585,9 @@ impl Drop for Screen {
 pub fn monitor_key(monitor: HMONITOR) -> isize {
     monitor.0 as isize
 }
+
+#[cfg(test)]
+mod perf;
 
 #[cfg(test)]
 mod preview;

@@ -330,6 +330,34 @@ fn clock(ui: &Ui) -> f32 {
         .as_secs_f32()
 }
 
+/// How visible a line is, `distance` lines after the one being sung.
+fn away_alpha(distance: f32) -> f32 {
+    if distance < 0.0 {
+        (0.55 + 0.2 * distance).max(0.12)
+    } else {
+        (0.7 - 0.18 * (distance - 1.0)).max(0.15)
+    }
+}
+
+/// Whether the lines are gliding to their new places (a line just
+/// started): it takes every frame to look smooth; the rest of the time,
+/// when only light moves over the words, half of them do.
+pub fn gliding(state: &state::SystemState) -> bool {
+    let (Some(view), Some(timeline)) = (
+        state.lyrics.as_ref(),
+        state.media.as_ref().and_then(|t| t.timeline),
+    ) else {
+        return false;
+    };
+    let position = timeline
+        .position_at(std::time::Instant::now())
+        .as_secs_f32()
+        + view.offset_ms as f32 / 1000.0;
+    let position = position.max(0.0);
+    index_at(&view.lines, Duration::from_secs_f32(position))
+        .is_some_and(|n| position - view.lines[n].at.as_secs_f32() < 1.1)
+}
+
 /// The lyrics widget in the Beautiful style: the lines gliding past, the
 /// one being sung alive, over the cover's turning colours.
 pub fn widget(
@@ -361,8 +389,8 @@ pub fn widget(
     let position = Duration::from_secs_f32(now);
     // The sung line sits a third of the way down.
     let anchor = area.y + area.h * 0.3;
-    ui.p.clip(card);
     let Some(index) = index_at(&lines, position) else {
+        ui.p.clip(card);
         let first = lines.first().map_or(0.0, |l| l.at.as_secs_f32());
         interlude(
             ui,
@@ -403,6 +431,43 @@ pub fn widget(
         .find(|(n, ..)| *n + 1 == index)
         .map_or(0.0, |(.., rows, _)| height(*rows) + gap);
     let since = now - lines[index].at.as_secs_f32();
+    // The lines out of focus are drawn once, as pictures, and only glide
+    // after that: smearing every word of them each frame was most of what
+    // the lyrics cost.
+    let mut pictures = Vec::new();
+    let pad = size * 0.5;
+    for (n, words, placed, rows, widths) in &laid {
+        if *n == index {
+            continue;
+        }
+        let alpha = away_alpha(*n as f32 - index as f32);
+        let bounds = Rect::new(0.0, 0.0, area.w + pad * 2.0, height(*rows) + pad * 2.0);
+        ui.p.push_scale(AWAY_SCALE, 0.0, 0.0);
+        let sung: Vec<bool> = words.iter().map(|w| now >= w.end).collect();
+        let lit = ink.tint.unwrap_or(ui.pal.on_surface);
+        let colours = [lit, ui.pal.on_surface].map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits));
+        let key = ui.p.keep_key((
+            &lines[*n].text,
+            (n, sung, colours, alpha.to_bits()),
+            (
+                font,
+                size.to_bits(),
+                area.w.to_bits(),
+                ink.glass,
+                ink.shadow,
+            ),
+        ));
+        if let Some(keep) = ui.p.begin_keep(key, bounds) {
+            let r = Rect::new(pad, pad, area.w, height(*rows));
+            draw_line(
+                ui, words, placed, widths, r, style, now, false, alpha, false, ink,
+            );
+            ui.p.end_keep(keep);
+        }
+        ui.p.pop_transform();
+        pictures.push((*n, key));
+    }
+    ui.p.clip(card);
     for (n, words, placed, rows, widths) in &laid {
         let Some(&(_, target)) = rest.iter().find(|(m, _)| m == n) else {
             continue;
@@ -415,13 +480,7 @@ pub fn widget(
         // The sung line comes into focus and to full size as it arrives.
         let focus = if active { glide } else { 0.0 };
         let scale = AWAY_SCALE + (1.0 - AWAY_SCALE) * focus;
-        let alpha = if active {
-            1.0
-        } else if distance < 0.0 {
-            (0.55 + 0.2 * distance).max(0.12)
-        } else {
-            (0.7 - 0.18 * (distance - 1.0)).max(0.15)
-        };
+        let alpha = if active { 1.0 } else { away_alpha(distance) };
         let r = Rect::new(area.x, y, area.w, height(*rows));
         if r.bottom() < card.y || r.y > card.bottom() {
             continue;
@@ -443,6 +502,11 @@ pub fn widget(
         // Scaled around the line's left edge, as the line is left aligned.
         let (sx, sy) = (r.x, r.y + r.h / 2.0);
         draw_scaled(ui, scale, (sx, sy), |ui| {
+            let picture = pictures.iter().find(|(m, _)| m == n);
+            let around = Rect::new(r.x - pad, r.y - pad, r.w + pad * 2.0, r.h + pad * 2.0);
+            if picture.is_some_and(|(_, key)| ui.p.draw_kept(*key, around)) {
+                return;
+            }
             draw_line(
                 ui,
                 words,

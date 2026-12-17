@@ -381,42 +381,7 @@ pub fn draw(
         }
         let r = rect_of(widget, bounds, safe);
         placed.push((i, r));
-        // Each widget in the palette that reads over what is behind it.
-        let palette = palette_for(ui, widget, bounds, r, extras.palettes);
-        let mut w_ui = Ui {
-            p: &mut *ui.p,
-            pal: &palette,
-            t: ui.t,
-            config: ui.config,
-            state: ui.state,
-            hits: &mut *ui.hits,
-            pointer: ui.pointer,
-            pressed: ui.pressed,
-            now: ui.now,
-            layer: ui.layer,
-        };
-        // Turned in depth, while editing too: what is seen is what it is.
-        let tilt = w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y);
-        // Paper notes are their own card.
-        let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
-            // The drip card is its own melting shape.
-            || (widget.kind == "music" && widget.style == "drip");
-        if !paper {
-            card(&mut w_ui, widget, r, bounds);
-        }
-        let inner = r.inset(w_ui.t.padding.large);
-        match widget.kind.as_str() {
-            "clock" => clock(&mut w_ui, widget, inner),
-            "music" => music(&mut w_ui, widget, r, inner),
-            "lyrics" => lyrics(&mut w_ui, widget, r, inner),
-            "calendar" => month(&mut w_ui, widget, inner),
-            "notes" => notes(&mut w_ui, widget, r, inner, i, view),
-            "system" => system(&mut w_ui, widget, inner),
-            "claude" => claude(&mut w_ui, widget, inner),
-            "visualizer" => visualizer(&mut w_ui, widget, inner),
-            _ => {}
-        }
-        w_ui.p.end_tilt(tilt);
+        draw_one(ui, widget, i, r, bounds, view, extras.palettes);
         if view.editing {
             ui.hits
                 .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
@@ -441,6 +406,148 @@ pub fn draw(
         }
     }
     placed
+}
+
+/// Draws one widget in `r`, turned in depth if it is.
+fn draw_one(
+    ui: &mut Ui,
+    widget: &Widget,
+    i: usize,
+    r: Rect,
+    bounds: Rect,
+    view: DeskView,
+    palettes: (Palette, Palette, bool),
+) {
+    // Each widget in the palette that reads over what is behind it.
+    let palette = palette_for(ui, widget, bounds, r, palettes);
+    let mut w_ui = Ui {
+        p: &mut *ui.p,
+        pal: &palette,
+        t: ui.t,
+        config: ui.config,
+        state: ui.state,
+        hits: &mut *ui.hits,
+        pointer: ui.pointer,
+        pressed: ui.pressed,
+        now: ui.now,
+        layer: ui.layer,
+    };
+    // Turned in depth, while editing too: what is seen is what it is.
+    let tilt = w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y);
+    // Paper notes are their own card.
+    let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
+        // The drip card is its own melting shape.
+        || (widget.kind == "music" && widget.style == "drip");
+    if !paper {
+        card(&mut w_ui, widget, r, bounds);
+    }
+    let inner = r.inset(w_ui.t.padding.large);
+    match widget.kind.as_str() {
+        "clock" => clock(&mut w_ui, widget, inner),
+        "music" => music(&mut w_ui, widget, r, inner),
+        "lyrics" => lyrics(&mut w_ui, widget, r, inner),
+        "calendar" => month(&mut w_ui, widget, inner),
+        "notes" => notes(&mut w_ui, widget, r, inner, i, view),
+        "system" => system(&mut w_ui, widget, inner),
+        "claude" => claude(&mut w_ui, widget, inner),
+        "visualizer" => visualizer(&mut w_ui, widget, inner),
+        _ => {}
+    }
+    w_ui.p.end_tilt(tilt);
+}
+
+/// Whether the widget moves all the time while a song plays, within its own
+/// place (the drip card runs all over the screen).
+pub fn moves_with_music(widget: &Widget) -> bool {
+    match widget.kind.as_str() {
+        "lyrics" | "visualizer" => true,
+        "music" => matches!(
+            widget.style.as_str(),
+            "crystal" | "wave" | "vinyl" | "pill" | "spectrum" | "record"
+        ),
+        _ => false,
+    }
+}
+
+/// The widgets that move with the music among those `placed`: their index,
+/// their place and how far what they draw reaches. None when something else
+/// (`around`, another widget) is within that reach, as it would be wiped
+/// with it.
+pub fn moving(
+    widgets: &[Widget],
+    placed: &[(usize, Rect)],
+    around: &[Rect],
+    bounds: Rect,
+) -> Vec<(usize, Rect, Rect)> {
+    let touch = |a: &Rect, b: &Rect| {
+        a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    };
+    if widgets
+        .iter()
+        .any(|w| w.kind == "music" && w.style == "drip")
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for &(i, r) in placed {
+        let Some(widget) = widgets.get(i) else {
+            return Vec::new();
+        };
+        if !moves_with_music(widget) {
+            continue;
+        }
+        // Its shadow and light, and the side a turned one brings closer.
+        let turned = widget.tilt.abs() >= 0.5 || widget.tilt_y.abs() >= 0.5;
+        let by = if turned { r.w.max(r.h) * 0.3 } else { 0.0 } + 24.0;
+        let (x, y) = ((r.x - by).max(bounds.x), (r.y - by).max(bounds.y));
+        let reach = Rect::new(
+            x.floor(),
+            y.floor(),
+            (r.right() + by).min(bounds.right()).ceil() - x.floor(),
+            (r.bottom() + by).min(bounds.bottom()).ceil() - y.floor(),
+        );
+        if around.iter().any(|a| touch(a, &reach))
+            || placed
+                .iter()
+                .any(|(j, other)| *j != i && touch(other, &reach))
+            || out.iter().any(|(_, _, other)| touch(other, &reach))
+        {
+            return Vec::new();
+        }
+        out.push((i, r, reach));
+    }
+    out
+}
+
+/// `r` in physical pixels.
+pub fn pixels(r: Rect, scale: f32) -> windows::Win32::Foundation::RECT {
+    windows::Win32::Foundation::RECT {
+        left: (r.x * scale).floor() as i32,
+        top: (r.y * scale).floor() as i32,
+        right: (r.right() * scale).ceil() as i32,
+        bottom: (r.bottom() * scale).ceil() as i32,
+    }
+}
+
+/// Draws again only `which` (from [`moving`]): what is under each, then it.
+pub fn draw_moving(
+    ui: &mut Ui,
+    bounds: Rect,
+    widgets: &[Widget],
+    which: &[(usize, Rect, Rect)],
+    palettes: (Palette, Palette, bool),
+) {
+    for &(i, r, reach) in which {
+        ui.p.wipe(reach);
+        if ui.config.desktop.wallpaper && !ui.state.engine {
+            ui.p.clip(reach);
+            wallpaper(ui, bounds);
+            ui.p.unclip();
+        }
+        if let Some(widget) = widgets.get(i) {
+            draw_one(ui, widget, i, r, bounds, DeskView::default(), palettes);
+        }
+    }
 }
 
 /// The wallpaper over the whole screen, filled as Windows shows it.

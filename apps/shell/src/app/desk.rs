@@ -367,16 +367,16 @@ impl App {
         if !shown {
             return false;
         }
-        let music = playing
-            && self.config.desktop.widgets.iter().any(|w| {
-                (w.kind == "music"
-                    && matches!(
-                        w.style.as_str(),
-                        "crystal" | "wave" | "vinyl" | "pill" | "spectrum" | "record" | "drip"
-                    ))
-                    || w.kind == "lyrics"
-                    || w.kind == "visualizer"
-            });
+        let music =
+            playing
+                && self.config.desktop.widgets.iter().any(|w| {
+                    (w.kind == "music" && w.style == "drip") || widgets::moves_with_music(w)
+                });
+        music || self.desk_moving_else(now)
+    }
+
+    /// Whether something on the desktop moves besides its music widgets.
+    fn desk_moving_else(&self, now: Instant) -> bool {
         let fading = self
             .desk_hover
             .as_ref()
@@ -399,7 +399,7 @@ impl App {
             .live
             .as_ref()
             .is_some_and(crate::live_wallpaper::Live::moving);
-        music || fading || dragging || draining || flipping || live
+        fading || dragging || draining || flipping || live
     }
 
     /// Starts, changes or stops the animated wallpaper to match the
@@ -516,9 +516,11 @@ impl App {
     /// second, only while something moves).
     pub(super) fn keep_desk_animating(&mut self, now: Instant) {
         let want = self.desk_moving(now);
-        // Beautiful lyrics glide at 60 frames a second; the rest needs 30.
+        // Beautiful lyrics glide at 60 frames a second as a line starts;
+        // the rest needs 30.
         let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
         let smooth = playing
+            && crate::modules::lyric_fx::gliding(&self.state)
             && self
                 .config
                 .desktop
@@ -562,7 +564,7 @@ impl App {
     pub(super) fn desk_anim_tick(&mut self) {
         for desk in &mut self.desks {
             if !desk.covered || desk.raised() {
-                desk.dirty = true;
+                desk.tick = true;
             }
         }
     }
@@ -632,7 +634,7 @@ impl App {
     pub(super) fn desk_wants_frame(&self) -> bool {
         self.desks
             .iter()
-            .any(|d| d.dirty && (!d.covered || d.raised()))
+            .any(|d| (d.dirty || d.tick) && (!d.covered || d.raised()))
     }
 
     /// Once a second: what changes with time redraws, the load is sampled
@@ -712,8 +714,22 @@ impl App {
         let drawn: Vec<bool> = self
             .desks
             .iter()
-            .map(|desk| desk.dirty && (!desk.covered || desk.raised()))
+            .map(|desk| (desk.dirty || desk.tick) && (!desk.covered || desk.raised()))
             .collect();
+        if !drawn.contains(&true) {
+            return;
+        }
+        // Where only widgets that follow the music move, only they are
+        // drawn again.
+        let alone = !self.desk_editing
+            && self.live.is_none()
+            && self.desk_note.is_none()
+            && self.desk_band.is_none()
+            && !self.desk_moving_else(now);
+        let mut drawn = drawn;
+        for (i, whole) in drawn.iter_mut().enumerate() {
+            *whole = *whole && !self.draw_moving_widgets(i, alone, now);
+        }
         if !drawn.contains(&true) {
             return;
         }
@@ -777,6 +793,7 @@ impl App {
                 Some((moving, (px - drag.from.0, py - drag.from.1)))
             });
             desk.dirty = false;
+            desk.tick = false;
             let tokens = Tokens::for_scale(&self.config, desk.scale);
             let bounds = desk.bounds();
             let pointer = desk.pointer;
@@ -850,6 +867,78 @@ impl App {
             desk.hits = hits;
             desk.placed = placed;
         }
+    }
+
+    /// Draws again only the widgets of a layer that move with the music.
+    /// `false` when the whole layer has to be drawn: something else changed
+    /// (or moves, when they are not `alone`), or another item sits too
+    /// close to one of them.
+    fn draw_moving_widgets(&mut self, i: usize, alone: bool, now: Instant) -> bool {
+        let config = &self.config;
+        let state = &self.state;
+        let palettes = (
+            self.theme.palette,
+            self.theme_other.palette,
+            self.theme.dark,
+        );
+        let desk = &mut self.desks[i];
+        let bounds = desk.bounds();
+        let scale = desk.scale;
+        let moving = if alone && desk.drag.is_none() {
+            let around: Vec<Rect> = desk
+                .icons
+                .iter()
+                .chain(&desk.fences)
+                .map(|(_, r)| *r)
+                .collect();
+            widgets::moving(&config.desktop.widgets, &desk.placed, &around, bounds)
+        } else {
+            Vec::new()
+        };
+        let parts: Vec<windows::Win32::Foundation::RECT> = moving
+            .iter()
+            .map(|(_, _, reach)| widgets::pixels(*reach, scale))
+            .collect();
+        let fresh = desk.dirty;
+        if !desk.surface().in_parts(fresh, &parts) {
+            return false;
+        }
+        desk.tick = false;
+        let tokens = Tokens::for_scale(config, scale);
+        let mut glass = crate::ui::glass(config, &palettes.0);
+        if let Some((look, _)) = &mut glass
+            && crate::ui::still_wallpaper(config, state)
+        {
+            let surface = desk.surface();
+            let (w, h) = (surface.width, surface.height);
+            look.wallpaper = self.gpu.wallpaper_picture(&state.wallpaper, w, h);
+        }
+        let pointer = desk.pointer;
+        // What can be pressed on them does not move: the last whole frame's
+        // regions stay.
+        let mut hits = Vec::new();
+        let drawn = self
+            .gpu
+            .frame_parts(desk.surface(), 96.0 * scale, &parts, |p| {
+                p.glass = glass;
+                let mut ui = Ui {
+                    p,
+                    pal: &palettes.0,
+                    t: &tokens,
+                    config,
+                    state,
+                    hits: &mut hits,
+                    pointer,
+                    pressed: false,
+                    now,
+                    layer: palettes.0.surface_container,
+                };
+                widgets::draw_moving(&mut ui, bounds, &config.desktop.widgets, &moving, palettes);
+            });
+        if let Err(error) = drawn {
+            norbanner_shell::log::line(&format!("could not draw the desktop: {error:#}"));
+        }
+        true
     }
 
     /// Follows the pointer over the layers: whether they take the mouse,

@@ -356,6 +356,22 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
         );
         glass_island(ui, island);
     }
+    // The groups' panes all at once, before anything on them: each time
+    // glass follows Direct2D's drawing, that has to be finished first.
+    if card {
+        for (entry, slot) in entries.iter().zip(&slots) {
+            let Some(slot) = *slot else { continue };
+            let rect = along.rect(slot, (cross, inner));
+            let round = rect.w.min(rect.h) / 2.0;
+            let radius = match entry {
+                Entry::Workspaces => group_radius(&t, rect),
+                Entry::StatusIcons => round,
+                Entry::Music if !vertical && ui.state.media.is_some() => round,
+                _ => continue,
+            };
+            menu_glass(ui, rect, radius, true);
+        }
+    }
     for (entry, slot) in entries.iter().zip(&slots) {
         let Some(slot) = *slot else { continue };
         let rect = along.rect(slot, (cross, inner));
@@ -378,6 +394,12 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             Entry::Music => music(ui, rect, along),
         }
     }
+}
+
+/// The corners of the apps' group: squarer than a pill, so the tiles inside
+/// read as tiles.
+fn group_radius(t: &crate::tokens::Tokens, rect: Rect) -> f32 {
+    t.rounding.medium.min(rect.w / 2.0)
 }
 
 /// Whether the bar and its groups are panes of the menus' glass.
@@ -473,7 +495,7 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         return;
     }
     // A soft glass pill under it all; it lights up under the pointer.
-    let lit = match (menu_glass(ui, rect, rect.h / 2.0, true), hovered) {
+    let lit = match (panes(ui), hovered) {
         (true, false) => 0.0,
         (false, true) => 0.12,
         _ => 0.06,
@@ -709,9 +731,8 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     let (a, b) = accents(ui);
     let scale = ui.config.appearance.anim();
     // Squarer than a pill, so the tiles inside read as tiles.
-    let radius = t.rounding.medium.min(rect.w / 2.0);
-    if !menu_glass(ui, rect, radius, true) {
-        ui.p.rect(rect, radius, ui.layer);
+    if !panes(ui) {
+        ui.p.rect(rect, group_radius(&t, rect), ui.layer);
     }
     if ui.config.bar.scroll_actions.workspaces {
         ui.scroll(rect, Action::StepDesktop(0));
@@ -1364,7 +1385,7 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (a, _) = accents(ui);
-    if !menu_glass(ui, rect, rect.w.min(rect.h) / 2.0, true) {
+    if !panes(ui) {
         ui.p.rect(rect, t.full, ui.layer);
     }
     let mut pos = along.span(rect).0 + t.padding.medium;

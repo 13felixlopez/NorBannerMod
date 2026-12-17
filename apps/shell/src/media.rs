@@ -45,6 +45,18 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    /// A song of `duration`, from its start, playing `rate` times as fast.
+    #[cfg(test)]
+    pub fn starting(duration: Duration, rate: f64) -> Option<Self> {
+        Self::new(
+            0,
+            i64::try_from(duration.as_nanos() / 100).ok()?,
+            0,
+            Duration::ZERO,
+            rate,
+        )
+    }
+
     fn new(start: i64, end: i64, position: i64, age: Duration, rate: f64) -> Option<Self> {
         let length = end.checked_sub(start).filter(|length| *length > 0)?;
         let duration = Duration::from_secs_f64(length as f64 / 10_000_000.0);

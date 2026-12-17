@@ -68,6 +68,8 @@ pub struct DesktopLayer {
     pub rect: RECT,
     pub scale: f32,
     pub dirty: bool,
+    /// Only what moves on its own has to be drawn again.
+    pub tick: bool,
     /// Windows cover the whole screen: nothing to draw.
     pub covered: bool,
     /// Click regions of the last frame (logical pixels).
@@ -139,6 +141,7 @@ impl DesktopLayer {
             rect,
             scale,
             dirty: true,
+            tick: false,
             covered: false,
             hits: Vec::new(),
             placed: Vec::new(),

@@ -345,12 +345,15 @@ impl Pipeline {
         width: u32,
         height: u32,
         scene: &BlobScene,
+        parts: Option<&[RECT]>,
     ) -> Result<()> {
-        self.paint(ctx, rtv, width, height, scene, None)
+        self.paint(ctx, rtv, width, height, scene, None, parts)
     }
 
     /// Draws the scene: over everything, or (`lens`) blended onto what is
-    /// there, inside a scissor and at an opacity.
+    /// there, inside a scissor and at an opacity. With `parts`, only those
+    /// are drawn again.
+    #[allow(clippy::too_many_arguments)]
     pub fn paint(
         &self,
         ctx: &ID3D11DeviceContext,
@@ -359,6 +362,7 @@ impl Pipeline {
         height: u32,
         scene: &BlobScene,
         lens: Option<(RECT, f32)>,
+        parts: Option<&[RECT]>,
     ) -> Result<()> {
         let s = &scene.scene;
         let c = scene.color;
@@ -463,7 +467,7 @@ impl Pipeline {
             mapped.pData.cast::<Constants>().write_unaligned(constants);
             ctx.Unmap(&self.constants, 0);
 
-            if lens.is_none() {
+            if lens.is_none() && parts.is_none() {
                 ctx.ClearRenderTargetView(rtv, &[0.0; 4]);
             }
             ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
@@ -493,8 +497,17 @@ impl Pipeline {
                     ctx.RSSetState(None);
                 }
             }
-            ctx.Draw(3, 0);
-            if lens.is_some() {
+            match parts {
+                Some(parts) => {
+                    ctx.RSSetState(&self.scissor);
+                    for part in parts {
+                        ctx.RSSetScissorRects(Some(&[*part]));
+                        ctx.Draw(3, 0);
+                    }
+                }
+                None => ctx.Draw(3, 0),
+            }
+            if lens.is_some() || parts.is_some() {
                 ctx.OMSetBlendState(None, None, u32::MAX);
                 ctx.RSSetState(None);
             }
