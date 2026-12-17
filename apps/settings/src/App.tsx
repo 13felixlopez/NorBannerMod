@@ -14,6 +14,7 @@ import { WallpaperGallery } from "./WallpaperGallery";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
+import { startLens, type Lens, type Look } from "./lens";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
 export type Section = "style" | "bar" | "panels" | "look" | "performance" | "plugins" | "general" | "about";
@@ -240,6 +241,34 @@ export function App() {
     schemePreview(theme).then((p) => { if (alive) setPalette(p); }).catch(() => {});
     return () => { alive = false; };
   }, [theme?.source, theme?.sourceColor, theme?.mode, theme?.variant, wallpaper]);
+
+  // Liquid glass: the wallpaper bent through every pane.
+  const app = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const lens = useRef<Lens | null>(null);
+  const [lensed, setLensed] = useState(false);
+  const liquid = Boolean(config?.theme.liquidGlass);
+  const still = !config?.desktop.liveWallpaper;
+  const look: Look = { surface: palette?.surface ?? "#101418", dark: !lightScheme, tint: config?.theme.glassTint ?? 0.22 };
+  const latestLook = useRef(look);
+  latestLook.current = look;
+  useEffect(() => {
+    if (!liquid || !still || !canvas.current || !app.current) return;
+    let alive = true;
+    startLens(canvas.current, app.current, latestLook.current).then((made) => {
+      if (!alive) { made?.stop(); return; }
+      lens.current = made;
+      made?.look(latestLook.current);
+      setLensed(made !== null);
+    }).catch(() => {});
+    return () => {
+      alive = false;
+      lens.current?.stop();
+      lens.current = null;
+      setLensed(false);
+    };
+  }, [liquid, still, wallpaper]);
+  useEffect(() => { lens.current?.look(latestLook.current); }, [look.surface, look.dark, look.tint]);
 
   const checkForUpdate = useCallback(() => {
     setChecking("checking");
@@ -1115,9 +1144,10 @@ export function App() {
   };
 
   return (
-    <div className="app" style={paletteStyle(palette)} data-mode={config.theme.mode}
+    <div className="app" ref={app} style={paletteStyle(palette)} data-mode={config.theme.mode}
       data-scheme={isLightPalette(palette) ? "light" : "dark"}
-      data-glass={config.theme.liquidGlass ? "liquid" : undefined}>
+      data-glass={liquid ? "liquid" : undefined} data-lens={lensed || undefined}>
+      {liquid ? <canvas key={wallpaper} ref={canvas} className="lens" aria-hidden="true" /> : null}
       <nav className="nav" data-tauri-drag-region>
         <div className="nav-header" data-tauri-drag-region>
           <img className="nav-logo brand-logo" src={norbannerLogo} alt="" />

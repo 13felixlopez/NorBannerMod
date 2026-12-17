@@ -13,12 +13,14 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Depth works on every PC**: finding the figure in your wallpaper no longer depends on a part of Windows that some versions and trimmed-down installations lack. And when depth cannot show, the clock's panel says why: the wallpaper moves, it has no clear figure, or the clock is not over it.
 - **Move the date**: a new switch takes the date out of the clock, so you can drag it anywhere and size it from its corner.
 - **A limit on its own use**: if Norbanner goes past about half of one processor core, or half of the graphics card, its animations take fewer frames until it is back under.
+- **Settings made of liquid glass**: with liquid glass on, the settings window's own panes are that glass too: your wallpaper shows through them and bends along their edges.
 
 ### Español
 
 - **La profundidad funciona en cualquier PC**: encontrar la figura de tu fondo ya no depende de una parte de Windows que falta en algunas versiones e instalaciones recortadas. Y si la profundidad no se puede ver, el panel del reloj dice el motivo: el fondo se mueve, no tiene una figura clara o el reloj no está encima.
 - **Mover la fecha**: un interruptor nuevo saca la fecha del reloj, para arrastrarla a donde quieras y cambiar su tamaño desde la esquina.
 - **Tope de consumo**: si Norbanner pasa de cerca de la mitad de un núcleo del procesador, o de la mitad de la tarjeta gráfica, sus animaciones usan menos fotogramas hasta volver a bajar.
+- **Configuración de cristal líquido**: con el cristal líquido activado, los paneles de la ventana de configuración también son de ese cristal: dejan ver tu fondo y lo curvan en los bordes.
 
 ## [0.1.97]
 

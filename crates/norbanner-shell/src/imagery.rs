@@ -107,6 +107,13 @@ pub fn circular(image: IconImage) -> IconImage {
 /// small decoded preview leaves this function; its local path is not exposed.
 #[must_use]
 pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
+    wallpaper_behind(window, 384)
+}
+
+/// The wallpaper of the monitor `window` is on, within `side`×`side`. As
+/// [`wallpaper_preview`], for a worker thread.
+#[must_use]
+pub fn wallpaper_behind(window: isize, side: u32) -> Option<IconImage> {
     use std::{fs::File, io::Read};
     use windows::{
         Win32::{
@@ -200,7 +207,11 @@ pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
         file.take(32 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
-        decode(&bytes, 384, 40_000_000)
+        if side <= 512 {
+            decode(&bytes, side, 40_000_000)
+        } else {
+            decode_large(&bytes, side, 200_000_000)
+        }
     }
 }
 
