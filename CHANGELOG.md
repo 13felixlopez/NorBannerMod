@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.97]
+
+### English
+
+- **Depth is now a switch**: any style of the desktop's clock can go behind whoever is in your wallpaper. Right-click the clock, or use its panel while editing the desktop. The big clock that came with depth is now the style "Huge".
+- **A smaller editing panel that fits every screen**: style, font and background are lists, and what does not fit scrolls instead of going under the toolbar. On narrow screens the toolbar shows only its icons.
+- **Colour wheel**: give a widget any colour, with its brightness beside it and the theme's own colours at hand.
+
+### Español
+
+- **La profundidad ahora es un interruptor**: cualquier estilo del reloj del escritorio puede ir detrás de quien aparezca en tu fondo. Haz clic derecho en el reloj, o usa su panel al editar el escritorio. El reloj grande que traía la profundidad es ahora el estilo «Enorme».
+- **Panel de edición más pequeño y que cabe en cualquier pantalla**: el estilo, la fuente y el fondo son listas, y lo que no quepa se desplaza en vez de quedar bajo la barra de botones. En pantallas estrechas esa barra muestra solo los iconos.
+- **Paleta de color circular**: dale a un widget el color que quieras, con el brillo al lado y los colores del tema a mano.
+
 ## [0.1.96]
 
 ### English

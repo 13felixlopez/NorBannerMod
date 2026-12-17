@@ -1,6 +1,7 @@
 //! More looks for the desktop clock: flip cards, neon, the time in words,
 //! rings, LED dots, an orbit, a big gradient, a retro LCD and hollow
-//! outlined numbers, or numbers behind the wallpaper's subject. Each draws its date in its own look too.
+//! outlined numbers, or huge ones. Each draws its date in its own look too.
+//! Any of them can have the wallpaper's subject over it.
 
 use std::f32::consts::{PI, TAU};
 
@@ -18,7 +19,7 @@ use crate::{
 const FLIP: f32 = 0.6;
 
 /// Draws `widget` in one of these looks; false when its style is not one.
-pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color, bounds: Rect) -> bool {
+pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) -> bool {
     match widget.style.as_str() {
         "flip" => flip(ui, widget, r, main),
         "neon" => neon(ui, widget, r, main),
@@ -29,7 +30,6 @@ pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color, bounds: Rect) ->
         "gradient" => gradient(ui, widget, r, main),
         "lcd" => lcd(ui, widget, r, main),
         "outline" => outline(ui, widget, r, main),
-        "depth" => depth(ui, widget, r, bounds),
         _ => return false,
     }
     true
@@ -781,7 +781,7 @@ pub fn subject_key(number: u32) -> u64 {
 
 /// Big numbers on the wallpaper, behind what stands out in it: whoever is
 /// in the picture covers part of the time, as on a phone's lock screen.
-fn depth(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
+pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
     let c = ui.state.clock;
     let time = time_text(ui, widget, &c);
     let date = date(ui, widget, "dddd, d MMMM");
@@ -796,22 +796,10 @@ fn depth(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let (wide, _) = ui.p.measure(&time, style(100.0));
     let size = ((r.h - date_h) * 0.95).min(r.w * 97.0 / wide.max(1.0));
     let style = style(size);
-    let ink = norbanner_config::parse_hex(&widget.color).map_or(white(1.0), Color::from_u32);
     let height = size * 1.1;
     let top = r.y + (r.h - date_h - height) / 2.0;
-    let at = Rect::new(r.x, top + date_h, r.w, height);
-    ui.p.text_gradient(&time, at, style, ink, ink.with_alpha(0.82));
-    // The subject again, over the numbers: exactly where the wallpaper has
-    // it.
-    let subject = match (&ui.state.subject, &ui.state.wallpaper) {
-        (Some((of, Some(image))), Some((number, _))) if of == number => {
-            Some((*number, image.clone()))
-        }
-        _ => None,
-    };
-    if let Some((number, image)) = subject {
-        ui.p.image_window(subject_key(number), &image, bounds, at, 0.0);
-    }
+    let digits = Rect::new(r.x, top + date_h, r.w, height);
+    ui.p.text_gradient(&time, digits, style, ink, ink.with_alpha(0.82));
     // The date stays in front, where it reads.
     if let Some(date) = date {
         let at = Rect::new(r.x, top, r.w, date_h);
@@ -819,6 +807,17 @@ fn depth(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
         let shade = Rect::new(at.x, at.y + 1.5, at.w, at.h);
         ui.p.text(&date, shade, style, black(0.35));
         ui.p.text(&date, at, style, ink);
+    }
+    digits
+}
+
+/// The wallpaper's subject again over `r`, exactly where the wallpaper (over
+/// `bounds`) has it: what was drawn there ends up behind it.
+pub fn subject_over(ui: &mut Ui, r: Rect, bounds: Rect) {
+    if let (Some((of, Some(image))), Some((number, _))) = (&ui.state.subject, &ui.state.wallpaper)
+        && of == number
+    {
+        ui.p.image_window(subject_key(*number), image, bounds, r, 0.0);
     }
 }
 

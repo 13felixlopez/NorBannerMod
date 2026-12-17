@@ -38,6 +38,11 @@ pub enum HitKind {
     HSlider(Slider),
     /// Scrolling over the region sends `Action::Scroll` with this target.
     Scroll(Action),
+    /// The colour wheel of this desktop widget, at this brightness.
+    ColorWheel(usize, f32),
+    /// The brightness slider of this desktop widget's colour, with its hue
+    /// and saturation.
+    ColorShade(usize, f32, f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]

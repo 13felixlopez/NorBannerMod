@@ -975,6 +975,11 @@ pub struct App {
     desk_note: Option<usize>,
     /// The widget the editor's inspector shows.
     desk_focus: Option<usize>,
+    /// The inspector: how far it is scrolled, its open list and how far
+    /// that is.
+    desk_panel_scroll: f32,
+    desk_list: Option<crate::actions::DeskList>,
+    desk_list_scroll: f32,
     /// The other mode's palette (light when the theme is dark, and the
     /// reverse), for widgets whose text sits right on the wallpaper.
     theme_other: Theme,
@@ -1200,6 +1205,9 @@ impl App {
             fence_scroll: std::collections::BTreeMap::new(),
             desk_note: None,
             desk_focus: None,
+            desk_panel_scroll: 0.0,
+            desk_list: None,
+            desk_list_scroll: 0.0,
             theme_other: Theme::default(),
             desk_items: Vec::new(),
             desk_items_stamp: Vec::new(),

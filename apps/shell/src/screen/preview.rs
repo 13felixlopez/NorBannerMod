@@ -159,7 +159,8 @@ fn preview() -> Result<()> {
     Ok(())
 }
 
-/// The depth clock over `wall.png`, written as `depth.bgra`.
+/// Clocks in depth over `wall.png`, and the editor's inspector: written as
+/// `depth.bgra`, `edit-*.bgra`.
 #[test]
 #[ignore = "writes a picture; needs a GPU and NORBANNER_PREVIEW"]
 fn depth_clock() -> Result<()> {
@@ -195,7 +196,9 @@ fn depth_clock() -> Result<()> {
     config.desktop.wallpaper = true;
     let clock = norbanner_config::Widget {
         kind: "clock".into(),
-        style: "depth".into(),
+        style: "huge".into(),
+        depth: true,
+        background: "none".into(),
         x: 0.25,
         y: 0.08,
         width: 680.0,
@@ -203,55 +206,80 @@ fn depth_clock() -> Result<()> {
         ..Default::default()
     };
     let palette = Theme::from_source(0x00e0_4060, true, Variant::Fidelity).palette;
-    let rect = RECT {
-        left: -20_000,
-        top: 0,
-        right: -20_000 + w,
-        bottom: h,
+    let outline = norbanner_config::Widget {
+        style: "outline".into(),
+        depth: false,
+        ..clock.clone()
     };
-    let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
-    let tokens = Tokens::for_scale(&config, 1.0);
-    let mut hits = Vec::new();
-    gpu.frame_clear(&mut screen.surface, 96.0, |p| {
-        let mut ui = Ui {
-            p,
-            pal: &palette,
-            t: &tokens,
-            config: &config,
-            state: &state,
-            hits: &mut hits,
-            pointer: None,
-            pressed: false,
-            now: Instant::now(),
-            layer: palette.surface_container,
+    let behind = norbanner_config::Widget {
+        depth: true,
+        ..outline.clone()
+    };
+    let editor = widgets::DeskView {
+        editing: true,
+        focus: Some(0),
+        ..Default::default()
+    };
+    let list = widgets::DeskView {
+        list: Some(crate::actions::DeskList::Style),
+        list_scroll: 400.0,
+        ..editor
+    };
+    let small = widgets::DeskView {
+        panel_scroll: 60.0,
+        ..editor
+    };
+    for (name, widget, view, (w, h)) in [
+        ("depth", &clock, widgets::DeskView::default(), (w, h)),
+        ("edit-panel", &outline, editor, (1366, 768)),
+        ("edit-list", &clock, list, (1366, 768)),
+        ("edit-depth", &behind, editor, (1366, 768)),
+        ("edit-small", &outline, small, (900, 560)),
+    ] {
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
         };
-        let extras = widgets::DeskExtras {
-            icons: &[],
-            fences: &[],
-            band: None,
-            dragged: None,
-            hover: None,
-            hover_left: None,
-            slots: &[],
-            targets: &[],
-            drop_fence: None,
-            drop_fade: 0.0,
-            palettes: (palette, palette, true),
-        };
-        let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
-        widgets::draw(
-            &mut ui,
-            bounds,
-            &[clock],
-            widgets::DeskView::default(),
-            extras,
-        );
-    })?;
-    // The frame drawn is the other buffer now.
-    gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
-    std::fs::write(
-        folder.join("depth.bgra"),
-        &screen.surface.pixels(&gpu)?.bgra,
-    )?;
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        let tokens = Tokens::for_scale(&config, 1.0);
+        let mut hits = Vec::new();
+        gpu.frame_clear(&mut screen.surface, 96.0, |p| {
+            let mut ui = Ui {
+                p,
+                pal: &palette,
+                t: &tokens,
+                config: &config,
+                state: &state,
+                hits: &mut hits,
+                pointer: None,
+                pressed: false,
+                now: Instant::now(),
+                layer: palette.surface_container,
+            };
+            let extras = widgets::DeskExtras {
+                icons: &[],
+                fences: &[],
+                band: None,
+                dragged: None,
+                hover: None,
+                hover_left: None,
+                slots: &[],
+                targets: &[],
+                drop_fence: None,
+                drop_fade: 0.0,
+                palettes: (palette, palette, true),
+            };
+            let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
+            widgets::draw(&mut ui, bounds, std::slice::from_ref(widget), view, extras);
+        })?;
+        // The frame drawn is the other buffer now.
+        gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
+        std::fs::write(
+            folder.join(format!("{name}.bgra")),
+            &screen.surface.pixels(&gpu)?.bgra,
+        )?;
+    }
     Ok(())
 }

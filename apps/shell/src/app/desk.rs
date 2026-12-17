@@ -647,12 +647,7 @@ impl App {
     /// Looks for what stands out in the wallpaper while a depth clock is on
     /// the desktop, once for each wallpaper, on a worker.
     fn keep_subject(&mut self) {
-        let wanted = self
-            .config
-            .desktop
-            .widgets
-            .iter()
-            .any(|w| w.kind == "clock" && w.style == "depth")
+        let wanted = self.config.desktop.widgets.iter().any(Widget::in_depth)
             && crate::ui::still_wallpaper(&self.config, &self.state);
         if !wanted {
             if self.state.subject.is_some() {
@@ -763,6 +758,9 @@ impl App {
             screen: 0,
             caret: true,
             focus: self.desk_focus,
+            panel_scroll: self.desk_panel_scroll,
+            list: self.desk_list,
+            list_scroll: self.desk_list_scroll,
         };
         let numbers: Vec<u32> = (0..self.desks.len()).map(|i| self.desk_number(i)).collect();
         let palette = self.theme.palette;
@@ -1144,6 +1142,9 @@ impl App {
         let Some(mut drag) = self.desks[i].drag else {
             return;
         };
+        if matches!(drag.grab, Grab::Wheel(_) | Grab::Shade(..)) {
+            return self.pick_colour(i, drag, (lx, ly));
+        }
         if !drag.moved {
             let (dx, dy) = (lx - drag.from.0, ly - drag.from.1);
             if dx * dx + dy * dy < 25.0 {
@@ -1180,6 +1181,7 @@ impl App {
                 widget.height =
                     snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
+            Grab::Wheel(_) | Grab::Shade(..) => {}
         }
         self.desks[i].dirty = true;
     }
@@ -1189,6 +1191,31 @@ impl App {
         self.desks[i].pointer = Some((lx, ly));
         if right {
             return;
+        }
+        // On the inspector's colours: picked from the press on.
+        let colour = self.desks[i]
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(lx, ly) && !matches!(h.kind, HitKind::Scroll(_)))
+            .and_then(|h| match h.kind {
+                HitKind::ColorWheel(widget, value) => Some((widget, Grab::Wheel(value), h.rect)),
+                HitKind::ColorShade(widget, hue, sat) => {
+                    Some((widget, Grab::Shade(hue, sat), h.rect))
+                }
+                _ => None,
+            });
+        if let Some((widget, grab, start)) = colour {
+            let drag = Drag {
+                widget,
+                grab,
+                from: (lx, ly),
+                start,
+                moved: true,
+            };
+            self.desk_list = None;
+            self.desks[i].drag = Some(drag);
+            return self.pick_colour(i, drag, (lx, ly));
         }
         if let Some(action) = self.desk_action_at(i, lx, ly) {
             self.desks[i].pressed = Some(action);
@@ -1254,11 +1281,11 @@ impl App {
             .copied();
         // A press on bare desktop while editing closes the inspector.
         if under.is_none() {
-            self.desk_focus = None;
+            self.focus_widget(None);
             self.desks[i].dirty = true;
         }
         if let Some((widget, r)) = under {
-            self.desk_focus = Some(widget);
+            self.focus_widget(Some(widget));
             let grab = if widgets::grip(r).contains(lx, ly) {
                 Grab::Resize
             } else {
@@ -1298,7 +1325,10 @@ impl App {
         self.desks[i].dirty = true;
         if let Some(drag) = self.desks[i].drag.take() {
             if drag.moved {
-                self.settle_widget(i, drag);
+                // (Picking a colour moves nothing.)
+                if matches!(drag.grab, Grab::Move | Grab::Resize) {
+                    self.settle_widget(i, drag);
+                }
                 self.save_desktop();
                 return;
             }
@@ -1443,6 +1473,9 @@ impl App {
                     .collect(),
             ));
         }
+        if widget.kind == "clock" {
+            entries.push(Entry::Check(5, word("depth").into(), widget.depth));
+        }
         if !parts.is_empty() {
             entries.push(Entry::SubIcon(
                 word("menu_show").into(),
@@ -1579,6 +1612,7 @@ impl App {
             2 => self.perform(Action::Desk(Desk::Remove(index))),
             3 => self.perform(Action::CleanDrip(widget.screen)),
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
+            5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
             n => {
                 let Some(w) = self.config.desktop.widgets.get_mut(index) else {
                     return;
@@ -1873,12 +1907,57 @@ impl App {
                 widget.width = drag.start.w;
                 widget.height = drag.start.h;
             }
+            Grab::Wheel(_) | Grab::Shade(..) => {}
         }
         self.desks[i].dirty = true;
     }
 
+    /// The colour under the pointer on the inspector's wheel or slider, on
+    /// the widget at once (saved when let go).
+    fn pick_colour(&mut self, i: usize, drag: Drag, (x, y): (f32, f32)) {
+        use crate::modules::inspector::{shade_colour, wheel_colour};
+        let colour = match drag.grab {
+            Grab::Wheel(value) => wheel_colour(drag.start, x, y, value),
+            Grab::Shade(hue, sat) => shade_colour(drag.start, x, hue, sat),
+            Grab::Move | Grab::Resize => return,
+        };
+        if let Some(w) = self.config.desktop.widgets.get_mut(drag.widget)
+            && w.color != colour
+        {
+            w.color = colour;
+            self.desks[i].dirty = true;
+        }
+    }
+
+    /// Picks the widget the inspector shows, from its top.
+    fn focus_widget(&mut self, index: Option<usize>) {
+        if self.desk_focus != index {
+            self.desk_panel_scroll = 0.0;
+        }
+        self.desk_focus = index;
+        self.desk_list = None;
+    }
+
     pub(super) fn desk_perform(&mut self, action: Desk) {
+        // Any choice closes the open list; scrolling it does not.
+        if !matches!(action, Desk::ScrollList(_)) {
+            self.desk_list = None;
+        }
         match action {
+            Desk::OpenList(list, scroll) => {
+                self.desk_list = Some(list);
+                self.desk_list_scroll = scroll.max(0) as f32;
+            }
+            // Regions, not orders: see `desk_wheel`.
+            Desk::CloseList | Desk::ScrollPanel(_) | Desk::ScrollList(_) => {}
+            Desk::ToggleDepth(index) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.depth = !w.depth;
+                    self.save_desktop();
+                    // Looked for now, not on the next second.
+                    self.keep_subject();
+                }
+            }
             Desk::Edit(on) => {
                 if !self.config.desktop.enabled {
                     return;
@@ -1964,7 +2043,8 @@ impl App {
                 }
             }
             Desk::Select(index) => {
-                self.desk_focus = index.filter(|&i| i < self.config.desktop.widgets.len());
+                let len = self.config.desktop.widgets.len();
+                self.focus_widget(index.filter(|&i| i < len));
             }
             Desk::SetStyle(index, style) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
@@ -2218,12 +2298,30 @@ impl App {
             .rev()
             .find(|h| h.rect.contains(lx, ly) && matches!(h.kind, HitKind::Scroll(_)))
             .and_then(|h| match &h.kind {
-                HitKind::Scroll(Action::Desk(Desk::ScrollNotes(index, _))) => Some(*index),
+                HitKind::Scroll(Action::Desk(target)) => Some(target.clone()),
                 _ => None,
             });
-        if let Some(index) = target {
-            let step = if delta > 0 { -1 } else { 1 };
-            self.perform(Action::Desk(Desk::ScrollNotes(index, step)));
+        // Clamped from where it shows: what can be scrolled may have shrunk.
+        let moved = |at: f32, most: i32| {
+            let most = most as f32;
+            (at.min(most) - delta as f32 / 120.0 * 56.0).clamp(0.0, most)
+        };
+        match target {
+            Some(Desk::ScrollNotes(index, _)) => {
+                let step = if delta > 0 { -1 } else { 1 };
+                self.perform(Action::Desk(Desk::ScrollNotes(index, step)));
+            }
+            Some(Desk::ScrollPanel(most)) => {
+                // An open list would be left behind.
+                self.desk_list = None;
+                self.desk_panel_scroll = moved(self.desk_panel_scroll, most);
+                self.desks[i].dirty = true;
+            }
+            Some(Desk::ScrollList(most)) => {
+                self.desk_list_scroll = moved(self.desk_list_scroll, most);
+                self.desks[i].dirty = true;
+            }
+            _ => {}
         }
     }
 

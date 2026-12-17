@@ -45,6 +45,10 @@ use crate::{
 pub enum Grab {
     Move,
     Resize,
+    /// Picks its colour on the wheel, at this brightness.
+    Wheel(f32),
+    /// Picks its colour's brightness, with its hue and saturation.
+    Shade(f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

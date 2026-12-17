@@ -206,4 +206,20 @@ pub enum Desk {
     TogglePart(usize, String),
     /// Back to the style's designed size.
     ResetSize(usize),
+    /// Puts a clock behind the wallpaper's subject, or back in front.
+    ToggleDepth(usize),
+    /// Opens a list of the inspector, scrolled this far.
+    OpenList(DeskList, i32),
+    CloseList,
+    /// Scrolling regions of the inspector, with how far each can go.
+    ScrollPanel(i32),
+    ScrollList(i32),
+}
+
+/// The inspector's lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskList {
+    Style,
+    Font,
+    Background,
 }

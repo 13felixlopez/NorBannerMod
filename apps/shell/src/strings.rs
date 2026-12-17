@@ -1434,14 +1434,19 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
-        "color_reset",
-        [
-            "Reset theme colour",
-            "Restablecer color del tema",
-            "Rétablir la couleur du thème",
-            "Restaurar cor do tema",
-        ],
+        "color_theme",
+        ["From the theme", "Del tema", "Du thème", "Do tema"],
     ),
+    (
+        "color_light",
+        ["Brightness", "Brillo", "Luminosité", "Brilho"],
+    ),
+    (
+        "tilt_x",
+        ["Horizontal", "Horizontal", "Horizontale", "Horizontal"],
+    ),
+    ("tilt_y", ["Vertical", "Vertical", "Verticale", "Vertical"]),
+    ("huge", ["Huge", "Enorme", "Énorme", "Enorme"]),
     (
         "update_now",
         [
