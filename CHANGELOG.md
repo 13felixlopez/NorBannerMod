@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.2]
+
+### English
+
+- **Win + 1 … 9 switch apps**, in the order of the bar. Once more brings the next window of that app, or minimizes it if it has only one; with Shift it opens another window. Hold Win and each icon shows its number.
+- **Workspaces moved to Ctrl + Win + number**: Win + number used to switch them.
+- **How many windows each app has**: a small counter on its icon when there is more than one.
+- **Clearer bar icons**: open apps stand out with their own background and a dot on the edge, closed ones are dimmed, and icons grow a little under the pointer.
+- **Panels no longer pile up**: with the control centre open, moving over the bar doesn't open the background apps or the window previews on top of it. Clicking the background apps, the battery or the keyboard language closes it and opens theirs.
+
+### Español
+
+- **Win + 1 … 9 cambian de aplicación**, en el orden de la barra. Si lo repites pasa a la siguiente ventana de esa app, o la minimiza si solo tiene una; con Shift abre otra ventana. Mantén Win y cada icono muestra su número.
+- **Los espacios de trabajo pasan a Ctrl + Win + número**: antes se cambiaban con Win + número.
+- **Cuántas ventanas tiene cada app**: un contador pequeño en su icono cuando hay más de una.
+- **Iconos de la barra más claros**: las apps abiertas destacan con su propio fondo y un punto en el borde, las cerradas se ven más tenues, y los iconos crecen un poco bajo el ratón.
+- **Los paneles ya no se montan**: con el panel de control abierto, pasar el ratón por la barra no abre encima las aplicaciones en segundo plano ni las vistas de las ventanas. Un clic en las aplicaciones en segundo plano, la batería o el idioma del teclado lo cierra y abre el suyo.
+
 ## [0.2.1]
 
 ### English
