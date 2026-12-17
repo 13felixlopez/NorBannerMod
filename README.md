@@ -47,8 +47,10 @@ Caelestia's design, not its code.
 - **Background apps bubble.** The tray's hidden icons in a small bubble,
   icons only, with a right-click menu to open an app, show it in its folder
   or close it.
-- **Session menu** (power button): sign out, shut down, sleep, restart, with
-  keyboard navigation.
+- **Control centre** (your picture in the bar, by hovering or clicking):
+  Wi-Fi, what plays, brightness and volume, screen capture, mute, Bluetooth,
+  settings, a timer, and lock, sleep, restart, shut down and sign out, with
+  keyboard navigation. The bar itself only keeps the battery.
 - **Volume and brightness sliders** on the right edge when the level changes
   or when you hover there. Brightness works on external monitors over DDC/CI.
 - **Material You.** The whole shell is coloured from the wallpaper (or

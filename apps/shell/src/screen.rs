@@ -729,7 +729,7 @@ impl Screen {
         };
         let (dw, dh) = dashboard::animated_size(&dash_ctx, &self.dash_state, now);
         let (lw, lh) = launcher::size(ctx, launcher_state);
-        let (sw, sh) = session::size(ctx);
+        let (sw, sh) = session::size(ctx, inner.h);
         let (ow, oh) = osd::size(ctx, self.monitor);
         let (yw, yh) = lyrics::size(ctx);
         let center_x = inner.x + inner.w / 2.0;
@@ -867,7 +867,10 @@ impl Screen {
             wifi: {
                 let (fw, fh) = wifi::size(ctx);
                 let along = hug_along(
-                    self.bar_state.network.map_or(center_along, along_of),
+                    self.bar_state
+                        .network
+                        .or(self.bar_state.power)
+                        .map_or(center_along, along_of),
                     across(fh, fw),
                 );
                 melt_into_frame(
@@ -887,7 +890,10 @@ impl Screen {
             bluetooth: {
                 let (bw, bh) = bluetooth::size(ctx);
                 let along = hug_along(
-                    self.bar_state.bluetooth.map_or(center_along, along_of),
+                    self.bar_state
+                        .bluetooth
+                        .or(self.bar_state.power)
+                        .map_or(center_along, along_of),
                     across(bh, bw),
                 );
                 melt_into_frame(
@@ -1329,7 +1335,7 @@ impl Screen {
                 launcher::draw(ui, r, launcher_state)
             });
             drawer(&mut ui, &placements.session, |ui, r| {
-                session::draw(ui, r, session_state)
+                session::draw(ui, r, session_state, monitor);
             });
             drawer(&mut ui, &placements.osd, |ui, r| {
                 osd::draw(ui, r, monitor, mixer_open);
@@ -1370,6 +1376,7 @@ impl Screen {
             // screen.
             if primary {
                 battery::plug_notice(&mut ui, scene_inner, now);
+                session::timer_notice(&mut ui, scene_inner);
             }
             // The app dragged out of the launcher follows the pointer.
             if let Some((app_id, (x, y))) = &ghost
@@ -1409,6 +1416,7 @@ impl Screen {
             || self.desk_ghost.is_some()
             || self.launch_drag.is_some()
             || state.overlay.is_some()
+            || state.timer_done.is_some()
             || state
                 .plug
                 .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)

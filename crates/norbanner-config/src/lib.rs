@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -310,16 +310,18 @@ section!(
             ("weather", false),
             ("clock", true),
             ("statusIcons", true),
-            ("power", false),
+            // The user's picture: the control centre comes out of it.
+            ("power", true),
         ]),
         status_icons: Vec<Entry> = entries(&[
-            ("lockStatus", true),
+            // Only the battery: the rest is in the control centre.
+            ("lockStatus", false),
             ("audio", false),
             ("microphone", false),
             // Only shows with two or more keyboard layouts installed.
             ("kbLayout", true),
-            ("network", true),
-            ("bluetooth", true),
+            ("network", false),
+            ("bluetooth", false),
             ("battery", true),
         ]),
         workspaces: Workspaces = Workspaces::default(),
@@ -413,7 +415,8 @@ section!(
 );
 
 section!(
-    /// Lock, sign out, shut down, hibernate and restart on the right edge.
+    /// The control centre beside the user's picture: Wi-Fi, music, sliders,
+    /// tiles, the timer and the session buttons.
     Session {
         enabled: bool = true,
         drag_threshold: f32 = 30.0,
@@ -974,6 +977,23 @@ impl Config {
                 ),
             }
         }
+        // Version 4: the control centre, beside the user's picture, took over
+        // what the status icons did: only the battery stays in the bar (and
+        // the keyboard's language, which is more than an icon).
+        if self.version < 4 && self.session.enabled {
+            for entry in &mut self.bar.status_icons {
+                if !matches!(entry.id.as_str(), "battery" | "kbLayout") {
+                    entry.enabled = false;
+                }
+            }
+            match self.bar.entries.iter_mut().find(|e| e.id == "power") {
+                Some(entry) => entry.enabled = true,
+                None => self.bar.entries.push(Entry {
+                    id: "power".to_string(),
+                    enabled: true,
+                }),
+            }
+        }
         // 0.1.96 had depth as a style of its own, always without a card and
         // white unless given a colour.
         let desktop = &mut self.desktop;
@@ -1380,6 +1400,41 @@ mod tests {
         assert_eq!(config.version, CURRENT_VERSION);
         // Turned off by the user since: it stays off.
         assert!(!off(CURRENT_VERSION).keyboard_switcher());
+    }
+
+    #[test]
+    fn the_control_centre_takes_the_status_icons_once() {
+        let saved = |version, session: bool| {
+            let mut config = Config {
+                version,
+                ..Config::default()
+            };
+            config.session.enabled = session;
+            for entry in &mut config.bar.status_icons {
+                entry.enabled = true;
+            }
+            for entry in &mut config.bar.entries {
+                entry.enabled = entry.id != "power";
+            }
+            config.sanitized()
+        };
+        let on = |config: &Config| {
+            let icons = config.bar.status_icons.iter().filter(|e| e.enabled);
+            icons.map(|e| e.id.clone()).collect::<Vec<_>>()
+        };
+        let power = |config: &Config| {
+            let mut entries = config.bar.entries.iter();
+            entries.any(|e| e.id == "power" && e.enabled)
+        };
+        let config = saved(3, true);
+        assert_eq!(on(&config), ["kbLayout", "battery"]);
+        assert!(power(&config));
+        // Brought back by the user since: they stay. And without the control
+        // centre they are the only way to the Wi-Fi.
+        assert_eq!(on(&saved(CURRENT_VERSION, true)).len(), 7);
+        let without = saved(3, false);
+        assert_eq!(on(&without).len(), 7);
+        assert!(!power(&without));
     }
 
     #[test]

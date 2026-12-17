@@ -296,3 +296,129 @@ fn depth_clock() -> Result<()> {
     }
     Ok(())
 }
+
+/// The control centre beside the user's picture on the bar's four sides, dark
+/// and light, with and without liquid glass, and on a short screen: written
+/// as `cc-*.bgra` with their size in the name.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn control_centre() -> Result<()> {
+    use norbanner_config::Side;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let mut config = norbanner_config::Config::default();
+    config.bar.centered = true;
+    config.appearance.neon_frame = false;
+    let (Some(wall), Some(back)) = (
+        wallpaper::full(&folder.join("wall.png"), 4096),
+        wallpaper::full(&folder.join("back.png"), 4096),
+    ) else {
+        anyhow::bail!("wall.png and back.png are needed");
+    };
+    let cover = wallpaper::thumbnail(&folder.join("wall.png"), 128).map(Arc::new);
+    let mut song = crate::media::Track::default();
+    song.title = "Rain Over Me".into();
+    song.artist = "Pitbull, Marc Anthony".into();
+    (song.playing, song.toggle) = (true, true);
+    (song.previous, song.next) = (true, true);
+    song.artwork = cover.clone();
+    let monitor = 1;
+    let mut state = SystemState {
+        clock: Clock::now(),
+        user_name: "Norbanner".into(),
+        avatar: cover,
+        wallpaper: Some((1, Arc::new(wall))),
+        network: Some(norbanner_shell::status::Network::Wifi {
+            bars: 4,
+            has_internet: true,
+        }),
+        volume: Some(norbanner_shell::status::Volume {
+            level: 3,
+            percent: 62,
+            muted: false,
+        }),
+        bluetooth: Some(true),
+        battery: Some(norbanner_shell::system::Battery {
+            percent: 79,
+            charging: false,
+            saver: false,
+        }),
+        media: Some(song),
+        cover_color: Some(norbanner_theme::Color::rgba(0.9, 0.4, 0.2, 1.0)),
+        ..Default::default()
+    };
+    state.brightness.insert(monitor, 0.35);
+    state.wifi.report = Some(norbanner_shell::wifi::Report {
+        adapter: true,
+        on: true,
+        location: true,
+        networks: vec![norbanner_shell::wifi::Network {
+            ssid: "Wi-Fi casa".into(),
+            bars: 4,
+            connected: true,
+            saved: true,
+            secured: true,
+        }],
+    });
+    let counting = crate::state::Countdown {
+        ends: Instant::now() + Duration::from_secs(5 + 872),
+        total: Duration::from_secs(900),
+    };
+    for (name, side, dark, glass, timer, (w, h)) in [
+        ("bottom", Side::Bottom, true, true, false, (1600, 900)),
+        ("top", Side::Top, false, true, true, (1600, 900)),
+        ("left", Side::Left, true, false, true, (1600, 900)),
+        ("right", Side::Right, false, false, false, (1600, 900)),
+        ("short", Side::Bottom, true, true, true, (1024, 500)),
+        ("left-glass", Side::Left, true, true, false, (1600, 900)),
+    ] {
+        config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+        config.theme.liquid_glass = glass;
+        config.theme.glass_frame = "pane".into();
+        config.bar.side = side;
+        state.timer = timer.then_some(counting);
+        state.timer_done = (!timer).then_some((Instant::now(), 15));
+        let mut palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        if glass {
+            palette = palette.liquid(dark);
+        }
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
+        };
+        let mut screen = Screen::new(&gpu, monitor, rect, 1.0)?;
+        // As the main screen, which has the notices.
+        (screen.rect.left, screen.rect.right) = (0, w);
+        screen.session.set(true, 0.0, Instant::now());
+        let tokens = Tokens::for_scale(&config, 1.0);
+        for _ in 0..4 {
+            screen.behind = gpu.picture(&back, back.width, back.height);
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(5),
+            )?;
+        }
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(folder.join(format!("cc-{name}-{w}x{h}.bgra")), &image.bgra)?;
+    }
+    Ok(())
+}

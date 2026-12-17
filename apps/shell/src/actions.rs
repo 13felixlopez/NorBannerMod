@@ -49,6 +49,13 @@ pub enum Action {
     /// Opens a web search for this text.
     WebSearch(String),
     Session(session::Action),
+    /// Starts the control centre's timer for this many minutes.
+    TimerStart(u32),
+    /// Gives the running timer more minutes.
+    TimerAdd(u32),
+    TimerStop,
+    /// Puts away the notice that the timer ended.
+    TimerDismiss,
     /// Brings an app's windows forward (switching desktop if needed); if it
     /// is already in front, cycles its windows or minimizes it, as the
     /// taskbar does.

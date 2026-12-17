@@ -38,6 +38,22 @@ test("every language has exactly the English keys", () => {
   }
 });
 
+test("the search leads to cards that exist, in the section that has them", () => {
+  const app = readFileSync(path.join(source, "App.tsx"), "utf8");
+  const pages = app.slice(app.indexOf("const pages: Record<Section"));
+  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins)/gm)];
+  const ids = new Map();
+  starts.forEach((start, i) => {
+    const page = pages.slice(start.index, starts[i + 1]?.index);
+    for (const [, id] of page.matchAll(/ id="([\w-]+)"/g)) ids.set(id, start[1]);
+  });
+  const plugins = readFileSync(path.join(source, "Plugins.tsx"), "utf8");
+  for (const [, id] of plugins.matchAll(/ id="([\w-]+)"/g)) ids.set(id, "plugins");
+  const entries = [...app.matchAll(/section: "(\w+)"(?: as Section)?, label.*?target: "([\w-]+)"/g)];
+  assert.ok(entries.length > 60);
+  for (const [, section, target] of entries) assert.equal(ids.get(target), section, target);
+});
+
 test("patches merge into nested objects and replace lists", async () => {
   const { merge } = await load("config.ts", tauri);
   const config = { bar: { persistent: true, clock: { showIcon: true, showDate: false }, entries: [{ id: "a", enabled: true }] } };

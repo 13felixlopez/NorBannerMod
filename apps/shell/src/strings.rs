@@ -844,6 +844,71 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "session_lock",
+        ["Lock", "Bloquear", "Verrouiller", "Bloquear"],
+    ),
+    ("cc_capture", ["Capture", "Capturar", "Capture", "Capturar"]),
+    ("cc_mute", ["Mute", "Silenciar", "Muet", "Silenciar"]),
+    ("cc_unmute", ["Muted", "Silenciado", "Muet", "Silenciado"]),
+    (
+        "cc_settings",
+        ["Settings", "Ajustes", "Réglages", "Ajustes"],
+    ),
+    ("cc_off", ["Off", "Apagado", "Désactivé", "Desligado"]),
+    (
+        "cc_unavailable",
+        [
+            "Not available",
+            "No disponible",
+            "Indisponible",
+            "Indisponível",
+        ],
+    ),
+    (
+        "cc_not_connected",
+        [
+            "Not connected",
+            "Sin conexión",
+            "Non connecté",
+            "Sem conexão",
+        ],
+    ),
+    (
+        "cc_no_internet",
+        [
+            "No internet",
+            "Sin internet",
+            "Sans internet",
+            "Sem internet",
+        ],
+    ),
+    (
+        "timer_title",
+        ["Timer", "Temporizador", "Minuteur", "Temporizador"],
+    ),
+    (
+        "timer_pick",
+        [
+            "Choose how many minutes",
+            "Elige los minutos",
+            "Choisissez la durée (minutes)",
+            "Escolha os minutos",
+        ],
+    ),
+    (
+        "timer_cancel",
+        ["Cancel", "Cancelar", "Annuler", "Cancelar"],
+    ),
+    (
+        "timer_done",
+        [
+            "Time is up",
+            "Se acabó el tiempo",
+            "Temps écoulé",
+            "O tempo acabou",
+        ],
+    ),
+    (
         "session_shutdown",
         ["Shut down", "Apagar", "Éteindre", "Desligar"],
     ),

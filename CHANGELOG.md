@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.99]
+
+### English
+
+- **Control centre**: pass over your picture in the bar, or click it, and everything is in one panel: Wi-Fi, the music playing, brightness and volume sliders, screen capture, mute, Bluetooth, settings, a timer, and lock, sleep, restart, shut down and sign out. It fits the bar on any of the four sides and shrinks on short screens, and follows your theme, liquid glass included.
+- **A cleaner bar**: only the battery stays; Wi-Fi and Bluetooth moved to the control centre. You can bring any icon back in Settings → Bar → Status icons.
+- **Timer**: 1 to 60 minutes with one click; it can be given more time, and warns you with a sound and a notice.
+- **Settings in order**: new sections for "Desktop & wallpaper" and "Sound & brightness", the effects together, each option in the section it belongs to, and repeated switches gone.
+
+### Español
+
+- **Centro de control**: pasa el puntero por tu foto en la barra, o haz clic, y lo tienes todo en un panel: Wi-Fi, la música que suena, deslizadores de brillo y volumen, captura, silenciar, Bluetooth, ajustes, un temporizador, y bloquear, suspender, reiniciar, apagar y cerrar sesión. Se adapta a la barra en cualquiera de los cuatro lados, se encoge en pantallas bajas y sigue tu tema, también con cristal líquido.
+- **Barra más limpia**: solo queda la batería; el Wi-Fi y el Bluetooth pasaron al centro de control. Puedes devolver cualquier icono en Configuración → Barra → Iconos de estado.
+- **Temporizador**: de 1 a 60 minutos con un clic; se le puede sumar tiempo, y avisa con un sonido y un aviso en pantalla.
+- **Configuración ordenada**: apartados nuevos de «Escritorio y fondo» y «Sonido y brillo», los efectos juntos, cada opción en el apartado que le toca y sin interruptores repetidos.
+
 ## [0.1.98]
 
 ### English
