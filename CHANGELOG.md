@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.3]
+
+### English
+
+- **Lyrics word by word, for real**: LRCLIB, Unison and Better Lyrics are now asked at once, and the one that knows when each word is sung wins, as long as it fits the same recording. Before, the words were nearly always estimated from the line.
+- **Lyrics for more YouTube videos**: titles such as "Artist - Song (Lyrics)" are understood whoever uploaded them, and so are channels such as "ArtistVEVO".
+- **Choose where the lyrics come from**: right-click the lyrics → Lyrics source. It lists the services that have that song and how each is timed, and looks it up again if you ask. Your choice is kept for that song; the others stay automatic.
+- **What is sent**: with the lyrics on, the song's title, artist, album and length now always go to the three services, not only to LRCLIB first.
+
+### Español
+
+- **Letras palabra por palabra, de verdad**: ahora se pregunta a la vez a LRCLIB, Unison y Better Lyrics, y gana el que sabe cuándo se canta cada palabra, siempre que cuadre con la misma grabación. Antes las palabras casi siempre se calculaban a partir de la línea.
+- **Letras en más vídeos de YouTube**: entiende títulos como «Artista - Canción (Letra)» los suba quien los suba, y canales como «ArtistaVEVO».
+- **Elige de dónde sale la letra**: clic derecho sobre la letra → Servidor de la letra. Muestra los servicios que tienen esa canción y cómo la sincroniza cada uno, y la busca otra vez si se lo pides. Tu elección se guarda para esa canción; las demás siguen en automático.
+- **Qué se envía**: con las letras activadas, el título, el artista, el álbum y la duración de la canción van ahora siempre a los tres servicios, no solo primero a LRCLIB.
+
 ## [0.2.2]
 
 ### English
