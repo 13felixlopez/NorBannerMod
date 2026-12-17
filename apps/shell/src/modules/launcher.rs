@@ -5,23 +5,24 @@
 
 use std::{
     cell::Cell,
-    collections::HashMap,
     path::PathBuf,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
-use norbanner_config::{Config, GalleryStyle};
+use norbanner_config::Config;
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
-use norbanner_shell::{apps::App, icons::IconImage, session};
+use norbanner_shell::{apps::App, session, wallpaper::Folder};
 
-use super::categories::{self, Category};
+use super::{
+    categories::{self, Category},
+    gallery::{self, Gallery},
+};
 use crate::{
     actions::Action,
     icons,
     render::paint::TextStyle,
     state,
-    strings::text,
+    strings::{text, word},
     ui::{Ctx, Ui},
 };
 
@@ -40,11 +41,10 @@ pub struct Item {
     pub title: String,
     pub subtitle: String,
     pub glyph: char,
-    pub preview: Option<Arc<norbanner_shell::icons::IconImage>>,
     /// A command's id, shown as what to type (`>neon`); empty otherwise.
     pub tag: &'static str,
-    /// A command's group (appearance, desktop, tools, session, ending the
-    /// session), for the dividers and colours; 0 otherwise.
+    /// A command's group ([`WALLPAPERS`] … [`ENDING`]), for the dividers
+    /// and colours; 0 otherwise.
     pub group: u8,
 }
 
@@ -78,21 +78,14 @@ pub struct LauncherState {
     /// How many times each app was opened from the launcher.
     usage: std::collections::HashMap<String, u32>,
     usage_loaded: bool,
-    /// Wallpaper previews, kept between searches so a keystroke does not
-    /// decode every file again.
-    wallpaper_previews: std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
-    pending_wallpaper_previews: std::collections::HashSet<PathBuf>,
-    gallery_selected_changed: Option<std::time::Instant>,
-    /// The wallpaper command shows its slider instead of the list.
-    pub slider: bool,
-    /// Where the slider is now (it glides towards `selected`) and when it
-    /// was last drawn.
-    pub slide: Cell<(f32, Option<Instant>)>,
-    /// The wallpapers' pictures for the slider, by path; `None` while one
-    /// loads (or could not be read).
-    pub thumbs: HashMap<PathBuf, Option<Arc<IconImage>>>,
-    /// The wallpaper set now, marked in the slider.
-    pub current_wall: Option<PathBuf>,
+    /// The wallpaper command's gallery, while it shows.
+    pub gallery: Option<Gallery>,
+    /// The rows of results that fit, as last drawn.
+    pub fit: Cell<usize>,
+    /// The keyboard languages installed (handle, name) and the one in use,
+    /// for `>keyboard `.
+    pub layouts: Vec<(isize, String)>,
+    pub layout: isize,
     /// What the last command is doing or did, and since when.
     pub status: Option<(Status, Instant)>,
 }
@@ -208,7 +201,6 @@ fn command(name: &str, desc: &str, glyph: char, kind: Kind) -> Item {
         title: name.to_string(),
         subtitle: desc.to_string(),
         glyph,
-        preview: None,
         tag: "",
         group: 0,
     }
@@ -219,40 +211,15 @@ impl LauncherState {
         self.status = Some((status, Instant::now()));
     }
 
-    /// Whether something in it moves on its own now (frames are needed):
-    /// the slider gliding, or a command's status.
+    /// Whether something in it moves on its own now (frames are needed): a
+    /// wallpaper's card growing, or a command's status.
     pub fn animating(&self, now: Instant) -> bool {
-        let gliding = self.slider && (self.slide.get().0 - self.selected as f32).abs() > 0.001;
+        let growing = self.gallery.as_ref().is_some_and(|g| g.moving(now));
         let status = self.status.as_ref().is_some_and(|(status, since)| {
             matches!(status, Status::Working(_))
                 || now.saturating_duration_since(*since) < STATUS_SHOWN + Duration::from_millis(300)
         });
-        gliding || status
-    }
-
-    /// The wallpapers near the slider's selection whose pictures are still
-    /// to be read; they are marked as loading.
-    pub fn thumbs_wanted(&mut self) -> Vec<PathBuf> {
-        if !self.slider {
-            return Vec::new();
-        }
-        let from = self.selected.saturating_sub(3);
-        let wanted: Vec<PathBuf> = self
-            .items
-            .iter()
-            .skip(from)
-            .take(7)
-            .filter_map(|item| match &item.kind {
-                Kind::Run(Action::SetWallpaper(path)) if !self.thumbs.contains_key(path) => {
-                    Some(path.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        for path in &wanted {
-            self.thumbs.insert(path.clone(), None);
-        }
-        wanted
+        growing || status
     }
 
     pub fn clear(&mut self) {
@@ -285,83 +252,70 @@ impl LauncherState {
         self.first = 0;
     }
 
-    pub fn move_selection(&mut self, delta: i32, shown: usize) {
+    /// Rows of results that fit at once.
+    fn shown(&self) -> usize {
+        match self.fit.get() {
+            0 => 8,
+            fit => fit,
+        }
+    }
+
+    /// Moves the selection, and the rows shown after it.
+    pub fn move_selection(&mut self, delta: i32) {
         if self.items.is_empty() {
             return;
         }
         let last = self.items.len() as i32 - 1;
         self.selected = (self.selected as i32 + delta).clamp(0, last) as usize;
-        if self.selected < self.first {
-            self.first = self.selected;
-        } else if self.selected >= self.first + shown {
-            self.first = self.selected + 1 - shown;
+        self.follow_selection();
+    }
+
+    /// A page up (−1) or down (1).
+    pub fn page(&mut self, delta: i32) {
+        let page = if self.in_gallery() {
+            gallery::COLUMNS * gallery::ROWS
+        } else {
+            self.shown()
+        };
+        self.move_selection(delta * page as i32);
+    }
+
+    /// Scrolls just enough for the selection to show: by whole rows of
+    /// cards in the gallery, by rows of results elsewhere.
+    fn follow_selection(&mut self) {
+        let (columns, rows) = if self.in_gallery() {
+            (gallery::COLUMNS, gallery::ROWS)
+        } else {
+            (1, self.shown())
+        };
+        let row = self.selected / columns;
+        let first = self.first / columns;
+        let first = first.clamp((row + 1).saturating_sub(rows), row);
+        self.first = first * columns;
+        if let Some(gallery) = &mut self.gallery {
+            gallery.touched();
         }
     }
 
-    pub fn is_wallpaper_gallery(&self) -> bool {
-        self.items
-            .first()
-            .is_some_and(|item| matches!(&item.kind, Kind::Run(Action::SetWallpaper(_))))
+    /// Whether the wallpaper cards show instead of rows.
+    pub fn in_gallery(&self) -> bool {
+        self.gallery.as_ref().is_some_and(|g| !g.is_empty())
     }
 
-    /// Moves through the wallpaper cards and keeps the selected card in
-    /// the four-card window.
-    pub fn move_gallery(&mut self, delta: i32) {
-        self.move_selection(delta, 4);
-        self.gallery_selected_changed = Some(std::time::Instant::now());
-    }
-
-    pub fn gallery_selected_scale(
-        &self,
-        now: std::time::Instant,
-        style: GalleryStyle,
-        animation: bool,
-    ) -> f32 {
-        let target = match style {
-            GalleryStyle::Minimal => 1.035,
-            GalleryStyle::Cinematic => 1.10,
-            GalleryStyle::Neon => 1.12,
-        };
-        if !animation {
-            return target;
+    /// The wheel: the rows move, and the selection stays among them.
+    pub fn scroll(&mut self, delta: i32) {
+        if self.in_gallery() {
+            // A row of cards at a time, the selection going with it.
+            self.move_selection(delta * gallery::COLUMNS as i32);
+            return;
         }
-        let Some(changed) = self.gallery_selected_changed else {
-            return target;
-        };
-        let elapsed = now.saturating_duration_since(changed).as_secs_f32();
-        let progress = (elapsed / 0.18).clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - progress).powi(3);
-        1.0 + (target - 1.0) * eased
-    }
-
-    pub fn gallery_selected_lift(
-        &self,
-        now: std::time::Instant,
-        style: GalleryStyle,
-        animation: bool,
-    ) -> f32 {
-        let target = match style {
-            GalleryStyle::Minimal => 0.0,
-            GalleryStyle::Cinematic => 5.0,
-            GalleryStyle::Neon => 3.0,
-        };
-        if !animation {
-            return target;
-        }
-        let Some(changed) = self.gallery_selected_changed else {
-            return target;
-        };
-        let elapsed = now.saturating_duration_since(changed).as_secs_f32();
-        let progress = (elapsed / 0.22).clamp(0.0, 1.0);
-        target * (1.0 - (1.0 - progress).powi(3))
-    }
-
-    pub fn scroll(&mut self, delta: i32, shown: usize) {
+        let shown = self.shown();
         let max_first = self.items.len().saturating_sub(shown) as i32;
         self.first = (self.first as i32 + delta).clamp(0, max_first) as usize;
         self.selected = self
             .selected
-            .clamp(self.first, self.first + shown.saturating_sub(1));
+            .clamp(self.first, self.first + shown.saturating_sub(1))
+            .min(self.items.len().saturating_sub(1));
     }
 
     /// Counts a launch of `id`, so it rises among the frequent apps.
@@ -395,7 +349,6 @@ impl LauncherState {
             title: app.name.clone(),
             subtitle: String::new(),
             glyph: icons::APPS,
-            preview: None,
             tag: "",
             group: 0,
         };
@@ -525,9 +478,7 @@ impl LauncherState {
         let query = self.query.clone();
         self.home = query.trim().is_empty();
         if self.home {
-            // Back home (the drawer opened again, or the query was erased)
-            // after `>wallpaper `: the apps are not slides.
-            self.leave_slider();
+            self.gallery = None;
             self.build_home(apps);
             self.items = self.pinned.clone();
             self.selected = self.selected.min(self.items.len().saturating_sub(1));
@@ -536,8 +487,19 @@ impl LauncherState {
         }
         self.items =
             if let Some(rest) = query.strip_prefix(prefix) {
-                commands(rest, config, &self.wallpaper_previews)
+                let (name, argument) = split_command(rest);
+                if argument.is_none() || name != "wallpaper" {
+                    self.gallery = None;
+                }
+                if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
+                    return self.show_gallery(filter, config);
+                }
+                match (name.as_str(), argument) {
+                    ("keyboard", Some(filter)) => self.languages(filter),
+                    _ => commands(rest, config),
+                }
             } else {
+                self.gallery = None;
                 let mut items = Vec::new();
                 if config.launcher.enable_calculator && calc::looks_like_math(&query) {
                     items.push(calc_item(&query));
@@ -547,7 +509,6 @@ impl LauncherState {
                     title: text().search_web.replace("{}", query.trim()),
                     subtitle: String::new(),
                     glyph: icons::TRAVEL_EXPLORE,
-                    preview: None,
                     tag: "",
                     group: 0,
                 };
@@ -557,7 +518,6 @@ impl LauncherState {
                         title: app.name.clone(),
                         subtitle: String::new(),
                         glyph: icons::APPS,
-                        preview: None,
                         tag: "",
                         group: 0,
                     },
@@ -565,87 +525,56 @@ impl LauncherState {
                 items.push(web);
                 items
             };
-        let shown = config.launcher.max_shown as usize;
         self.selected = self.selected.min(self.items.len().saturating_sub(1));
-        self.first = self.first.min(self.items.len().saturating_sub(shown));
-        // The wallpaper command: a slider, starting on the wallpaper set now.
-        let slider = !self.items.is_empty()
-            && query
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with("wallpaper "))
-            && self
-                .items
-                .iter()
-                .all(|item| matches!(item.kind, Kind::Run(Action::SetWallpaper(_))));
-        if slider && !self.slider {
-            self.current_wall = norbanner_shell::wallpaper::current();
-            if let Some(index) = self.items.iter().position(|item| {
-                matches!(&item.kind, Kind::Run(Action::SetWallpaper(p)) if Some(p) == self.current_wall.as_ref())
-            }) {
-                self.selected = index;
-            }
-            self.slide.set((self.selected as f32, None));
-        }
-        if !slider {
-            self.leave_slider();
-        }
-        self.slider = slider;
+        self.first = self.first.min(self.items.len().saturating_sub(1));
+        self.follow_selection();
     }
 
-    /// Done with the wallpaper slider: its pictures go, and the home view
-    /// or the results draw as themselves again.
-    fn leave_slider(&mut self) {
-        if !self.slider {
-            return;
+    /// `>wallpaper `: the folder is listed as the gallery opens, starting on
+    /// the wallpaper set now; what is typed then filters it.
+    fn show_gallery(&mut self, filter: &str, config: &Config) {
+        let opened = !self.gallery.as_ref().is_some_and(|g| g.is_of(config));
+        let gallery = if opened {
+            self.gallery.insert(Gallery::open(config))
+        } else {
+            self.gallery.get_or_insert_with(|| Gallery::open(config))
+        };
+        self.items = gallery.items(filter);
+        if opened && let Some(index) = gallery.current_index(&self.items) {
+            self.selected = index;
         }
-        for path in self.thumbs.keys() {
-            crate::render::paint::forget_image(state::image_key(&format!(
-                "wallthumb:{}",
-                path.display()
-            )));
-        }
-        self.thumbs.clear();
-        self.slider = false;
+        self.selected = self.selected.min(self.items.len().saturating_sub(1));
+        self.follow_selection();
     }
 
-    /// Paths whose previews are not cached yet. Marking them pending keeps
-    /// repeated refreshes from starting duplicate decode workers.
-    pub fn wallpaper_preview_paths(&mut self) -> Vec<PathBuf> {
-        self.items
+    /// `>keyboard `: the languages installed in Windows.
+    fn languages(&self, filter: &str) -> Vec<Item> {
+        let query = fuzzy::fold(filter.trim());
+        let mut items: Vec<Item> = self
+            .layouts
             .iter()
-            .filter_map(|item| {
-                let Kind::Run(Action::SetWallpaper(path)) = &item.kind else {
-                    return None;
-                };
-                (item.preview.is_none() && !self.pending_wallpaper_previews.contains(path)).then(
-                    || {
-                        self.pending_wallpaper_previews.insert(path.clone());
-                        path.clone()
+            .filter(|(_, name)| fuzzy::score(&query, &fuzzy::fold(name)).is_some())
+            .map(|(handle, name)| {
+                let on = *handle == self.layout;
+                command(
+                    name,
+                    if on { word("wall_current") } else { "" },
+                    if on {
+                        icons::CHECK
+                    } else {
+                        icons::TRAVEL_EXPLORE
                     },
+                    Kind::Run(Action::SetKeyboard(*handle)),
                 )
             })
-            .collect()
-    }
-
-    /// Adds a completed preview and updates any matching visible item.
-    pub fn wallpaper_preview_arrived(
-        &mut self,
-        path: PathBuf,
-        image: norbanner_shell::icons::IconImage,
-    ) {
-        self.pending_wallpaper_previews.remove(&path);
-        let image = Arc::new(image);
-        self.wallpaper_previews.insert(path.clone(), image.clone());
-        for item in &mut self.items {
-            if matches!(&item.kind, Kind::Run(Action::SetWallpaper(item_path)) if item_path == &path)
-            {
-                item.preview = Some(image.clone());
-            }
-        }
-    }
-
-    pub fn wallpaper_preview_failed(&mut self, path: PathBuf) {
-        self.pending_wallpaper_previews.remove(&path);
+            .collect();
+        items.push(command(
+            word("keyboard_settings"),
+            "",
+            icons::SETTINGS,
+            Kind::Run(Action::OpenKeyboardSettings),
+        ));
+        items
     }
 
     /// What running row `index` does: an action for the app, or `None`
@@ -673,21 +602,285 @@ fn calc_item(expression: &str) -> Item {
         title: format!("{} = {result}", expression.trim()),
         subtitle: text().copy_result.to_string(),
         glyph: icons::CALCULATE,
-        preview: None,
         tag: "",
         group: 0,
     }
 }
 
-fn commands(
-    rest: &str,
-    config: &Config,
-    wallpaper_previews: &std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
-) -> Vec<Item> {
+/// `wallpaper sea` → `wallpaper` and `sea`; without a space there is no
+/// argument yet. Commands are written in any case.
+fn split_command(rest: &str) -> (String, Option<&str>) {
+    let rest = rest.trim_start();
+    match rest.split_once(' ') {
+        Some((name, argument)) => (fuzzy::fold(name), Some(argument)),
+        None => (fuzzy::fold(rest), None),
+    }
+}
+
+/// The command with this id (`neon`), for shortcuts; none that ends the
+/// session, which one key pressed by mistake must not do.
+pub fn by_id(id: &str, config: &Config) -> Option<Item> {
+    catalogue(config)
+        .into_iter()
+        .find(|item| item.tag == id && item.group != ENDING)
+}
+
+/// The groups commands show in, with a line between them. Those that end
+/// the session take the error colour.
+const WALLPAPERS: u8 = 1;
+const LOOK: u8 = 2;
+const DESKTOP: u8 = 3;
+const TOOLS: u8 = 4;
+const SESSION: u8 = 5;
+const ENDING: u8 = 6;
+
+/// Every command. Ids are in English and work in every language ("wall",
+/// "shut"), beside the names.
+fn catalogue(config: &Config) -> Vec<Item> {
+    use crate::actions::Desk;
     let s = text();
-    let (name, argument) = rest.split_once(' ').unwrap_or((rest, ""));
-    match name {
-        "calc" if rest.contains(' ') => {
+    let folder = norbanner_shell::wallpaper::folder(&config.paths.wallpaper_dir);
+    // Says whether the wallpapers folder has been chosen.
+    let wallpapers = match &folder {
+        Folder::Chosen(path) => word("wall_folder_is").replace("{}", &path.to_string_lossy()),
+        Folder::Missing(path) => word("wall_folder_missing").replace("{}", &path.to_string_lossy()),
+        Folder::Pictures(_) | Folder::None => word("wall_folder_unset").into(),
+    };
+    let complete = |text: &str| Kind::Complete(text.into());
+    let session = |action| Kind::Run(Action::Session(action));
+    let mut all = Vec::new();
+    let mut add = |group: u8, tag: &'static str, title: &str, about: &str, glyph, kind| {
+        all.push(Item {
+            tag,
+            group,
+            ..command(title, about, glyph, kind)
+        });
+    };
+    add(
+        WALLPAPERS,
+        "wallpaper",
+        s.action_wallpaper,
+        &wallpapers,
+        icons::WALLPAPER,
+        complete("wallpaper "),
+    );
+    add(
+        WALLPAPERS,
+        "next",
+        word("cmd_next_wallpaper"),
+        word("cmd_next_wallpaper_desc"),
+        icons::SKIP_NEXT,
+        Kind::Run(Action::NextWallpaper),
+    );
+    add(
+        WALLPAPERS,
+        "live",
+        word("cmd_live"),
+        word("cmd_live_desc"),
+        icons::MOVIE,
+        Kind::Run(Action::PickLiveWallpaper),
+    );
+    if !config.desktop.live_wallpaper.is_empty() {
+        add(
+            WALLPAPERS,
+            "still",
+            word("live_wallpaper_off"),
+            word("cmd_still_desc"),
+            icons::CLOSE,
+            Kind::Run(Action::StopLiveWallpaper),
+        );
+    }
+    add(
+        WALLPAPERS,
+        "walls",
+        word("wall_choose_folder"),
+        word("cmd_walls_desc"),
+        icons::FOLDER,
+        Kind::Run(Action::ChooseWallpaperFolder),
+    );
+    add(
+        LOOK,
+        "dark",
+        s.action_dark,
+        s.action_dark_desc,
+        icons::DARK_MODE,
+        Kind::Run(Action::SetMode(true)),
+    );
+    add(
+        LOOK,
+        "light",
+        s.action_light,
+        s.action_light_desc,
+        icons::LIGHT_MODE,
+        Kind::Run(Action::SetMode(false)),
+    );
+    add(
+        LOOK,
+        "variant",
+        s.action_variant,
+        s.action_variant_desc,
+        icons::PALETTE,
+        complete("variant "),
+    );
+    add(
+        LOOK,
+        "neon",
+        word("neon_frame"),
+        word(if config.appearance.neon_frame {
+            "neon_turn_off"
+        } else {
+            "neon_turn_on"
+        }),
+        icons::BRIGHTNESS_HIGH,
+        Kind::Run(Action::ToggleNeon),
+    );
+    add(
+        LOOK,
+        "glass",
+        word("liquid_glass"),
+        word("liquid_glass_desc"),
+        icons::WATER_DROP,
+        Kind::Run(Action::ToggleLiquidGlass),
+    );
+    add(
+        DESKTOP,
+        "widgets",
+        s.action_desktop,
+        s.action_desktop_desc,
+        icons::SCHEDULE,
+        Kind::Run(Action::Desk(Desk::Edit(true))),
+    );
+    add(
+        DESKTOP,
+        "icons",
+        word("cmd_icons"),
+        word(if config.desktop.icons {
+            "cmd_icons_hide"
+        } else {
+            "cmd_icons_show"
+        }),
+        icons::IMAGE,
+        Kind::Run(Action::ToggleDesktopIcons),
+    );
+    add(
+        DESKTOP,
+        "folder",
+        word("new_folder"),
+        word("new_folder_desc"),
+        icons::APPS,
+        complete("folder "),
+    );
+    add(
+        TOOLS,
+        "calc",
+        s.action_calc,
+        s.action_calc_desc,
+        icons::CALCULATE,
+        complete("calc "),
+    );
+    add(
+        TOOLS,
+        "keyboard",
+        word("keyboard_title"),
+        word("cmd_keyboard_desc"),
+        icons::TRAVEL_EXPLORE,
+        complete("keyboard "),
+    );
+    add(
+        TOOLS,
+        "screenshot",
+        word("cmd_screenshot"),
+        word("cmd_screenshot_desc"),
+        icons::SCREENSHOT_REGION,
+        Kind::Run(Action::Screenshot),
+    );
+    add(
+        TOOLS,
+        "dashboard",
+        word("cmd_dashboard"),
+        word("cmd_dashboard_desc"),
+        icons::GRAPHIC_EQ,
+        Kind::Run(Action::ToggleDashboard),
+    );
+    add(
+        TOOLS,
+        "tasks",
+        s.task_manager,
+        word("cmd_tasks_desc"),
+        icons::MEMORY,
+        Kind::Run(Action::TaskManager),
+    );
+    add(
+        TOOLS,
+        "settings",
+        s.action_settings,
+        s.action_settings_desc,
+        icons::SETTINGS,
+        Kind::Run(Action::OpenSettings),
+    );
+    add(
+        SESSION,
+        "lock",
+        s.action_lock,
+        s.action_lock_desc,
+        icons::LOCK,
+        session(session::Action::Lock),
+    );
+    add(
+        SESSION,
+        "sleep",
+        s.action_sleep,
+        s.action_sleep_desc,
+        icons::BEDTIME,
+        session(session::Action::Sleep),
+    );
+    add(
+        ENDING,
+        "logout",
+        s.action_logout,
+        s.action_logout_desc,
+        icons::LOGOUT,
+        session(session::Action::Logout),
+    );
+    add(
+        ENDING,
+        "reboot",
+        s.action_reboot,
+        s.action_reboot_desc,
+        icons::RESTART_ALT,
+        session(session::Action::Reboot),
+    );
+    add(
+        ENDING,
+        "shutdown",
+        s.action_shutdown,
+        s.action_shutdown_desc,
+        icons::POWER_SETTINGS_NEW,
+        session(session::Action::Shutdown),
+    );
+    add(
+        ENDING,
+        "windows",
+        word("return_windows"),
+        word("return_windows_desc"),
+        icons::LOGOUT,
+        Kind::Run(Action::ReturnToWindows),
+    );
+    add(
+        ENDING,
+        "quit",
+        s.action_quit,
+        s.action_quit_desc,
+        icons::CLOSE,
+        Kind::Run(Action::Quit),
+    );
+    all
+}
+
+fn commands(rest: &str, config: &Config) -> Vec<Item> {
+    let s = text();
+    match split_command(rest) {
+        (name, Some(argument)) if name == "calc" => {
             return if argument.trim().is_empty() {
                 vec![command(
                     s.calculator,
@@ -699,238 +892,50 @@ fn commands(
                 vec![calc_item(argument)]
             };
         }
-        "wallpaper" if rest.contains(' ') => {
-            return wallpapers(argument, config, wallpaper_previews);
-        }
         // `>folder Games`: a new app folder in the bar.
-        "folder" if rest.contains(' ') => {
+        (name, Some(argument)) if name == "folder" => {
             let name = argument.trim();
             return vec![if name.is_empty() {
                 command(
-                    crate::strings::word("folder_type_name"),
-                    crate::strings::word("new_folder_desc"),
+                    word("folder_type_name"),
+                    word("new_folder_desc"),
                     icons::APPS,
                     Kind::Complete("folder ".into()),
                 )
             } else {
                 command(
                     name,
-                    crate::strings::word("folder_create"),
+                    word("folder_create"),
                     icons::APPS,
                     Kind::Run(Action::CreateFolder(name.to_string())),
                 )
             }];
         }
-        "variant" if rest.contains(' ') => {
+        (name, Some(argument)) if name == "variant" => {
             return norbanner_theme::Variant::ALL
                 .iter()
                 .filter(|v| {
                     fuzzy::score(&fuzzy::fold(argument.trim()), &fuzzy::fold(v.id())).is_some()
                 })
-                .map(|v| Item {
-                    kind: Kind::Run(Action::SetVariant(v.id().to_string())),
-                    title: v.id().to_string(),
-                    subtitle: if config.theme.variant == v.id() {
-                        "✓".into()
-                    } else {
-                        String::new()
-                    },
-                    glyph: icons::PALETTE,
-                    preview: None,
-                    tag: "",
-                    group: 0,
+                .map(|v| {
+                    let on = config.theme.variant == v.id();
+                    command(
+                        v.id(),
+                        if on { word("wall_current") } else { "" },
+                        if on { icons::CHECK } else { icons::PALETTE },
+                        Kind::Run(Action::SetVariant(v.id().to_string())),
+                    )
                 })
                 .collect();
         }
         _ => {}
     }
-    // Grouped: 1 appearance, 2 desktop, 3 tools, 4 session, 5 ending the
-    // session (drawn in the error colour). Ids in English work in every
-    // language ("wall", "shut").
-    let all = [
-        (
-            "dark",
-            1,
-            command(
-                s.action_dark,
-                s.action_dark_desc,
-                icons::DARK_MODE,
-                Kind::Run(Action::SetMode(true)),
-            ),
-        ),
-        (
-            "light",
-            1,
-            command(
-                s.action_light,
-                s.action_light_desc,
-                icons::LIGHT_MODE,
-                Kind::Run(Action::SetMode(false)),
-            ),
-        ),
-        (
-            "wallpaper",
-            1,
-            command(
-                s.action_wallpaper,
-                s.action_wallpaper_desc,
-                icons::WALLPAPER,
-                Kind::Complete("wallpaper ".into()),
-            ),
-        ),
-        (
-            "variant",
-            1,
-            command(
-                s.action_variant,
-                s.action_variant_desc,
-                icons::PALETTE,
-                Kind::Complete("variant ".into()),
-            ),
-        ),
-        (
-            "neon",
-            1,
-            command(
-                crate::strings::word("neon_frame"),
-                crate::strings::word(if config.appearance.neon_frame {
-                    "neon_turn_off"
-                } else {
-                    "neon_turn_on"
-                }),
-                icons::BRIGHTNESS_HIGH,
-                Kind::Run(Action::ToggleNeon),
-            ),
-        ),
-        (
-            "glass",
-            1,
-            command(
-                crate::strings::word("liquid_glass"),
-                crate::strings::word("liquid_glass_desc"),
-                icons::WATER_DROP,
-                Kind::Run(Action::ToggleLiquidGlass),
-            ),
-        ),
-        (
-            "folder",
-            2,
-            command(
-                crate::strings::word("new_folder"),
-                crate::strings::word("new_folder_desc"),
-                icons::APPS,
-                Kind::Complete("folder ".into()),
-            ),
-        ),
-        (
-            "widgets",
-            2,
-            command(
-                s.action_desktop,
-                s.action_desktop_desc,
-                icons::SCHEDULE,
-                Kind::Run(Action::Desk(crate::actions::Desk::Edit(true))),
-            ),
-        ),
-        (
-            "calc",
-            3,
-            command(
-                s.action_calc,
-                s.action_calc_desc,
-                icons::CALCULATE,
-                Kind::Complete("calc ".into()),
-            ),
-        ),
-        (
-            "settings",
-            3,
-            command(
-                s.action_settings,
-                s.action_settings_desc,
-                icons::SETTINGS,
-                Kind::Run(Action::OpenSettings),
-            ),
-        ),
-        (
-            "lock",
-            4,
-            command(
-                s.action_lock,
-                s.action_lock_desc,
-                icons::LOCK,
-                Kind::Run(Action::Session(session::Action::Lock)),
-            ),
-        ),
-        (
-            "sleep",
-            4,
-            command(
-                s.action_sleep,
-                s.action_sleep_desc,
-                icons::BEDTIME,
-                Kind::Run(Action::Session(session::Action::Sleep)),
-            ),
-        ),
-        (
-            "logout",
-            5,
-            command(
-                s.action_logout,
-                s.action_logout_desc,
-                icons::LOGOUT,
-                Kind::Run(Action::Session(session::Action::Logout)),
-            ),
-        ),
-        (
-            "reboot",
-            5,
-            command(
-                s.action_reboot,
-                s.action_reboot_desc,
-                icons::RESTART_ALT,
-                Kind::Run(Action::Session(session::Action::Reboot)),
-            ),
-        ),
-        (
-            "shutdown",
-            5,
-            command(
-                s.action_shutdown,
-                s.action_shutdown_desc,
-                icons::POWER_SETTINGS_NEW,
-                Kind::Run(Action::Session(session::Action::Shutdown)),
-            ),
-        ),
-        (
-            "windows",
-            5,
-            command(
-                crate::strings::word("return_windows"),
-                crate::strings::word("return_windows_desc"),
-                icons::LOGOUT,
-                Kind::Run(Action::ReturnToWindows),
-            ),
-        ),
-        (
-            "quit",
-            5,
-            command(
-                s.action_quit,
-                s.action_quit_desc,
-                icons::CLOSE,
-                Kind::Run(Action::Quit),
-            ),
-        ),
-    ];
     let query = fuzzy::fold(rest.trim());
-    let mut ranked: Vec<(i32, Item)> = all
+    let mut ranked: Vec<(i32, Item)> = catalogue(config)
         .into_iter()
-        .filter_map(|(id, group, mut item)| {
+        .filter_map(|item| {
             let by_name = fuzzy::score(&query, &fuzzy::fold(&item.title));
-            let by_id = fuzzy::score(&query, id);
-            item.tag = id;
-            item.group = group;
+            let by_id = fuzzy::score(&query, item.tag);
             by_name.max(by_id).map(|score| (score, item))
         })
         .collect();
@@ -938,48 +943,6 @@ fn commands(
         ranked.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     }
     ranked.into_iter().map(|(_, item)| item).collect()
-}
-
-fn wallpapers(
-    filter: &str,
-    config: &Config,
-    previews: &std::collections::HashMap<PathBuf, Arc<norbanner_shell::icons::IconImage>>,
-) -> Vec<Item> {
-    let Some(folder) = norbanner_shell::wallpaper::folder(&config.paths.wallpaper_dir) else {
-        return vec![command(
-            text().no_wallpapers,
-            "",
-            icons::IMAGE,
-            Kind::Complete("wallpaper ".into()),
-        )];
-    };
-    let query = fuzzy::fold(filter.trim());
-    let files: Vec<PathBuf> = norbanner_shell::wallpaper::list(&folder);
-    if files.is_empty() {
-        return vec![command(
-            text().no_wallpapers,
-            "",
-            icons::IMAGE,
-            Kind::Complete("wallpaper ".into()),
-        )];
-    }
-    files
-        .into_iter()
-        .filter_map(|path| {
-            let name = path.file_stem()?.to_string_lossy().to_string();
-            fuzzy::score(&query, &fuzzy::fold(&name))?;
-            let preview = previews.get(&path).cloned();
-            Some(Item {
-                kind: Kind::Run(Action::SetWallpaper(path.clone())),
-                title: name,
-                subtitle: path.display().to_string(),
-                glyph: icons::IMAGE,
-                preview,
-                tag: "",
-                group: 0,
-            })
-        })
-        .collect()
 }
 
 // ---- The start menu -------------------------------------------------------
@@ -1063,8 +1026,10 @@ fn metrics(ui: &Ctx) -> Metrics {
 /// The same size whatever is shown, so the drawer never jumps.
 pub fn size(ui: &Ctx, launcher: &LauncherState) -> (f32, f32) {
     let m = metrics(ui);
-    if launcher.is_wallpaper_gallery() {
-        return (640.0 * m.d, 300.0 * m.d);
+    if launcher.in_gallery() {
+        // The cards under the search field.
+        let height = m.pad + gallery::height(m.d) + m.search + m.pad + m.strip;
+        return (m.width, height);
     }
     (m.width, m.height)
 }
@@ -1093,15 +1058,12 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
         rect.w - m.pad * 2.0,
         rect.h - m.pad - m.strip,
     );
-    let wallpaper_gallery = launcher.is_wallpaper_gallery();
-    let search = if wallpaper_gallery {
-        Rect::new(inner.x, inner.bottom() - m.search, inner.w, m.search)
-    } else {
-        Rect::new(inner.x, inner.y, inner.w, m.search)
-    };
+    let wallpaper_gallery = launcher.in_gallery();
+    let search = Rect::new(inner.x, inner.y, inner.w, m.search);
     search_field(ui, search, launcher);
     let body = if wallpaper_gallery {
-        Rect::new(inner.x, inner.y, inner.w, search.y - inner.y - 8.0 * m.d)
+        let top = search.bottom();
+        Rect::new(inner.x, top, inner.w, inner.bottom() - m.pad - top)
     } else {
         Rect::new(
             inner.x,
@@ -1110,10 +1072,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
             inner.bottom() - search.bottom() - 8.0 * m.d - m.pad,
         )
     };
-    if wallpaper_gallery {
-        results(ui, body, &m, launcher);
-    } else if launcher.slider {
-        wallpaper_slider(ui, body, &m, launcher);
+    if wallpaper_gallery && let Some(gallery) = &launcher.gallery {
+        gallery::draw(ui, body, m.d, launcher, gallery);
     } else if !launcher.home {
         results(ui, body, &m, launcher);
     } else {
@@ -1150,7 +1110,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     );
     status(
         ui,
-        Rect::new(inner.x, body.bottom(), inner.w, m.pad),
+        Rect::new(inner.x, rect.bottom() - m.strip - m.pad, inner.w, m.pad),
         &m,
         launcher,
     );
@@ -1212,365 +1172,6 @@ fn status(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
         pal.on_surface,
     );
     ui.p.opacity = before;
-}
-
-/// The wallpaper command: the folder's wallpapers as a slider of little
-/// desktops (the bar and the frame drawn over each, as they will look),
-/// the chosen one in the middle, its neighbours smaller at the sides. A
-/// click on a neighbour (or ←/→, the wheel) brings it to the middle; a
-/// click on the middle one, Enter or Apply sets it.
-fn wallpaper_slider(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    let s = crate::strings::word;
-    let count = launcher.items.len();
-    // Glide towards the selection, the same speed at any frame rate.
-    let now = ui.now;
-    let target = launcher.selected as f32;
-    let (mut pos, last) = launcher.slide.get();
-    match last {
-        Some(last) => {
-            let dt = now.saturating_duration_since(last).as_secs_f32().min(0.1);
-            pos += (target - pos) * (1.0 - (-dt * 11.0).exp());
-            if (target - pos).abs() < 0.002 {
-                pos = target;
-            }
-        }
-        None => pos = target,
-    }
-    launcher.slide.set((pos, Some(now)));
-    ui.scroll(area, Action::LauncherSelect(usize::MAX));
-
-    // The selection's name, where it is in the list, and "Current".
-    let head = 26.0 * m.d;
-    let item = &launcher.items[launcher.selected];
-    let selected_path = match &item.kind {
-        Kind::Run(Action::SetWallpaper(path)) => Some(path.clone()),
-        _ => None,
-    };
-    let current = selected_path.is_some() && selected_path == launcher.current_wall;
-    let counter = format!("{} / {count}", launcher.selected + 1);
-    let small = TextStyle::new(t.font.small).weight(600.0);
-    let (cw, _) = ui.p.measure(&counter, small);
-    ui.p.text(
-        &item.title,
-        Rect::new(area.x, area.y, area.w - cw - 12.0, head),
-        TextStyle::new(t.font.smaller).weight(650.0),
-        pal.on_surface,
-    );
-    ui.p.text(
-        &counter,
-        Rect::new(area.right() - cw, area.y, cw + 2.0, head),
-        small,
-        pal.on_surface_variant,
-    );
-
-    // The little desktops.
-    let foot = 44.0 * m.d;
-    let stage = Rect::new(
-        area.x,
-        area.y + head + 6.0 * m.d,
-        area.w,
-        area.h - head - foot - 12.0 * m.d,
-    );
-    let aspect = ui
-        .state
-        .wallpaper
-        .as_ref()
-        .map_or(16.0 / 9.0, |(_, image)| {
-            image.width.max(1) as f32 / image.height.max(1) as f32
-        })
-        .clamp(1.0, 3.6);
-    let card_h = stage.h.min(stage.w * 0.6 / aspect);
-    let card_w = card_h * aspect;
-    let (cx, cy) = stage.center();
-    let spacing = card_w * 0.74;
-    let mut order: Vec<usize> = (0..count)
-        .filter(|&i| (i as f32 - pos).abs() < 2.6)
-        .collect();
-    // The far ones first, so the middle one lies on top.
-    order.sort_by(|&a, &b| {
-        (b as f32 - pos)
-            .abs()
-            .partial_cmp(&(a as f32 - pos).abs())
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    ui.p.clip(Rect::new(
-        area.x - m.pad,
-        stage.y - 8.0,
-        area.w + m.pad * 2.0,
-        stage.h + 16.0,
-    ));
-    for i in order {
-        let offset = i as f32 - pos;
-        let distance = offset.abs();
-        let scale = 1.0 - 0.24 * distance.min(1.6);
-        let (w, h) = (card_w * scale, card_h * scale);
-        let x = cx + offset.signum() * spacing * distance.powf(0.85) - w / 2.0;
-        let r = Rect::new(x, cy - h / 2.0, w, h);
-        let radius = 10.0 * m.d * scale;
-        let fade = (1.0 - 0.38 * distance).clamp(0.0, 1.0);
-        let before = ui.p.opacity;
-        ui.p.opacity = before * fade;
-        ui.p.glow(r, radius, pal.shadow.with_alpha(0.45), 14.0 * scale);
-        let path = match &launcher.items[i].kind {
-            Kind::Run(Action::SetWallpaper(path)) => Some(path),
-            _ => None,
-        };
-        match path.and_then(|p| launcher.thumbs.get(p).cloned().flatten()) {
-            Some(image) => {
-                let key = state::image_key(&format!(
-                    "wallthumb:{}",
-                    path.map_or(String::new(), |p| p.display().to_string())
-                ));
-                ui.p.image(key, &image, r, radius);
-            }
-            None => {
-                ui.p.rect(r, radius, pal.surface_container_highest);
-                let turn = ui
-                    .now
-                    .duration_since(*SPIN.get_or_init(Instant::now))
-                    .as_secs_f32()
-                    * std::f32::consts::TAU;
-                ui.p.arc(
-                    r.center().0,
-                    r.center().1,
-                    12.0 * m.d * scale,
-                    turn,
-                    4.0,
-                    2.0 * m.d,
-                    pal.primary,
-                );
-            }
-        }
-        // As on the desktop: the bar and the frame around the windows.
-        mock_desktop(ui, r, radius, scale);
-        if i == launcher.selected {
-            ui.p.outline(
-                r.inset(-3.0 * m.d),
-                radius + 3.0 * m.d,
-                2.5 * m.d,
-                pal.primary,
-            );
-            ui.click(r, Action::LauncherRun(i));
-            if path.is_some() && path == launcher.current_wall.as_ref() {
-                badge(ui, r, m, s("wall_current"));
-            }
-        } else {
-            // Darker the farther, and a click brings it to the middle.
-            ui.p.rect(r, radius, pal.scrim.with_alpha(0.25 * distance.min(1.0)));
-            ui.click(r, Action::LauncherSelect(i));
-        }
-        ui.p.opacity = before;
-    }
-    ui.p.unclip();
-
-    // Below: back, the dots (the selection a longer pill), forward, Apply.
-    let fy = area.bottom() - foot;
-    let arrow = 32.0 * m.d;
-    let apply_label = if current {
-        s("wall_current")
-    } else {
-        s("wall_apply")
-    };
-    let apply_style = TextStyle::new(t.font.small).weight(650.0);
-    let (aw, _) = ui.p.measure(apply_label, apply_style);
-    let apply = Rect::new(
-        area.right() - aw - 40.0 * m.d,
-        fy + (foot - arrow) / 2.0,
-        aw + 40.0 * m.d,
-        arrow,
-    );
-    let back = Rect::new(area.x, fy + (foot - arrow) / 2.0, arrow, arrow);
-    let next = Rect::new(back.right() + 6.0 * m.d, back.y, arrow, arrow);
-    for (r, glyph, delta) in [
-        (back, icons::CHEVRON_LEFT, -1i32),
-        (next, icons::CHEVRON_RIGHT, 1),
-    ] {
-        let to = launcher.selected as i32 + delta;
-        let usable = to >= 0 && (to as usize) < count;
-        let hovered = usable && ui.hovered(r);
-        ui.p.rect(
-            r,
-            arrow / 2.0,
-            pal.on_surface.with_alpha(if hovered { 0.14 } else { 0.07 }),
-        );
-        ui.p.icon(
-            glyph,
-            r.center().0,
-            r.center().1,
-            arrow * 0.62,
-            1.0,
-            pal.on_surface.with_alpha(if usable { 1.0 } else { 0.3 }),
-        );
-        if usable {
-            ui.click(r, Action::LauncherSelect(to as usize));
-        }
-    }
-    let dots_area = Rect::new(
-        next.right() + 12.0 * m.d,
-        fy,
-        apply.x - next.right() - 24.0 * m.d,
-        foot,
-    );
-    let shown = count.min(15);
-    let first = launcher
-        .selected
-        .saturating_sub(shown / 2)
-        .min(count - shown);
-    let dot = 6.0 * m.d;
-    let gap = 6.0 * m.d;
-    let wide = dot * 3.2;
-    let total = shown as f32 * (dot + gap) - gap + (wide - dot);
-    let mut x = dots_area.x + (dots_area.w - total) / 2.0;
-    for i in first..first + shown {
-        let on = i == launcher.selected;
-        let w = if on { wide } else { dot };
-        let r = Rect::new(x, dots_area.center().1 - dot / 2.0, w, dot);
-        ui.p.rect(
-            r,
-            dot / 2.0,
-            if on {
-                pal.primary
-            } else {
-                pal.on_surface.with_alpha(0.25)
-            },
-        );
-        ui.click(r.inset(-3.0), Action::LauncherSelect(i));
-        x += w + gap;
-    }
-    let hovered = !current && ui.hovered(apply);
-    ui.p.rect(
-        apply,
-        arrow / 2.0,
-        if current {
-            pal.on_surface.with_alpha(0.08)
-        } else if hovered {
-            pal.primary.mix(pal.on_primary, 0.12)
-        } else {
-            pal.primary
-        },
-    );
-    ui.p.text(
-        apply_label,
-        apply,
-        apply_style.center(),
-        if current {
-            pal.on_surface_variant
-        } else {
-            pal.on_primary
-        },
-    );
-    if !current {
-        ui.click(apply, Action::LauncherRun(launcher.selected));
-    }
-}
-
-static SPIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-
-/// The shell over a little desktop: the bar on its side and the frame
-/// around the windows, in proportion.
-fn mock_desktop(ui: &mut Ui, r: Rect, radius: f32, scale: f32) {
-    use norbanner_config::Side;
-    let pal = *ui.pal;
-    // A 1920-pixel-wide screen shrunk to the card.
-    let k = r.w / 1920.0;
-    let bar = (crate::modules::bar::width(
-        ui.t.bar_inner,
-        ui.config.border.thickness,
-        ui.t.padding.small,
-    ) * k)
-        .max(4.0 * scale);
-    let frame = (ui.config.border.thickness * k).max(1.5 * scale);
-    let glass = pal.surface.with_alpha(0.72);
-    let inner = match ui.config.bar.side {
-        Side::Left => Rect::new(r.x + bar, r.y + frame, r.w - bar - frame, r.h - frame * 2.0),
-        Side::Right => Rect::new(
-            r.x + frame,
-            r.y + frame,
-            r.w - bar - frame,
-            r.h - frame * 2.0,
-        ),
-        Side::Top => Rect::new(r.x + frame, r.y + bar, r.w - frame * 2.0, r.h - bar - frame),
-        Side::Bottom => Rect::new(
-            r.x + frame,
-            r.y + frame,
-            r.w - frame * 2.0,
-            r.h - bar - frame,
-        ),
-    };
-    let bar_rect = match ui.config.bar.side {
-        Side::Left => Rect::new(r.x, r.y, bar, r.h),
-        Side::Right => Rect::new(r.right() - bar, r.y, bar, r.h),
-        Side::Top => Rect::new(r.x, r.y, r.w, bar),
-        Side::Bottom => Rect::new(r.x, r.bottom() - bar, r.w, bar),
-    };
-    if ui.config.border.thickness > 0.0 {
-        // The frame: the card's edge, less the windows' area.
-        let edge = [
-            Rect::new(r.x, r.y, r.w, inner.y - r.y),
-            Rect::new(r.x, inner.bottom(), r.w, r.bottom() - inner.bottom()),
-            Rect::new(r.x, inner.y, inner.x - r.x, inner.h),
-            Rect::new(inner.right(), inner.y, r.right() - inner.right(), inner.h),
-        ];
-        ui.p.clip(r);
-        for e in edge {
-            ui.p.rect(e, 0.0, glass);
-        }
-        ui.p.unclip();
-        ui.p.outline(
-            inner,
-            (ui.config.border.rounding * k).min(inner.h / 2.0),
-            1.0,
-            pal.outline_variant.fade(0.6),
-        );
-    } else {
-        ui.p.clip(r);
-        ui.p.rect(bar_rect, 0.0, glass);
-        ui.p.unclip();
-    }
-    // A few dots on the bar, for its icons.
-    let (along, across) = if bar_rect.w > bar_rect.h {
-        (bar_rect.w, bar_rect.h)
-    } else {
-        (bar_rect.h, bar_rect.w)
-    };
-    let dot = (across * 0.32).max(1.5);
-    for n in 0..4 {
-        let at = along * (0.12 + n as f32 * 0.05);
-        let (x, y) = if bar_rect.w > bar_rect.h {
-            (bar_rect.x + at, bar_rect.center().1)
-        } else {
-            (bar_rect.center().0, bar_rect.y + at)
-        };
-        ui.p.circle(x, y, dot / 2.0, pal.on_surface.with_alpha(0.55));
-    }
-    ui.p.outline(r, radius, 1.0, pal.on_surface.with_alpha(0.12));
-}
-
-/// A small label in the top-right corner of a picture.
-fn badge(ui: &mut Ui, r: Rect, m: &Metrics, label: &str) {
-    let pal = *ui.pal;
-    let style = TextStyle::new(ui.t.font.small).weight(700.0);
-    let (tw, _) = ui.p.measure(label, style);
-    let h = 22.0 * m.d;
-    let w = tw + h + 12.0 * m.d;
-    let pill = Rect::new(r.right() - w - 8.0 * m.d, r.y + 8.0 * m.d, w, h);
-    ui.p.rect(pill, h / 2.0, pal.primary);
-    ui.p.icon(
-        icons::CHECK,
-        pill.x + h * 0.55,
-        pill.center().1,
-        h * 0.62,
-        1.0,
-        pal.on_primary,
-    );
-    ui.p.text(
-        label,
-        Rect::new(pill.x + h, pill.y, tw + 6.0, h),
-        style,
-        pal.on_primary,
-    );
 }
 
 fn title(ui: &mut Ui, rect: Rect, text: &str) {
@@ -1948,7 +1549,7 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
     } else {
         // A command: its glyph on a tinted tile (the error colour for
         // those that end the session), and what to type on the right.
-        let ink = if item.group == 5 {
+        let ink = if item.group == ENDING {
             pal.error
         } else {
             pal.primary
@@ -1960,7 +1561,7 @@ fn app_row(ui: &mut Ui, r: Rect, m: &Metrics, item: &Item, action: Action, selec
         );
         let (cx, cy) = icon.center();
         ui.p.icon(item.glyph, cx, cy, side * 0.62, 1.0, ink);
-        let label = format!(">{}", item.tag);
+        let label = format!("{}{}", ui.config.launcher.action_prefix, item.tag);
         let style = TextStyle::new(t.font.small * 0.92).weight(600.0).mono();
         let (w, _) = ui.p.measure(&label, style);
         let chip_h = 20.0 * m.d;
@@ -2030,12 +1631,11 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
         );
         return;
     }
-    if launcher.is_wallpaper_gallery() {
-        wallpaper_results(ui, area, m, launcher);
-        return;
-    }
     ui.scroll(area, Action::LauncherSelect(usize::MAX));
     let fit = ((area.h / m.row).floor() as usize).max(1);
+    launcher.fit.set(fit);
+    scroll_mark(ui, area, launcher.first, fit, launcher.items.len());
+    let area = Rect::new(area.x, area.y, area.w - 10.0 * m.d, area.h);
     for (row, index) in (launcher.first..launcher.items.len()).take(fit).enumerate() {
         let item = &launcher.items[index];
         let r = Rect::new(area.x, area.y + row as f32 * m.row, area.w, m.row).inset_xy(0.0, 1.0);
@@ -2062,131 +1662,23 @@ fn results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     }
 }
 
-/// Wallpaper matches as a horizontal gallery: previews are the main
-/// content, with the filename below each one.
-fn wallpaper_results(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    ui.scroll(area, Action::LauncherSelect(usize::MAX));
-    let gap = 12.0 * m.d;
-    let card_w = 132.0 * m.d;
-    let card_h = 112.0 * m.d;
-    let fit = ((area.w + gap) / (card_w + gap)).floor() as usize;
-    let fit = fit.max(1).min(launcher.items.len());
-    let total = fit as f32 * card_w + fit.saturating_sub(1) as f32 * gap;
-    let start_x = area.x + (area.w - total) / 2.0;
-    let start_y = area.y + (area.h - card_h) / 2.0;
-    for (column, index) in (launcher.first..launcher.items.len()).take(fit).enumerate() {
-        let item = &launcher.items[index];
-        let card = Rect::new(
-            start_x + column as f32 * (card_w + gap),
-            start_y,
-            card_w,
-            card_h,
-        );
-        let selected = index == launcher.selected;
-        let hovered = ui.hovered(card);
-        let style = ui.config.launcher.gallery_style;
-        let scale = if selected {
-            launcher.gallery_selected_scale(ui.now, style, ui.config.launcher.gallery_animation)
-        } else {
-            1.0
-        };
-        let visual_card = Rect::new(
-            card.center().0 - card.w * scale / 2.0,
-            card.center().1
-                - card.h * scale / 2.0
-                - launcher.gallery_selected_lift(
-                    ui.now,
-                    style,
-                    ui.config.launcher.gallery_animation,
-                ) * m.d,
-            card.w * scale,
-            card.h * scale,
-        );
-        if selected && style != GalleryStyle::Minimal {
-            ui.p.glow(
-                visual_card,
-                t.rounding.small,
-                pal.primary.with_alpha(match style {
-                    GalleryStyle::Cinematic => 0.24,
-                    GalleryStyle::Neon => 0.38,
-                    GalleryStyle::Minimal => 0.0,
-                }),
-                match style {
-                    GalleryStyle::Cinematic => 7.0 * m.d,
-                    GalleryStyle::Neon => 10.0 * m.d,
-                    GalleryStyle::Minimal => 0.0,
-                },
-            );
-        }
-        ui.p.rect(
-            visual_card,
-            t.rounding.small,
-            if selected {
-                pal.primary_container.with_alpha(0.62)
-            } else if hovered {
-                pal.surface_container_highest.fade(0.72)
-            } else {
-                pal.surface_container_high.fade(0.48)
-            },
-        );
-        if selected && style == GalleryStyle::Neon {
-            ui.p.rect(
-                visual_card.inset(1.5 * m.d),
-                t.rounding.small,
-                pal.primary.with_alpha(0.16),
-            );
-        }
-        ui.click(card, Action::LauncherRun(index));
-        let preview_w = visual_card.w - 16.0 * m.d;
-        let preview = Rect::new(
-            visual_card.x + 8.0 * m.d,
-            visual_card.y + 8.0 * m.d,
-            preview_w,
-            preview_w * 9.0 / 16.0,
-        );
-        if let Some(image) = &item.preview {
-            ui.p.image(
-                state::image_key(&format!("wallpaper-preview:{0}", item.subtitle)),
-                image,
-                preview,
-                t.rounding.small,
-            );
-            if selected && style == GalleryStyle::Cinematic {
-                let shine = preview.inset_xy(0.0, preview.h * 0.18);
-                ui.p.rect_vgradient(
-                    shine,
-                    t.rounding.small,
-                    pal.primary.with_alpha(0.12),
-                    pal.primary.with_alpha(0.0),
-                );
-            }
-        } else {
-            let (cx, cy) = preview.center();
-            ui.p.icon(
-                icons::IMAGE,
-                cx,
-                cy,
-                preview.w * 0.35,
-                1.0,
-                pal.on_surface_variant,
-            );
-        }
-        ui.p.text(
-            &item.title,
-            Rect::new(
-                visual_card.x + 6.0 * m.d,
-                preview.bottom() + 5.0 * m.d,
-                visual_card.w - 12.0 * m.d,
-                24.0 * m.d,
-            ),
-            TextStyle::new(t.font.small)
-                .center()
-                .weight(if selected { 600.0 } else { 500.0 }),
-            pal.on_surface,
-        );
+/// Where the rows shown are among all of them: a thin mark on the right
+/// edge of `area`. Nothing when they all fit.
+pub fn scroll_mark(ui: &mut Ui, area: Rect, first: usize, shown: usize, total: usize) {
+    if total <= shown || shown == 0 {
+        return;
     }
+    let pal = *ui.pal;
+    let w = 3.0;
+    let track = Rect::new(area.right() - w, area.y, w, area.h);
+    let h = (track.h * shown as f32 / total as f32).max(18.0);
+    let at = first as f32 / (total - shown) as f32;
+    ui.p.rect(track, w / 2.0, pal.on_surface.with_alpha(0.06));
+    ui.p.rect(
+        Rect::new(track.x, track.y + (track.h - h) * at.min(1.0), w, h),
+        w / 2.0,
+        pal.primary.with_alpha(0.6),
+    );
 }
 
 /// How lit the Settings button is now (0–1), breathing every 1.6 s.
@@ -2299,78 +1791,91 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
 mod tests {
     use super::*;
 
-    fn wallpaper_item(path: PathBuf) -> Item {
-        Item {
-            kind: Kind::Run(Action::SetWallpaper(path)),
-            title: "wall".into(),
-            subtitle: String::new(),
-            glyph: icons::IMAGE,
-            preview: None,
-            tag: "",
-            group: 0,
+    fn rows(count: usize) -> LauncherState {
+        let item = || command("row", "", icons::APPS, Kind::Complete(String::new()));
+        LauncherState {
+            items: (0..count).map(|_| item()).collect(),
+            fit: Cell::new(5),
+            ..Default::default()
         }
     }
 
     #[test]
-    fn wallpaper_preview_requests_are_deduplicated() {
-        let path = PathBuf::from("wall.jpg");
-        let mut launcher = LauncherState::default();
-        launcher.items.push(wallpaper_item(path.clone()));
-
-        assert_eq!(launcher.wallpaper_preview_paths(), vec![path.clone()]);
-        assert!(launcher.wallpaper_preview_paths().is_empty());
-
-        launcher.wallpaper_preview_failed(path.clone());
-        assert_eq!(launcher.wallpaper_preview_paths(), vec![path]);
+    fn the_selection_reaches_the_last_row_and_stays_in_view() {
+        let mut launcher = rows(12);
+        for _ in 0..20 {
+            launcher.move_selection(1);
+            let shown = launcher.first..launcher.first + 5;
+            assert!(shown.contains(&launcher.selected));
+        }
+        assert_eq!((launcher.selected, launcher.first), (11, 7));
+        launcher.page(-1);
+        assert_eq!((launcher.selected, launcher.first), (6, 6));
+        launcher.page(-9);
+        assert_eq!((launcher.selected, launcher.first), (0, 0));
     }
 
     #[test]
-    fn gallery_navigation_keeps_the_selected_card_visible() {
+    fn the_wheel_never_leaves_the_selection_out_of_the_list() {
+        let mut launcher = rows(3);
+        launcher.scroll(1);
+        assert!(launcher.selected < 3 && launcher.first == 0);
+        let mut launcher = rows(0);
+        launcher.scroll(1);
+        assert_eq!(launcher.selected, 0);
+    }
+
+    #[test]
+    fn the_gallery_scrolls_past_its_first_rows() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("norbanner-gallery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        for n in 0..23 {
+            std::fs::write(dir.join(format!("wall-{n:02}.png")), b"x")?;
+        }
+        let mut config = Config::default();
+        config.paths.wallpaper_dir = dir.to_string_lossy().into_owned();
         let mut launcher = LauncherState {
-            items: (0..6)
-                .map(|i| wallpaper_item(PathBuf::from(format!("wall-{i}.jpg"))))
-                .collect(),
+            query: ">Wallpaper ".into(),
             ..Default::default()
         };
-
-        launcher.move_gallery(4);
-
-        assert_eq!(launcher.selected, 4);
-        assert_eq!(launcher.first, 1);
-    }
-
-    #[test]
-    fn wallpaper_preview_arrival_updates_the_visible_item() {
-        let path = PathBuf::from("wall.jpg");
-        let mut launcher = LauncherState::default();
-        launcher.items.push(wallpaper_item(path.clone()));
-        launcher.wallpaper_preview_paths();
-
-        launcher.wallpaper_preview_arrived(
-            path,
-            norbanner_shell::icons::IconImage {
-                width: 1,
-                height: 1,
-                bgra: vec![0, 0, 0, 255],
-            },
-        );
-
-        assert!(launcher.items[0].preview.is_some());
-    }
-    #[test]
-    fn opening_again_after_the_wallpaper_command_shows_home() {
-        let mut launcher = LauncherState {
-            slider: true,
-            query: ">wallpaper ".into(),
-            ..Default::default()
-        };
-        launcher.thumbs.insert(PathBuf::from("wall.jpg"), None);
-
+        launcher.refresh(&[], &config);
+        assert!(launcher.in_gallery());
+        assert_eq!(launcher.items.len(), 23);
+        // Wheel: a row of cards at a time, down to the last one.
+        for _ in 0..10 {
+            launcher.scroll(1);
+        }
+        assert_eq!(launcher.selected, 22);
+        // Six rows of four; the last three show.
+        assert_eq!(launcher.first, 12);
+        // Typing filters what was listed.
+        launcher.type_text("07");
+        launcher.refresh(&[], &config);
+        assert_eq!(launcher.items.len(), 1);
+        std::fs::remove_dir_all(&dir)?;
         launcher.clear();
-        launcher.refresh(&[], &Config::default());
+        launcher.refresh(&[], &config);
+        assert!(launcher.home && launcher.gallery.is_none());
+        Ok(())
+    }
 
-        assert!(launcher.home);
-        assert!(!launcher.slider);
-        assert!(launcher.thumbs.is_empty());
+    #[test]
+    fn commands_are_unique_and_found_by_id_in_any_case() {
+        let config = Config::default();
+        let all = catalogue(&config);
+        let mut ids: Vec<_> = all.iter().map(|item| item.tag).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len());
+        for item in &all {
+            let found = commands(&item.tag.to_uppercase(), &config);
+            assert_eq!(found.first().map(|i| i.tag), Some(item.tag));
+            // No word was left without its text.
+            assert!(!item.title.contains('_'), "{}", item.title);
+            assert!(!item.subtitle.contains('_'), "{}", item.subtitle);
+        }
+        // A shortcut may not end the session.
+        assert!(by_id("neon", &config).is_some());
+        assert!(by_id("shutdown", &config).is_none());
     }
 }

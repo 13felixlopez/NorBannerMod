@@ -767,3 +767,37 @@ dashboard-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1
   color: var(--m3-on-surface);
 }
 .app[data-glass="liquid"] .nav-item { padding: 0 10px; gap: 10px; text-align: left; white-space: nowrap; }
+
+/* ---- Shortcuts ------------------------------------------------------- */
+.shortcut { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.shortcut-keys {
+  min-width: 132px; height: 34px; padding: 0 14px; border-radius: 11px; font-size: 12.5px; font-weight: 550;
+  color: var(--m3-on-surface-variant);
+  background: color-mix(in srgb, var(--m3-surface-container-highest) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 42%, transparent);
+  transition: border-color 160ms, box-shadow 160ms, color 160ms;
+}
+.shortcut-keys[data-set="true"] { color: var(--m3-on-surface); }
+.shortcut-keys:hover { border-color: color-mix(in srgb, var(--m3-primary) 50%, transparent); }
+.shortcut-keys[data-listening="true"] {
+  color: var(--m3-primary); border-color: var(--m3-primary);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--m3-primary) 14%, transparent);
+}
+.shortcut-clear { width: 30px; height: 30px; border-radius: 50%; font-size: 11px; color: var(--m3-on-surface-variant); }
+.shortcut-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--m3-on-surface) 9%, transparent); }
+.shortcut-clear:disabled { visibility: hidden; }
+.shortcut-problem { flex-basis: 100%; text-align: right; font-size: 11.5px; color: var(--m3-error); }
+
+/* ---- Wallpapers folder ------------------------------------------------ */
+.folder-status { padding: 14px 20px 0; font-size: 12.5px; color: var(--m3-on-surface-variant); overflow-wrap: anywhere; }
+.folder-status[data-kind="missing"] { color: var(--m3-error); }
+.folder-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; }
+
+/* Every page fits the list in a small window. */
+.nav { overflow: hidden auto; }
+@media (max-height: 680px) {
+  .nav { gap: 2px; padding-top: 12px; }
+  .nav-header { padding-bottom: 10px; }
+  .nav-item { height: 36px; }
+  .nav-foot { display: none; }
+}

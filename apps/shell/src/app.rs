@@ -47,8 +47,8 @@ use windows::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
-                GetKeyState, SetFocus, VK_BACK, VK_CAPITAL, VK_DOWN, VK_ESCAPE, VK_LEFT,
-                VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
+                GetKeyState, SetFocus, VK_BACK, VK_CAPITAL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
+                VK_LEFT, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
             },
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
@@ -84,6 +84,7 @@ use crate::{
 
 mod desk;
 mod desk_icons;
+mod wallpaper;
 
 pub const HEALTH_CHECK: u32 = WM_APP + 1;
 pub const WM_AUDIO: u32 = WM_APP + 10;
@@ -207,13 +208,11 @@ enum Work {
     Wallpaper(u64, norbanner_shell::icons::IconImage),
     /// The subject of the wallpaper with that number, if it has one.
     Subject(u32, Option<norbanner_shell::icons::IconImage>),
-    /// A decoded wallpaper preview for the launcher gallery.
-    WallpaperPreview(PathBuf, Option<norbanner_shell::icons::IconImage>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
     /// A picture of a file on the dashboard's shelf.
     ShelfThumb(PathBuf, Option<IconImage>),
-    /// A wallpaper's picture for the launcher's slider.
+    /// A wallpaper's picture for the launcher's gallery.
     WallThumb(PathBuf, Option<IconImage>),
     /// A wallpaper was set (or not).
     WallpaperSet(PathBuf, bool),
@@ -434,7 +433,7 @@ fn monitors() -> Vec<(isize, RECT, f32)> {
 
 /// Gives `hwnd` the keyboard even though another app is in front: Windows
 /// only lets the foreground thread do that, so borrow its input state.
-fn take_focus(hwnd: HWND) {
+pub(crate) fn take_focus(hwnd: HWND) {
     // SAFETY: Thread attachment is undone before returning.
     unsafe {
         let front = GetForegroundWindow();
@@ -602,17 +601,6 @@ impl Drop for HiddenLayers {
             }
         }
     }
-}
-
-fn first_decodable<T>(
-    engine: Option<PathBuf>,
-    current: Option<PathBuf>,
-    decode: impl Fn(&Path) -> Option<T>,
-) -> Option<T> {
-    engine
-        .as_deref()
-        .and_then(&decode)
-        .or_else(|| current.as_deref().and_then(decode))
 }
 
 /// The bar's logo: the image at `path` (any format Windows decodes, PNG
@@ -1132,11 +1120,16 @@ pub struct App {
     renaming_folder: Option<usize>,
     /// The animated wallpaper playing behind the desktop, if any.
     live: Option<crate::live_wallpaper::Live>,
-    /// Wallpaper Engine runs (it comes first), and when that was looked at.
-    live_blocked: bool,
+    /// The launcher commands with a shortcut (id, keys), in the order they
+    /// were registered, and the shortcuts Windows refused.
+    shortcuts: Vec<(String, String)>,
+    shortcuts_taken: Vec<String>,
+    /// The picture being set in Windows now: shown before it answers.
+    wall_setting: Option<PathBuf>,
+    /// Since when the wallpaper's picture is being read.
+    wall_reading: Option<Instant>,
     /// Whether liquid glass was on when the colours were last worked out.
     liquid: bool,
-    live_checked: Option<Instant>,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
 }
@@ -1299,9 +1292,11 @@ impl App {
             return_to_windows: false,
             renaming_folder: None,
             live: None,
-            live_blocked: false,
+            shortcuts: Vec::new(),
+            shortcuts_taken: Vec::new(),
+            wall_setting: None,
+            wall_reading: None,
             liquid: false,
-            live_checked: None,
             music_tick: Instant::now(),
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
@@ -1313,8 +1308,7 @@ impl App {
         app.state.user_name = norbanner_shell::user::display_name();
         app.state.icons.start(control);
         app.install_win_events();
-        app.hooks
-            .configure(&app.config.launcher.hotkey, &app.config.session.hotkey);
+        app.configure_hotkeys();
         crate::flyouts::set_enabled(app.config.osd.enabled);
         hotkeys::set_volume_keys(app.config.osd.enabled && app.audio.is_some());
         app.update_language_key();
@@ -1342,7 +1336,7 @@ impl App {
         app.request_shelf_thumbs();
         app.resume_update();
         // Wallpaper Engine, if it already runs, has the desktop's wallpaper.
-        let engine = norbanner_shell::wallpaper::engine_folder();
+        let engine = norbanner_shell::wallpaper::engine_showing();
         if engine.is_some() {
             app.engine_changed(engine);
         }
@@ -1529,6 +1523,10 @@ impl App {
     /// launcher's glass are made again from it. Unless `force`, does nothing
     /// when the wallpaper file is the same as last time.
     fn wallpaper_changed(&mut self, force: bool) {
+        // The picture being set is already on its way.
+        if self.wall_setting.is_some() {
+            return;
+        }
         let stamp = wallpaper_stamp();
         // Wallpaper Engine's choice too: it rewrites its settings file for
         // many reasons, and only a new wallpaper there counts.
@@ -1543,14 +1541,20 @@ impl App {
         }
         self.engine_wallpaper = engine;
         self.wallpaper_stamp = stamp;
+        self.read_wallpaper();
+    }
+
+    /// Reads the wallpaper again. The picture and the colours shown stay
+    /// until the new ones are ready.
+    fn read_wallpaper(&mut self) {
         self.wallpaper_generation = self.wallpaper_generation.wrapping_add(1);
-        // The current colours stay until the new ones are ready.
-        self.compute_wallpaper_source(self.wallpaper_generation);
+        self.wall_reading = Some(Instant::now());
         self.load_backdrop(self.wallpaper_generation);
     }
 
-    /// Blurs the wallpaper for the launcher's frosted glass, off the UI
-    /// thread.
+    /// Reads the wallpaper once, off the UI thread, for all that needs it:
+    /// the desktop and the lens (sharp), the frosted glass (blurred) and the
+    /// theme (its colours).
     fn load_backdrop(&self, generation: u64) {
         let tx = self.work_tx.clone();
         let control = self.control.0 as isize;
@@ -1569,7 +1573,7 @@ impl App {
         // The screen itself is the source when the desktop does not paint
         // the wallpaper: a wallpaper program draws its own picture, and a
         // preview can look nothing like it.
-        let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
+        let from_screen = self.samples_screen();
         let rect = self
             .screens
             .iter()
@@ -1577,6 +1581,7 @@ impl App {
             .or(self.screens.first())
             .map_or(windows::Win32::Foundation::RECT::default(), |s| s.rect);
         // Our own layers, out of the way while the screen is captured.
+        let files = self.wallpaper_files();
         let layers: Vec<isize> = if from_screen {
             self.desks.iter().map(|desk| desk.hwnd.0 as isize).collect()
         } else {
@@ -1588,20 +1593,7 @@ impl App {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 use norbanner_shell::wallpaper;
-                let engine = wallpaper::engine();
-                let current = wallpaper::current();
-                // From the screen there is a sharp capture for the lens, so
-                // the file (often a tiny project preview) is not needed.
-                if !from_screen
-                    && let Some(side) = full_side
-                    && let Some(full) = first_decodable(engine.clone(), current.clone(), |path| {
-                        wallpaper::full(path, side)
-                    })
-                {
-                    let _ = tx.send(Work::Wallpaper(generation, full));
-                    wake(control);
-                }
-                let glass = if from_screen {
+                let sharp = if from_screen {
                     // A game in front is not what is behind the card: keep
                     // the last picture instead of photographing it.
                     if full_screen_app() {
@@ -1614,76 +1606,37 @@ impl App {
                     let side = (rect.right - rect.left)
                         .max(rect.bottom - rect.top)
                         .max(640) as u32;
-                    let image = wallpaper::capture(rect, side);
+                    let captured = wallpaper::capture(rect, side);
                     drop(layers);
-                    // The lens refracts the sharp capture at full monitor
-                    // size; the panels get the blurred copy derived below.
-                    if let Some(captured) = &image {
-                        let _ = tx.send(Work::Wallpaper(generation, captured.clone()));
-                        // The theme's colours come from this same capture,
-                        // taken with our own layers out of the way.
-                        let pixels = wallpaper::pixels_of(captured);
-                        if let Some(source) = norbanner_theme::source_from_pixels(&pixels) {
-                            let _ = tx.send(Work::Theme(generation, source));
-                        }
-                        wake(control);
-                    }
-                    image
+                    captured
                 } else {
-                    first_decodable(engine, current, |path| wallpaper::thumbnail(path, 360))
+                    // A file that cannot be read (a scene of Wallpaper
+                    // Engine's, a damaged one) leaves its place to the next.
+                    files().iter().find_map(|path| match full_side {
+                        Some(side) => wallpaper::full(path, side),
+                        None => wallpaper::thumbnail(path, 360),
+                    })
                 };
+                let glass = sharp.map(|sharp| {
+                    let small = crate::backdrop::shrink(&sharp, 360);
+                    let colours = crate::backdrop::shrink(&small, 128);
+                    let pixels = wallpaper::pixels_of(&colours);
+                    if let Some(source) = norbanner_theme::source_from_pixels(&pixels) {
+                        let _ = tx.send(Work::Theme(generation, source));
+                    }
+                    if from_screen || full_side.is_some() {
+                        let _ = tx.send(Work::Wallpaper(generation, sharp));
+                    }
+                    wake(control);
+                    small
+                });
                 let Some(mut image) = glass else {
                     return;
                 };
                 let radius = (image.width.max(image.height) / 30).max(2) as usize;
                 crate::backdrop::blur(&mut image, radius);
                 let _ = tx.send(Work::Backdrop(generation, image));
-                // SAFETY: As in `start_workers`.
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        Some(HWND(control as *mut _)),
-                        WM_WORKER,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
-                }
-            });
-    }
-
-    fn compute_wallpaper_source(&self, generation: u64) {
-        let tx = self.work_tx.clone();
-        let control = self.control.0 as isize;
-        // With the desktop painting the wallpaper itself, the file is what
-        // is seen; without it, the screen is (a wallpaper program draws its
-        // own picture, which no file has).
-        let from_screen = self.config.desktop.sample_screen && !self.config.desktop.wallpaper;
-        let _ = thread::Builder::new()
-            .name("wallpaper-colours".into())
-            .spawn(move || {
-                // SAFETY: COM for this worker thread only.
-                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                use norbanner_shell::wallpaper;
-                if from_screen {
-                    // The colours come from the capture load_backdrop takes,
-                    // with our layers hidden - not from a second one.
-                    return;
-                }
-                let source = wallpaper::engine()
-                    .and_then(|path| wallpaper::pixels(&path))
-                    .or_else(|| wallpaper::current().and_then(|path| wallpaper::pixels(&path)))
-                    .and_then(|pixels| norbanner_theme::source_from_pixels(&pixels));
-                if let Some(source) = source {
-                    let _ = tx.send(Work::Theme(generation, source));
-                    // SAFETY: As in `start_workers`.
-                    unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                            Some(HWND(control as *mut _)),
-                            WM_WORKER,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
-                    }
-                }
+                wake(control);
             });
     }
 
@@ -1695,12 +1648,8 @@ impl App {
             .find(|v| v.id() == self.config.theme.variant)
             .unwrap_or_default();
         let source = match self.config.theme.source {
-            SchemeSource::Wallpaper => {
-                if self.wallpaper_source.is_none() {
-                    self.compute_wallpaper_source(self.wallpaper_generation);
-                }
-                self.wallpaper_source
-            }
+            // Read with the wallpaper's picture, whatever the source is.
+            SchemeSource::Wallpaper => self.wallpaper_source,
             SchemeSource::Accent => system::accent_color()
                 .map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)),
             SchemeSource::Custom => norbanner_config::parse_hex(&self.config.theme.source_color),
@@ -2169,10 +2118,25 @@ impl App {
             self.rebuild_pins(config.bar.pins.clone());
         }
         let desktop_changed = config.desktop != self.config.desktop;
+        // What is on the desktop, and how the shell reads it.
+        let wallpaper = |c: &Config| {
+            let d = &c.desktop;
+            (
+                d.enabled,
+                d.wallpaper,
+                d.sample_screen,
+                d.live_wallpaper.clone(),
+            )
+        };
+        let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
         if desktop_changed {
             self.desk_note = None;
             self.sync_desks();
+        }
+        if wallpaper_changed {
+            self.read_wallpaper();
+            self.sync_live();
         }
         self.config_stamp = std::fs::metadata(&self.config_path)
             .and_then(|m| m.modified())
@@ -2184,8 +2148,7 @@ impl App {
             cache.mono = self.config.appearance.font.family.mono.clone();
             cache.clear_fonts();
         });
-        self.hooks
-            .configure(&self.config.launcher.hotkey, &self.config.session.hotkey);
+        self.configure_hotkeys();
         crate::flyouts::set_enabled(self.config.osd.enabled);
         hotkeys::set_volume_keys(self.config.osd.enabled && self.audio.is_some());
         self.update_language_key();
@@ -2204,6 +2167,60 @@ impl App {
         self.launcher.refresh(&self.state.apps, &self.config);
         self.reserve_space();
         self.mark_all_dirty();
+    }
+
+    /// Registers the shortcuts of the settings, and says which could not be.
+    fn configure_hotkeys(&mut self) {
+        let launcher = &self.config.launcher;
+        // Only those of commands there are: the place among them is the id.
+        self.shortcuts = launcher
+            .shortcuts
+            .iter()
+            .filter(|(id, _)| crate::modules::launcher::by_id(id, &self.config).is_some())
+            .map(|(id, keys)| (id.clone(), keys.clone()))
+            .collect();
+        let keys: Vec<&str> = self.shortcuts.iter().map(|(_, k)| k.as_str()).collect();
+        let taken = self
+            .hooks
+            .configure(&launcher.hotkey, &self.config.session.hotkey, &keys);
+        // Once for each: saving other settings must not repeat it.
+        if !taken.is_empty() && taken != self.shortcuts_taken {
+            self.tell(
+                crate::modules::notice::Kind::Failed,
+                strings::word("shortcut_taken"),
+                &strings::word("shortcut_taken_body").replace("{}", &taken.join(", ")),
+            );
+        }
+        self.shortcuts_taken = taken;
+    }
+
+    /// A command's shortcut: it runs, or the launcher opens on it when it
+    /// asks for something more.
+    fn run_shortcut(&mut self, place: usize) {
+        use crate::modules::launcher::{Kind, by_id};
+        let Some((id, _)) = self.shortcuts.get(place).cloned() else {
+            return;
+        };
+        // Straight to the next language, as Win+Space does.
+        if id == "keyboard" {
+            return self.handle(Event::LanguageKey(1));
+        }
+        let Some(item) = by_id(&id, &self.config) else {
+            return;
+        };
+        match item.kind {
+            Kind::Complete(command) => {
+                // Pressed again, it closes what it opened.
+                let typed = format!("{}{command}", self.config.launcher.action_prefix);
+                if self.screens.iter().any(|s| s.launcher.wanted) && self.launcher.query == typed {
+                    self.toggle_launcher();
+                } else {
+                    self.open_launcher_at(&command);
+                }
+            }
+            Kind::Run(action) => self.perform(action),
+            Kind::App(_) | Kind::Calc(_) => {}
+        }
     }
 
     /// Lists the apps again (a plugin was installed or removed).
@@ -2236,6 +2253,11 @@ impl App {
             // The bar's menu swaps the app icons and the app's name.
             saved.bar.entries.clone_from(&config.bar.entries);
             saved.launcher.settings_seen = config.launcher.settings_seen;
+            // The wallpapers folder, chosen from the gallery.
+            saved
+                .paths
+                .wallpaper_dir
+                .clone_from(&config.paths.wallpaper_dir);
             // The neon frame's switch (the desktop's menu, `>neon`).
             saved.appearance.neon_frame = config.appearance.neon_frame;
             // The desktop is the shell's to keep (widgets, icon places).
@@ -2286,6 +2308,7 @@ impl App {
                 self.config.bar.folders = saved.bar.folders;
                 self.config.bar.entries = saved.bar.entries;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
+                self.config.paths.wallpaper_dir = saved.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
             }
             Err(error) => {
@@ -2296,6 +2319,7 @@ impl App {
                 self.config.bar.folders = config.bar.folders;
                 self.config.bar.entries = config.bar.entries;
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
+                self.config.paths.wallpaper_dir = config.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
@@ -2433,17 +2457,12 @@ impl App {
     /// Opens the launcher on `>folder ` to name a new app folder, or the
     /// folder at `rename` (its name already typed).
     fn ask_folder_name(&mut self, rename: Option<usize>) {
-        if !self.screens.iter().any(|s| s.launcher.wanted) {
-            self.perform(Action::ToggleLauncher);
-        }
         let name = rename
             .and_then(|k| self.config.bar.folders.get(k))
             .map(|f| f.name.clone())
             .unwrap_or_default();
         self.renaming_folder = rename;
-        self.launcher.query = format!("{}folder {name}", self.config.launcher.action_prefix);
-        self.launcher.refresh(&self.state.apps, &self.config);
-        self.mark_all_dirty();
+        self.open_launcher_at(&format!("folder {name}"));
     }
 
     /// Puts the app `app_id` in the folder at `k`, or takes it out.
@@ -2675,6 +2694,7 @@ impl App {
         const PIN: u32 = 1;
         const NEW: u32 = 2;
         const CLOSE: u32 = 3;
+        const END: u32 = 5;
         let screen = &self.screens[i];
         let tile = screen
             .bar_state
@@ -2834,6 +2854,7 @@ impl App {
                     s.close_window
                 },
             )));
+            items.push(Some((END, strings::word("end_task"))));
         }
         let folder_entries = self.folder_entries(&app_id);
         if !folder_entries.is_empty() {
@@ -2853,9 +2874,29 @@ impl App {
             }
             Some(NEW) => self.perform(Action::Launch(app_id)),
             Some(CLOSE) => shell_launcher::close(&windows),
+            Some(END) => self.end_task(&app_id, &windows),
             _ => {}
         }
         self.mark_all_dirty();
+    }
+
+    /// Ends an app that does not close, once the user agrees: what was not
+    /// saved is lost.
+    fn end_task(&mut self, app_id: &str, windows: &[isize]) {
+        let title = match self.state.icons.name(app_id) {
+            Some(name) => format!("{}: {name}", strings::word("end_task")),
+            None => strings::word("end_task").to_string(),
+        };
+        if !confirm(&title, strings::word("end_task_body")) {
+            return;
+        }
+        if !shell_launcher::end(windows) {
+            self.tell(
+                crate::modules::notice::Kind::Failed,
+                strings::word("end_task_failed"),
+                strings::word("end_task_failed_body"),
+            );
+        }
     }
 
     /// The menu of an app in the background apps bubble: bring it forward,
@@ -3231,7 +3272,14 @@ impl App {
             self.state.keyboard.current = layout;
             changed = true;
         }
+        let keyboard = &self.state.keyboard;
+        self.launcher.layout = keyboard.current;
         if changed {
+            self.launcher.layouts = keyboard
+                .layouts
+                .iter()
+                .map(|l| (l.handle, l.name.clone()))
+                .collect();
             self.mark_all_dirty();
         }
     }
@@ -3929,21 +3977,34 @@ impl App {
             Action::LauncherRun(index) => match self.launcher.run(index, &self.config) {
                 Some(action) => {
                     // Commands that show their result in the launcher keep
-                    // it open (the theme's look, the wallpaper slider); the
-                    // rest close it first, so what they open isn't behind
-                    // it.
-                    let stays = matches!(action, Action::SetVariant(_) | Action::SetMode(_))
-                        || (matches!(action, Action::SetWallpaper(_)) && self.launcher.slider);
+                    // it open (the look, the wallpaper gallery); the rest
+                    // close it first, so what they open isn't behind it.
+                    let stays = matches!(
+                        action,
+                        Action::SetVariant(_)
+                            | Action::SetMode(_)
+                            | Action::ToggleNeon
+                            | Action::ToggleLiquidGlass
+                            | Action::ToggleDesktopIcons
+                            | Action::NextWallpaper
+                            | Action::StopLiveWallpaper
+                            | Action::SetWallpaper(_)
+                    );
                     if !stays && !matches!(action, Action::CopyText(_) | Action::Launch(_)) {
                         self.close_keyboard_drawers();
+                        // The window that was in front is the one that
+                        // changes language.
+                        if matches!(action, Action::SetKeyboard(_)) {
+                            self.return_focus();
+                        }
                     }
                     self.perform(action);
+                    if stays && !self.launcher.in_gallery() {
+                        // "Turn on" becomes "turn off".
+                        self.refresh_launcher();
+                    }
                 }
-                None => {
-                    self.launcher.refresh(&self.state.apps, &self.config);
-                    self.request_wallpaper_previews();
-                    self.mark_all_dirty();
-                }
+                None => self.refresh_launcher(),
             },
             Action::LauncherListScroll(delta) => {
                 self.launcher.scroll_list(delta * 3);
@@ -4581,38 +4642,22 @@ impl App {
                     }
                 }
             }
-            Action::SetWallpaper(path) => {
-                use crate::modules::launcher::Status;
-                if self.state.engine {
-                    // Wallpaper Engine owns the visible wallpaper.
-                    norbanner_shell::log::line("wallpaper: Wallpaper Engine is managing it");
-                    self.launcher
-                        .set_status(Status::Failed(strings::word("wall_engine").into()));
-                } else {
-                    // Set on a worker (it can take a moment), the launcher
-                    // showing it working, then done.
-                    self.launcher
-                        .set_status(Status::Working(strings::word("wall_applying").into()));
-                    let tx = self.work_tx.clone();
-                    let control = self.control.0 as isize;
-                    let _ = thread::Builder::new()
-                        .name("set-wallpaper".into())
-                        .spawn(move || {
-                            // SAFETY: COM for this worker thread only.
-                            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                            let ok = match norbanner_shell::wallpaper::set(&path) {
-                                Ok(()) => true,
-                                Err(error) => {
-                                    norbanner_shell::log::line(&format!(
-                                        "could not set the wallpaper: {error}"
-                                    ));
-                                    false
-                                }
-                            };
-                            let _ = tx.send(Work::WallpaperSet(path, ok));
-                            wake(control);
-                        });
-                }
+            Action::SetWallpaper(path) => self.set_wallpaper(path),
+            Action::NextWallpaper => self.next_wallpaper(),
+            Action::PickLiveWallpaper => {
+                self.close_keyboard_drawers();
+                self.pick_live_wallpaper(self.control);
+            }
+            Action::StopLiveWallpaper => self.stop_live_wallpaper(),
+            Action::ChooseWallpaperFolder => {
+                self.close_keyboard_drawers();
+                self.choose_wallpaper_folder(self.control);
+            }
+            Action::ToggleDesktopIcons => {
+                let on = !self.config.desktop.icons;
+                self.config.desktop.icons = on;
+                self.save_config(|c| c.desktop.icons = on);
+                self.request_desk_items();
             }
             Action::SetVariant(variant) => {
                 self.save_config(|c| c.theme.variant = variant);
@@ -5082,12 +5127,9 @@ impl App {
                         self.perform(Action::LauncherListScroll(-step));
                     }
                     Some(Action::LauncherSelect(_)) => {
-                        let shown = self.config.launcher.max_shown as usize;
-                        if self.launcher.slider {
-                            self.launcher.move_selection(-step, shown);
-                        } else {
-                            self.launcher.scroll(-step, shown);
-                        }
+                        self.launcher.scroll(-step);
+                        self.request_wall_thumbs();
+                        self.request_visible_icons();
                         self.mark_all_dirty();
                     }
                     _ => {}
@@ -5116,10 +5158,7 @@ impl App {
                 }
                 if self.screens.iter().any(|s| s.launcher.wanted) {
                     self.launcher.type_text(&c.to_string());
-                    self.launcher.refresh(&self.state.apps, &self.config);
-                    self.request_wallpaper_previews();
-                    self.request_visible_icons();
-                    self.mark_all_dirty();
+                    self.refresh_launcher();
                 }
             }
             Event::Deactivated { hwnd } => {
@@ -5132,7 +5171,7 @@ impl App {
             Event::SettingChange { action, area } => {
                 // SPI_SETDESKWALLPAPER
                 if action == 0x0014 {
-                    self.wallpaper_changed(true);
+                    self.wallpaper_changed(false);
                 }
                 // SPI_SETWORKAREA: desktop icons follow the free space, and
                 // a reservation Windows dropped is put back.
@@ -5276,6 +5315,15 @@ impl App {
                         screen.dirty = true;
                     }
                 }
+                // So does a notice.
+                if let Some(notice) = &self.state.notice {
+                    if !notice.alive(now) {
+                        self.state.notice = None;
+                    }
+                    for screen in &mut self.screens {
+                        screen.dirty = true;
+                    }
+                }
                 // The Wi-Fi and Bluetooth panels' spinners turn while they
                 // work.
                 if self.state.wifi.scanning || self.state.wifi.joining.is_some() {
@@ -5288,8 +5336,8 @@ impl App {
                         screen.dirty |= screen.bluetooth.wanted;
                     }
                 }
-                // The wallpaper slider gliding, a command's status, and
-                // the slider's pictures, read as they come into view.
+                // A wallpaper's card growing and a command's status, and the
+                // gallery's pictures, read as they come into view.
                 if self.launcher.animating(Instant::now()) {
                     for screen in &mut self.screens {
                         screen.dirty |= screen.launcher.wanted;
@@ -5313,9 +5361,18 @@ impl App {
                 // a look at the process list every few seconds (cheap).
                 if self.engine_checked.elapsed() >= ENGINE_CHECK {
                     self.engine_checked = Instant::now();
-                    let folder = norbanner_shell::wallpaper::engine_folder();
+                    let folder = norbanner_shell::wallpaper::engine_showing();
                     if folder.is_some() != self.state.engine {
+                        // Nothing is played over it: the user is told.
+                        if folder.is_some() && self.state.live {
+                            self.tell(
+                                crate::modules::notice::Kind::Info,
+                                strings::word("wall_engine_took_over"),
+                                strings::word("wall_engine_took_over_body"),
+                            );
+                        }
                         self.engine_changed(folder);
+                        self.sync_live();
                     }
                 }
                 // The screen sample ages: take it again now and then, unless
@@ -5389,6 +5446,9 @@ impl App {
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
+            Event::Hotkey(id) if id >= hotkeys::HOTKEY_COMMANDS => {
+                self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
+            }
             Event::Workspace(index) => desktops::go_to(index),
             Event::VolumeKey(0) => {
                 self.perform(Action::ToggleMute);
@@ -5450,7 +5510,8 @@ impl App {
     }
 
     fn request_visible_icons(&self) {
-        let shown = (self.config.launcher.max_shown as usize)
+        // As many as the home grid or the results ever show.
+        let shown = (self.launcher.fit.get() + 2)
             .max(crate::modules::launcher::GRID_COLUMNS * crate::modules::launcher::GRID_ROWS);
         for item in self
             .launcher
@@ -5465,26 +5526,6 @@ impl App {
         }
     }
 
-    fn request_wallpaper_previews(&mut self) {
-        let paths = self.launcher.wallpaper_preview_paths();
-        if paths.is_empty() {
-            return;
-        }
-        let tx = self.work_tx.clone();
-        let control = self.control.0 as isize;
-        let _ = thread::Builder::new()
-            .name("wallpaper-previews".into())
-            .spawn(move || {
-                // SAFETY: COM for this worker thread only.
-                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                for path in paths {
-                    let image = norbanner_shell::wallpaper::thumbnail(&path, 320);
-                    let _ = tx.send(Work::WallpaperPreview(path, image));
-                    wake(control);
-                }
-            });
-    }
-
     fn key(&mut self, vk: u16, ctrl: bool, shift: bool, win: bool) {
         // Windows owns Win+Arrow for Snap and virtual desktop navigation.
         // Do not let an active keyboard drawer treat those arrows as UI input.
@@ -5493,7 +5534,8 @@ impl App {
         }
         let launcher_open = self.screens.iter().any(|s| s.launcher.wanted);
         let session_open = self.screens.iter().any(|s| s.session.wanted);
-        let shown = self.config.launcher.max_shown as usize;
+        let gallery = self.launcher.in_gallery();
+        let row = crate::modules::gallery::COLUMNS as i32;
         let vk = windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk);
         if self.screens.iter().any(|s| s.wifi.wanted) && self.wifi_key(vk, ctrl) {
             return;
@@ -5519,28 +5561,30 @@ impl App {
                     self.return_focus();
                 }
                 VK_RETURN => self.perform(Action::LauncherRun(self.launcher.selected)),
-                VK_LEFT if self.launcher.slider => self.launcher.move_selection(-1, shown),
-                VK_RIGHT if self.launcher.slider => self.launcher.move_selection(1, shown),
                 VK_UP if self.launcher.home => self.launcher.move_grid(0, -1),
                 VK_DOWN if self.launcher.home => self.launcher.move_grid(0, 1),
                 VK_LEFT if self.launcher.home => self.launcher.move_grid(-1, 0),
                 VK_RIGHT if self.launcher.home => self.launcher.move_grid(1, 0),
-                VK_LEFT if self.launcher.is_wallpaper_gallery() => self.launcher.move_gallery(-1),
-                VK_RIGHT if self.launcher.is_wallpaper_gallery() => self.launcher.move_gallery(1),
-                VK_UP => self.launcher.move_selection(-1, shown),
-                VK_DOWN => self.launcher.move_selection(1, shown),
-                VK_TAB => self
-                    .launcher
-                    .move_selection(if shift { -1 } else { 1 }, shown),
+                VK_LEFT if gallery => self.launcher.move_selection(-1),
+                VK_RIGHT if gallery => self.launcher.move_selection(1),
+                VK_UP if gallery => self.launcher.move_selection(-row),
+                VK_DOWN if gallery => self.launcher.move_selection(row),
+                VK_PRIOR => self.launcher.page(-1),
+                VK_NEXT => self.launcher.page(1),
+                VK_HOME => self.launcher.move_selection(i32::MIN / 2),
+                VK_END => self.launcher.move_selection(i32::MAX / 2),
+                VK_UP => self.launcher.move_selection(-1),
+                VK_DOWN => self.launcher.move_selection(1),
+                VK_TAB => self.launcher.move_selection(if shift { -1 } else { 1 }),
                 VK_BACK => {
                     self.launcher.backspace(ctrl);
-                    self.launcher.refresh(&self.state.apps, &self.config);
-                    self.request_wallpaper_previews();
+                    self.refresh_launcher();
                 }
-                _ if ctrl && vk.0 == u16::from(b'J') => self.launcher.move_selection(1, shown),
-                _ if ctrl && vk.0 == u16::from(b'K') => self.launcher.move_selection(-1, shown),
+                _ if ctrl && vk.0 == u16::from(b'J') => self.launcher.move_selection(1),
+                _ if ctrl && vk.0 == u16::from(b'K') => self.launcher.move_selection(-1),
                 _ => return,
             }
+            self.request_wall_thumbs();
             self.request_visible_icons();
         } else if session_open {
             match vk {
@@ -5649,7 +5693,16 @@ impl App {
         self.mark_all_dirty();
     }
 
+    /// Lets go of the wallpaper that was shown before the one there is now.
+    fn drop_old_wallpaper(&mut self) {
+        if let Some((old, ..)) = self.state.wallpaper_before.take() {
+            paint::forget_image(crate::state::image_key(&format!("desk-wallpaper:{old}")));
+            self.mark_desks_dirty();
+        }
+    }
+
     fn receive_work(&mut self) {
+        let now = Instant::now();
         while let Ok(work) = self.work_rx.try_recv() {
             match work {
                 Work::Theme(generation, source) => {
@@ -5670,12 +5723,18 @@ impl App {
                         continue;
                     }
                     let next = self.state.wallpaper.as_ref().map_or(0, |(n, _)| n + 1);
-                    if let Some((old, _)) = &self.state.wallpaper {
-                        paint::forget_image(crate::state::image_key(&format!(
-                            "desk-wallpaper:{old}"
-                        )));
+                    self.drop_old_wallpaper();
+                    // The new one fades in over the old one.
+                    let fades = self.config.appearance.anim() > 0.0 && !self.state.live;
+                    self.state.wallpaper_before =
+                        self.state.wallpaper.take().map(|(n, old)| (n, old, now));
+                    if !fades {
+                        self.drop_old_wallpaper();
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
+                    // The animated one it replaces can go now.
+                    self.wall_reading = None;
+                    self.sync_live();
                     self.mark_desks_dirty();
                     if self.config.theme.liquid_glass {
                         self.mark_all_dirty();
@@ -5689,14 +5748,6 @@ impl App {
                         self.mark_desks_dirty();
                     }
                 }
-                Work::WallpaperPreview(path, image) => {
-                    if let Some(image) = image {
-                        self.launcher.wallpaper_preview_arrived(path, image);
-                    } else {
-                        self.launcher.wallpaper_preview_failed(path);
-                    }
-                    self.mark_all_dirty();
-                }
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
                 Work::ShelfThumb(path, image) => {
                     if let Some(image) = image
@@ -5707,22 +5758,14 @@ impl App {
                     }
                 }
                 Work::WallThumb(path, image) => {
-                    self.launcher.thumbs.insert(path, image.map(Arc::new));
-                    self.mark_all_dirty();
-                }
-                Work::WallpaperSet(path, ok) => {
-                    use crate::modules::launcher::Status;
-                    if ok {
-                        self.launcher.current_wall = Some(path);
-                        self.launcher
-                            .set_status(Status::Done(strings::word("wall_applied").into()));
-                        self.wallpaper_changed(true);
-                    } else {
-                        self.launcher
-                            .set_status(Status::Failed(strings::word("wall_failed").into()));
+                    if let Some(gallery) = &mut self.launcher.gallery {
+                        gallery.arrived(&path, image);
                     }
-                    self.mark_all_dirty();
+                    for screen in &mut self.screens {
+                        screen.dirty |= screen.launcher.wanted;
+                    }
                 }
+                Work::WallpaperSet(path, ok) => self.wallpaper_set(&path, ok),
                 Work::Claude(usage) => {
                     if self.state.claude.as_ref() != Some(&usage) {
                         self.state.claude = Some(usage);
@@ -5931,29 +5974,6 @@ impl App {
         }
     }
 
-    /// Once a second: the clock, battery, resources and the config file.
-    /// Reads the pictures of the wallpapers near the slider's selection,
-    /// on a worker.
-    fn request_wall_thumbs(&mut self) {
-        let wanted = self.launcher.thumbs_wanted();
-        if wanted.is_empty() {
-            return;
-        }
-        let tx = self.work_tx.clone();
-        let control = self.control.0 as isize;
-        let _ = thread::Builder::new()
-            .name("wallpaper-thumbs".into())
-            .spawn(move || {
-                // SAFETY: COM for this worker thread only.
-                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                for path in wanted {
-                    let image = norbanner_shell::wallpaper::thumbnail(&path, 560);
-                    let _ = tx.send(Work::WallThumb(path, image));
-                    wake(control);
-                }
-            });
-    }
-
     /// Whether the bar shows the music item.
     fn bar_music(&self) -> bool {
         self.config
@@ -5998,6 +6018,7 @@ impl App {
         }
     }
 
+    /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
         // Media progress changes at one-second precision in the dashboard.
         // Invalidate only that page on its visible tick; the renderer does
@@ -6025,6 +6046,16 @@ impl App {
                     screen.dirty = true;
                 }
             }
+        }
+        // The gallery's pictures go once the launcher has closed.
+        if self.launcher.gallery.is_some()
+            && !self
+                .screens
+                .iter()
+                .any(|s| s.launcher.wanted || s.launcher.progress(now) > 0.0)
+        {
+            self.launcher.clear();
+            self.launcher.refresh(&self.state.apps, &self.config);
         }
         self.keep_spectrum();
         // The volume mixer's list, kept fresh (it paces itself).
@@ -6730,6 +6761,7 @@ impl App {
             || self.state.plug.is_some_and(|(_, at)| {
                 at.elapsed() < crate::modules::battery::PLUG_SHOWN + Duration::from_millis(150)
             })
+            || self.state.notice.is_some()
             || self.state.wifi.scanning
             || self.state.wifi.joining.is_some()
             || self.state.bt_panel.searching
@@ -6801,10 +6833,11 @@ impl Drop for App {
     }
 }
 
-/// Asks a yes/no question in Windows' own dialog.
+/// Asks a yes/no question in Windows' own dialog. "No" is the answer of a
+/// stray Enter.
 fn confirm(title: &str, body: &str) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+        IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     };
     let (title, body) = (HSTRING::from(title), HSTRING::from(body));
     // SAFETY: The strings outlive the modal dialog.
@@ -6813,7 +6846,7 @@ fn confirm(title: &str, body: &str) -> bool {
             None,
             &body,
             &title,
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
         ) == IDYES
     }
 }
@@ -6969,16 +7002,6 @@ mod tests {
     fn rejects_stale_wallpaper_results() {
         assert!(wallpaper_result_is_current(7, 7));
         assert!(!wallpaper_result_is_current(7, 6));
-    }
-
-    #[test]
-    fn falls_back_when_engine_wallpaper_cannot_decode() {
-        let engine = PathBuf::from("engine");
-        let current = PathBuf::from("current");
-        let decoded = first_decodable(Some(engine), Some(current.clone()), |path| {
-            (path == current).then_some(42)
-        });
-        assert_eq!(decoded, Some(42));
     }
 
     #[test]

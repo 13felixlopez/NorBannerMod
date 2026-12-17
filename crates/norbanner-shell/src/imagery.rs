@@ -31,7 +31,7 @@ pub fn decode_large(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImag
 }
 
 fn decode_sized(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
-    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 {
+    if bytes.is_empty() || bytes.len() > 64 * 1024 * 1024 {
         return None;
     }
     // SAFETY: Input bytes and all WIC objects remain alive until CopyPixels
@@ -103,107 +103,6 @@ pub fn circular(image: IconImage) -> IconImage {
     }
 }
 
-/// Read the current monitor's wallpaper once on a blocking worker. Only the
-/// small decoded preview leaves this function; its local path is not exposed.
-#[must_use]
-pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
-    use std::{fs::File, io::Read};
-    use windows::{
-        Win32::{
-            Foundation::{HWND, RPC_E_CHANGED_MODE},
-            Graphics::Gdi::{
-                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-            },
-            System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
-            UI::HiDpi::{
-                DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-                SetThreadDpiAwarenessContext,
-            },
-            UI::Shell::{DesktopWallpaper, IDesktopWallpaper},
-        },
-        core::{PCWSTR, PWSTR},
-    };
-    struct Apartment(bool);
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            if self.0 {
-                // SAFETY: Balances this thread's successful initialization.
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
-    struct Text(PWSTR);
-    struct DpiContext(DPI_AWARENESS_CONTEXT);
-    impl Drop for DpiContext {
-        fn drop(&mut self) {
-            if !self.0.0.is_null() {
-                // SAFETY: Restore this worker thread's previous DPI context.
-                unsafe {
-                    SetThreadDpiAwarenessContext(self.0);
-                }
-            }
-        }
-    }
-    impl Drop for Text {
-        fn drop(&mut self) {
-            // SAFETY: GetWallpaper/GetMonitorDevicePathAt allocate with COM.
-            unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
-        }
-    }
-    // SAFETY: Read-only monitor/desktop queries; allocated strings and COM
-    // objects are scoped inside the apartment. No shell thumbnail handlers.
-    unsafe {
-        let initialized = CoInitializeEx(None, COINIT_MULTITHREADED);
-        if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
-            return None;
-        }
-        let _apartment = Apartment(initialized.is_ok());
-        // DesktopWallpaper always returns physical rectangles; GetMonitorInfo
-        // otherwise virtualizes them on pool/test threads at e.g. 125% DPI.
-        let _dpi = DpiContext(SetThreadDpiAwarenessContext(
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        ));
-        let desktop: IDesktopWallpaper = CoCreateInstance(
-            &DesktopWallpaper,
-            None,
-            windows::Win32::System::Com::CLSCTX_ALL,
-        )
-        .ok()?;
-        let monitor = MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return None;
-        }
-        let mut path = None;
-        for index in 0..desktop.GetMonitorDevicePathCount().ok()?.min(64) {
-            let id = Text(desktop.GetMonitorDevicePathAt(index).ok()?);
-            if id.0.is_null() {
-                continue;
-            }
-            if desktop.GetMonitorRECT(PCWSTR(id.0.0)).ok()? == info.rcMonitor {
-                let wallpaper = Text(desktop.GetWallpaper(PCWSTR(id.0.0)).ok()?);
-                if !wallpaper.0.is_null() {
-                    path = wallpaper.0.to_string().ok();
-                }
-                break;
-            }
-        }
-        let path = path.filter(|path| !path.is_empty() && !path.starts_with(r"\\"))?;
-        let file = File::open(path).ok()?;
-        if file.metadata().ok()?.len() > 32 * 1024 * 1024 {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        file.take(32 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        decode(&bytes, 384, 40_000_000)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,27 +156,5 @@ mod tests {
         assert!(decode(bytes, 0, 1_000_000).is_none());
         assert!(decode(bytes, 513, 1_000_000).is_none());
         Ok(())
-    }
-
-    #[test]
-    #[ignore = "Read-only probe of the connected Windows desktop wallpaper"]
-    fn native_wallpaper_preview_is_bounded() {
-        let started = std::time::Instant::now();
-        let desktop = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
-        if let Some(image) = wallpaper_preview(desktop.0 as isize) {
-            assert!(image.width <= 384 && image.height <= 384);
-            assert_eq!(image.bgra.len(), (image.width * image.height * 4) as usize);
-            eprintln!(
-                "wallpaper preview: {}x{}, {:?}",
-                image.width,
-                image.height,
-                started.elapsed()
-            );
-        } else {
-            eprintln!(
-                "No readable image wallpaper (a supported fallback), {:?}",
-                started.elapsed()
-            );
-        }
     }
 }

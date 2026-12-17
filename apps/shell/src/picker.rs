@@ -6,8 +6,9 @@ use windows::{
         Foundation::HWND,
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::Shell::{
-            Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-            FOS_NODEREFERENCELINKS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+            Common::COMDLG_FILTERSPEC, FILEOPENDIALOGOPTIONS, FOS_FILEMUSTEXIST,
+            FOS_FORCEFILESYSTEM, FOS_NODEREFERENCELINKS, FOS_PICKFOLDERS, FileOpenDialog,
+            IFileOpenDialog, SIGDN_FILESYSPATH,
         },
     },
     core::{HSTRING, PCWSTR, w},
@@ -33,14 +34,22 @@ pub fn animation(owner: HWND, title: &str) -> Option<String> {
         owner,
         title,
         w!("GIF and video"),
-        w!("*.gif;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi"),
+        w!("*.gif;*.mp4;*.m4v;*.webm;*.mkv;*.mov;*.wmv;*.avi"),
     )
 }
 
+/// Asks for a folder and returns its path, or `None` when cancelled. Blocks
+/// until the picker closes; needs COM.
+pub fn folder(owner: HWND, title: &str) -> Option<String> {
+    // SAFETY: A COM call on this (COM) thread.
+    let dialog: IFileOpenDialog =
+        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
+    show(&dialog, owner, title, FOS_PICKFOLDERS)
+}
+
 fn pick(owner: HWND, title: &str, kind: PCWSTR, spec: PCWSTR) -> Option<String> {
-    let title = HSTRING::from(title);
-    // SAFETY: COM calls on this (COM) thread; the strings outlive them and
-    // the returned path is freed with CoTaskMemFree.
+    // SAFETY: COM calls on this (COM) thread; the filter's strings are
+    // constants.
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -49,9 +58,24 @@ fn pick(owner: HWND, title: &str, kind: PCWSTR, spec: PCWSTR) -> Option<String> 
             pszSpec: spec,
         }];
         dialog.SetFileTypes(&filters).ok()?;
+        show(&dialog, owner, title, FOS_FILEMUSTEXIST)
+    }
+}
+
+/// Shows `dialog` and returns the path chosen.
+fn show(
+    dialog: &IFileOpenDialog,
+    owner: HWND,
+    title: &str,
+    extra: FILEOPENDIALOGOPTIONS,
+) -> Option<String> {
+    let title = HSTRING::from(title);
+    // SAFETY: COM calls on this (COM) thread; the title outlives them and
+    // the returned path is freed with CoTaskMemFree.
+    unsafe {
         let options = dialog.GetOptions().ok()?;
         dialog
-            .SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS)
+            .SetOptions(options | extra | FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS)
             .ok()?;
         dialog.SetTitle(PCWSTR(title.as_ptr())).ok()?;
         dialog.Show(Some(owner)).ok()?;

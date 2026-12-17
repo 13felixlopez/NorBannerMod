@@ -89,6 +89,18 @@ float3 soft(Texture2D t, float2 uv, float2 texel, float blur)
     return sum / 10.0;
 }
 
+// Where to look in the picture of what is behind: it was taken with the
+// frame on it, so never out where the frame and its line of light are.
+float2 unframed(float2 p, float margin)
+{
+    if (inner.z <= 0.0 || inner.w <= 0.0)
+        return p;
+    margin = min(margin, min(inner.z, inner.w) * 0.5);
+    float2 q = clamp(p, inner.xy + margin, inner.xy + inner.zw - margin);
+    // Mirrored, not stretched.
+    return q * 2.0 - p;
+}
+
 // The picture behind the glass at pixel `p`: the windows inside the frame
 // (`window` = 1), the wallpaper under the frame itself.
 float3 through(float2 p, float blur, float window)
@@ -100,8 +112,43 @@ float3 through(float2 p, float blur, float window)
         wall = soft(wallpaper, p * cover.xy + cover.zw, cover.xy, blur);
     [branch]
     if (window > 0.001)
-        apps = soft(behind, p * behindCover.xy + behindCover.zw, behindCover.xy, blur);
+        apps = soft(behind, unframed(p, 4.0 + blur) * behindCover.xy + behindCover.zw, behindCover.xy, blur);
     return lerp(wall, apps, window);
+}
+
+// How much of a drawer's glass the frame carries on with at `p`, `hole`
+// pixels into the frame: all of it along the edge the drawer comes out of,
+// fading to the sides and across a wide bar, so the two meet with no seam.
+float carried(float2 p, float hole)
+{
+    if (hole < -3.0 || hole > 40.0 || inner.z <= 0.0 || inner.w <= 0.0)
+        return 0.0;
+    float2 q = clamp(p, inner.xy + 4.0, inner.xy + inner.zw - 4.0);
+    float d = 1.0e4;
+    int count = (int)counts.x;
+    [loop]
+    for (int b = 0; b < count; b++)
+    {
+        if (blobs[b].z > 0.0 && blobs[b].w > 0.0)
+            d = min(d, roundedBox(q, blobs[b], 0.0));
+    }
+    return (1.0 - smoothstep(-4.0, params.y + 8.0, d)) * (1.0 - smoothstep(10.0, 40.0, hole));
+}
+
+// What is behind (`a` of it) with the tint and the solid colour of one kind
+// of glass over it: a drawer's or the frame's. Premultiplied.
+float4 toned(float3 seen, float a, float clash, float carries, float bare, float solid, float3 ink)
+{
+    // Tint, only as strong as the words on the glass need. Even the clearest
+    // one keeps them readable; the bare frame carries none and stays clear.
+    float needs = clash * lerp(liquidHas.z, 1.0, carries);
+    float words = max(carries, liquidHas.z);
+    float tint = saturate((liquidTint.x * 0.6
+        + max(liquidTint.x, 0.22 * words) * 2.7 * needs) * (1.0 - bare));
+    a *= 1.0 - bare;
+    float4 result = float4(seen * a, a);
+    result = float4(ink * tint, tint) + result * (1.0 - tint);
+    return float4(surfaceColor.rgb * solid, solid) + result * (1.0 - solid);
 }
 
 // Liquid glass. A pane with a rounded (squircle) bevel: light entering the
@@ -130,8 +177,11 @@ float4 liquidGlass(float2 p, float d)
     float travel = (pow(flank, 0.25) * bezel * 0.5 + liquid.z) * tan(bend);
 
     float hole = (inner.z > 0.0 && inner.w > 0.0) ? roundedBox(p, inner, params.x) : -1.0e4;
-    float window = liquidHas.y * smoothstep(3.0, -3.0, hole);
-    float blur = liquid.w * lerp(0.3, 1.0, x) * lerp(0.4, 1.0, window);
+    float within = smoothstep(3.0, -3.0, hole);
+    // 1 on a drawer, 0 on the frame, between them where they meet.
+    float panel = max(within, carried(p, hole) * liquidHas.y);
+    float window = liquidHas.y * max(panel, 1.0 - liquidHas.x);
+    float blur = liquid.w * lerp(0.3, 1.0, x) * lerp(0.4, 1.0, liquidHas.y * panel);
     // Each colour bends a little differently: a hint of a prism at the rim.
     float3 seen;
     [branch]
@@ -150,32 +200,31 @@ float4 liquidGlass(float2 p, float d)
     seen = saturate(lerp(float3(grey, grey, grey), seen, 1.18));
     // A live middle where there is no picture of the windows.
     float live = liquidHas.x * (1.0 - smoothstep(0.5, 1.0, x));
-    // A clear frame is no glass at all but for its edge.
-    float bare = liquidHas.w * (1.0 - liquidTint.w) * smoothstep(-3.0, 3.0, hole);
-    float a = lerp(live, 1.0, window) * (1.0 - bare);
-    float4 result = float4(seen * a, a);
-
-    // Tint, only as strong as the words on it need: more where what is
-    // behind is close to the ink's brightness.
+    // What is behind, close to the ink's brightness or not.
     float3 wide = window > 0.5
-        ? behind.SampleLevel(linearClamp, p * behindCover.xy + behindCover.zw, 5.0).rgb
+        ? behind.SampleLevel(linearClamp, unframed(p, 32.0) * behindCover.xy + behindCover.zw, 5.0).rgb
         : wallpaper.SampleLevel(linearClamp, p * cover.xy + cover.zw, 5.0).rgb;
     float luma = dot(wide, float3(0.2126, 0.7152, 0.0722))
         * max(liquidHas.x, liquidHas.y);
     bool dark = liquidTint.y > 0.5;
     float clash = dark ? smoothstep(0.2, 0.75, luma) : 1.0 - smoothstep(0.25, 0.8, luma);
-    // The bare frame carries no words: it stays clear.
-    float carries = max(window, liquidTint.w);
-    clash *= lerp(liquidHas.z, 1.0, carries);
-    // Even the clearest glass keeps its words readable.
-    float words = max(carries, liquidHas.z);
-    float tint = saturate(liquidTint.x * 0.6 * (1.0 - bare)
-        + max(liquidTint.x, 0.22 * words) * 2.7 * clash * (1.0 - bare));
     float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
-    result = float4(ink * tint, tint) + result * (1.0 - tint);
-    // The frame and the bar as solid as asked for.
-    float solid = lerp(liquidFrame.x * smoothstep(-3.0, 3.0, hole), liquidFrame.y, liquidTint.w);
-    result = float4(surfaceColor.rgb * solid, solid) + result * (1.0 - solid);
+    // A clear frame is no glass at all but for its edge.
+    float clear = liquidHas.w * (1.0 - liquidTint.w);
+    float bare = clear * (1.0 - panel);
+    // Each kind of glass whole, then one over into the other: mixing their
+    // parts instead leaves a pale line where they meet.
+    float lone = liquidTint.w;
+    float4 result = toned(seen, lerp(live, 1.0, liquidHas.y), clash, max(liquidHas.y, lone),
+        0.0, liquidFrame.y * lone, ink);
+    [branch]
+    if (panel < 0.999)
+    {
+        // The frame and the bar as solid as asked for.
+        float4 frame = toned(seen, live, clash, lone, clear,
+            lerp(liquidFrame.x, liquidFrame.y, lone), ink);
+        result = lerp(frame, result, panel);
+    }
 
     // A pane without an edge: no light, shade or line around it.
     if (liquidFrame.z * liquidTint.w > 0.5)

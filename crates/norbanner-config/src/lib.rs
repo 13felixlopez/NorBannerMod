@@ -384,10 +384,13 @@ section!(
         drag_threshold: f32 = 50.0,
         /// The edge it opens from: bottom (the default), top, left or right.
         side: Side = Side::Bottom,
-        max_shown: u32 = 7,
         action_prefix: String = ">".into(),
         /// `super` (tap the Windows key), `alt+space`, `ctrl+space`, or `none`.
         hotkey: String = "super".into(),
+        /// Shortcuts that run a launcher command from anywhere: the
+        /// command's id (`wallpaper`, `neon`…) and its keys
+        /// (`ctrl+shift+w`).
+        shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         enable_calculator: bool = true,
         /// Wallpaper gallery selection style.
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
@@ -801,6 +804,9 @@ section!(
         hover_effect: String = "lift".into(),
         /// Folders drawn in the theme's colours instead of Windows' yellow.
         themed_folders: bool = true,
+        /// Those folders as panes of glass: the wallpaper, blurred, shows
+        /// through them.
+        glass_folders: bool = true,
         /// Where each desktop item sits: its id (path, lowercase) and its
         /// cell (column, row). Unknown items fill the first free cells; at
         /// first the layout comes from Windows' desktop.
@@ -952,7 +958,15 @@ impl Config {
                 ),
             }
         }
-        self.launcher.max_shown = self.launcher.max_shown.clamp(1, 20);
+        if self.launcher.action_prefix.trim().is_empty() {
+            self.launcher.action_prefix = ">".into();
+        }
+        // Settings clears a shortcut by leaving it empty.
+        self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
+            .into_iter()
+            .map(|(id, keys)| (id.trim().to_lowercase(), keys.trim().to_lowercase()))
+            .filter(|(id, keys)| !id.is_empty() && !keys.is_empty())
+            .collect();
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
         if !matches!(
             self.dashboard.lyrics_animation.as_str(),
@@ -1155,6 +1169,17 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shortcuts_are_tidied_and_empty_ones_dropped() {
+        let mut config = Config::default();
+        for (id, keys) in [(" Wallpaper", "Ctrl+Shift+W "), ("next", ""), ("", "f8")] {
+            config.launcher.shortcuts.insert(id.into(), keys.into());
+        }
+        let shortcuts = config.sanitized().launcher.shortcuts;
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts["wallpaper"], "ctrl+shift+w");
+    }
+
     #[test]
     fn apps_and_name_swap_both_ways() {
         let mut entries = super::Bar::default().entries;

@@ -9,7 +9,7 @@ use std::{
 
 use windows::{
     Win32::{
-        System::Com::{CLSCTX_ALL, CoCreateInstance},
+        System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
         UI::{
             Shell::{DesktopWallpaper, IDesktopWallpaper},
             WindowsAndMessaging::{
@@ -23,11 +23,83 @@ use windows::{
 use crate::icons::IconImage;
 
 const MAX_FILE: u64 = 64 * 1024 * 1024;
-const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "webp", "jxr", "gif"];
+const IMAGE_EXTENSIONS: [&str; 10] = [
+    "jpg", "jpeg", "png", "bmp", "webp", "jxr", "gif", "tif", "tiff", "jfif",
+];
+const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "m4v", "webm", "mkv", "mov", "wmv", "avi"];
 
-/// The wallpaper file of the primary desktop, if it is an image file.
+/// What a file is as a wallpaper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Media {
+    /// Set as Windows' own wallpaper.
+    Image,
+    /// Played by the shell.
+    Gif,
+    /// Played by the shell.
+    Video,
+}
+
+impl Media {
+    /// Whether the shell plays it, instead of Windows showing it.
+    #[must_use]
+    pub fn moves(self) -> bool {
+        self != Self::Image
+    }
+}
+
+/// What `path` is as a wallpaper, by its extension; `None` for other files.
+#[must_use]
+pub fn media(path: &Path) -> Option<Media> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext == "gif" {
+        Some(Media::Gif)
+    } else if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+        Some(Media::Video)
+    } else {
+        IMAGE_EXTENSIONS
+            .contains(&ext.as_str())
+            .then_some(Media::Image)
+    }
+}
+
+/// The wallpaper file of the primary desktop. Windows names the file it was
+/// set from, which may be gone, or no file at all (Spotlight, a picture per
+/// screen): the copy it keeps of what it shows is used then.
 #[must_use]
 pub fn current() -> Option<PathBuf> {
+    named().or_else(|| {
+        let kept = PathBuf::from(std::env::var_os("APPDATA")?)
+            .join("Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+        // An empty name is a plain colour: the kept copy is an old picture.
+        (has_picture() && kept.is_file()).then_some(kept)
+    })
+}
+
+/// Whether Windows shows a picture on the desktop, and not a plain colour.
+fn has_picture() -> bool {
+    // SAFETY: Documented shell object and a read-only call; the returned
+    // string is freed once read.
+    unsafe {
+        let Ok(desktop) =
+            CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL)
+        else {
+            return false;
+        };
+        let Ok(monitor) = desktop.GetMonitorDevicePathAt(0) else {
+            return false;
+        };
+        let path = desktop.GetWallpaper(PCWSTR(monitor.0));
+        CoTaskMemFree(Some(monitor.0.cast()));
+        path.is_ok_and(|path| {
+            let set = !path.is_null() && *path.0 != 0;
+            CoTaskMemFree(Some(path.0.cast()));
+            set
+        })
+    }
+}
+
+/// The file Windows was told to show, if it is still there.
+fn named() -> Option<PathBuf> {
     let mut buffer = [0u16; 1024];
     // SAFETY: The buffer is valid for its length in characters.
     unsafe {
@@ -42,12 +114,6 @@ pub fn current() -> Option<PathBuf> {
     let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     let path = PathBuf::from(String::from_utf16_lossy(&buffer[..len]));
     path.is_file().then_some(path)
-}
-
-fn is_image(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// The wallpaper Wallpaper Engine shows, when it runs: its file for an image
@@ -71,16 +137,37 @@ pub fn engine_folder() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Whether Wallpaper Engine runs: it owns the visible wallpaper then, and
-/// the desktop behind it must be left alone.
+/// Wallpaper Engine's folder while it shows a wallpaper: the visible one is
+/// its own then, and the desktop behind it must be left alone. Open with no
+/// wallpaper chosen it shows nothing, and gets in nobody's way.
 #[must_use]
-pub fn engine_running() -> bool {
-    engine_folder().is_some()
+pub fn engine_showing() -> Option<PathBuf> {
+    let dir = engine_folder()?;
+    let config = read_limited(&dir.join("config.json"))
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    // Settings that cannot be read: it runs, so it most likely shows one.
+    config
+        .is_none_or(|config| engine_shows(&config))
+        .then_some(dir)
 }
 
-/// The current wallpaper in Wallpaper Engine's config, as a file that can be
-/// decoded here.
-fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
+/// Whether a wallpaper is chosen in Wallpaper Engine's config. One without
+/// the list (another version's) counts as chosen.
+fn engine_shows(config: &serde_json::Value) -> bool {
+    engine_selected(config).is_none_or(|selected| {
+        selected.values().any(|monitor| {
+            monitor
+                .get("file")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|file| !file.is_empty())
+        })
+    })
+}
+
+/// The wallpapers chosen in Wallpaper Engine's config, one per monitor.
+fn engine_selected(
+    config: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
     // The file is per user: `<user>/general/wallpaperconfig/…`.
     let users = config.as_object()?;
     let me = std::env::var("USERNAME").unwrap_or_default();
@@ -89,10 +176,16 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
         .find(|(name, _)| name.eq_ignore_ascii_case(&me))
         .or_else(|| users.iter().next())
         .and_then(|(_, user)| user.get("general"))?;
-    let selected = general
+    general
         .get("wallpaperconfig")?
         .get("selectedwallpapers")?
-        .as_object()?;
+        .as_object()
+}
+
+/// The current wallpaper in Wallpaper Engine's config, as a file that can be
+/// decoded here.
+fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
+    let selected = engine_selected(config)?;
     // One wallpaper per monitor; the shell has a single colour scheme, so
     // the main monitor decides it, or the first one with a wallpaper.
     let file = PathBuf::from(
@@ -102,7 +195,7 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
             .or_else(|| selected.values().find_map(|monitor| monitor.get("file")))?
             .as_str()?,
     );
-    if is_image(&file) && file.is_file() {
+    if matches!(media(&file), Some(Media::Image | Media::Gif)) && file.is_file() {
         return Some(file);
     }
     // A scene (`.pkg`) or a video has no image to decode: its project's
@@ -194,16 +287,40 @@ fn read_limited(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= MAX_FILE).then_some(bytes)
 }
 
-/// The image scaled to fit `side`×`side`. Requires COM on the thread.
+/// The wallpaper files the user sees, the likeliest first: Wallpaper
+/// Engine's, the animated one the shell plays (`live`, empty for none), then
+/// Windows' own.
+#[must_use]
+pub fn visible(live: &str) -> Vec<PathBuf> {
+    let live = (!live.is_empty()).then(|| PathBuf::from(live));
+    [engine(), live, current()].into_iter().flatten().collect()
+}
+
+/// The image scaled to fit `side`×`side`; a video's is the one Explorer
+/// shows for it. Requires COM on the thread.
 #[must_use]
 pub fn thumbnail(path: &Path, side: u32) -> Option<IconImage> {
+    if media(path) == Some(Media::Video) {
+        return crate::icons::file_thumbnail(path, side);
+    }
     crate::imagery::decode(&read_limited(path)?, side, 200_000_000)
+}
+
+/// A small picture of the file for a list: the one Explorer keeps, if it can
+/// give it (it does not read a whole 4K photo, nor download one that is only
+/// in OneDrive), else the image itself. Requires COM on the thread.
+#[must_use]
+pub fn preview(path: &Path, side: u32) -> Option<IconImage> {
+    crate::icons::file_thumbnail(path, side).or_else(|| thumbnail(path, side))
 }
 
 /// The image scaled to fit `side`×`side` (up to 8192), for showing it full
 /// screen. Requires COM on the thread.
 #[must_use]
 pub fn full(path: &Path, side: u32) -> Option<IconImage> {
+    if media(path) == Some(Media::Video) {
+        return crate::icons::file_thumbnail(path, side.min(1920));
+    }
     crate::imagery::decode_large(&read_limited(path)?, side, 200_000_000)
 }
 
@@ -336,41 +453,136 @@ pub fn set(path: &Path) -> windows::core::Result<()> {
     }
 }
 
-/// The folder the switcher lists: `configured`, or `Pictures\Wallpapers`,
-/// or `Pictures`.
-#[must_use]
-pub fn folder(configured: &str) -> Option<PathBuf> {
-    if !configured.trim().is_empty() {
-        let path = PathBuf::from(configured.trim());
-        return path.is_dir().then_some(path);
-    }
-    let pictures = PathBuf::from(std::env::var_os("USERPROFILE")?).join("Pictures");
-    let wallpapers = pictures.join("Wallpapers");
-    if wallpapers.is_dir() {
-        Some(wallpapers)
-    } else {
-        pictures.is_dir().then_some(pictures)
+/// Where the wallpapers the gallery lists come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Folder {
+    /// The folder chosen in the settings.
+    Chosen(PathBuf),
+    /// The folder chosen in the settings is not there (moved, a drive out).
+    Missing(PathBuf),
+    /// None chosen: `Wallpapers` in the user's pictures, or the pictures.
+    Pictures(PathBuf),
+    /// None chosen, and no pictures folder either.
+    None,
+}
+
+impl Folder {
+    /// The folder to read, if there is one.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Chosen(path) | Self::Pictures(path) => Some(path),
+            Self::Missing(_) | Self::None => None,
+        }
     }
 }
 
-/// Image files directly inside `folder`, sorted by name.
+/// The folder the gallery lists, as `configured` in the settings.
+#[must_use]
+pub fn folder(configured: &str) -> Folder {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        let path = PathBuf::from(configured);
+        return if path.is_dir() {
+            Folder::Chosen(path)
+        } else {
+            Folder::Missing(path)
+        };
+    }
+    let Some(pictures) = pictures() else {
+        return Folder::None;
+    };
+    let wallpapers = pictures.join("Wallpapers");
+    Folder::Pictures(if wallpapers.is_dir() {
+        wallpapers
+    } else {
+        pictures
+    })
+}
+
+/// The user's pictures folder, wherever Windows or OneDrive keeps it.
+fn pictures() -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    // SAFETY: A read-only query; the returned string is freed once read.
+    let path = unsafe {
+        let raw = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
+        let path = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast()));
+        PathBuf::from(path?)
+    };
+    path.is_dir().then_some(path)
+}
+
+/// The wallpapers (pictures, GIFs and videos) directly inside `folder`,
+/// sorted by name.
 #[must_use]
 pub fn list(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut images: Vec<PathBuf> = entries
+    let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| is_image(path))
+        .filter(|path| media(path).is_some())
         .collect();
-    images.sort();
-    images
+    files.sort_by_cached_key(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    });
+    files
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_told_apart_by_what_shows_them() {
+        assert_eq!(media(Path::new("C:/w/a.JPG")), Some(Media::Image));
+        assert_eq!(media(Path::new("C:/w/a.gif")), Some(Media::Gif));
+        assert_eq!(media(Path::new("C:/w/a.Mp4")), Some(Media::Video));
+        assert_eq!(media(Path::new("C:/w/a.txt")), None);
+        assert_eq!(media(Path::new("C:/w/noext")), None);
+        assert!(Media::Gif.moves() && Media::Video.moves() && !Media::Image.moves());
+    }
+
+    #[test]
+    fn the_folder_says_whether_it_was_chosen_and_lists_every_kind() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("norbanner-walls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        for name in ["b.png", "A.mp4", "c.gif", "notes.txt"] {
+            std::fs::write(dir.join(name), b"x")?;
+        }
+        let chosen = folder(&format!("  {} ", dir.display()));
+        let names: Vec<_> = list(&dir)
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(chosen, Folder::Chosen(dir.clone()));
+        assert_eq!(names, ["A.mp4", "b.png", "c.gif"]);
+        let gone = folder(&dir.to_string_lossy());
+        assert_eq!(gone, Folder::Missing(dir));
+        assert_eq!(gone.path(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn an_engine_without_a_wallpaper_owns_nothing() {
+        let config = |selected: serde_json::Value| {
+            serde_json::json!({ "someone": { "general": { "wallpaperconfig": {
+                "selectedwallpapers": selected } } } })
+        };
+        assert!(!engine_shows(&config(serde_json::json!({}))));
+        assert!(!engine_shows(&config(
+            serde_json::json!({ "Monitor0": { "file": "" } })
+        )));
+        assert!(engine_shows(&config(
+            serde_json::json!({ "Monitor1": { "file": "C:/w/scene.pkg" } })
+        )));
+        // Another version's settings: unknown, so it keeps its priority.
+        assert!(engine_shows(&serde_json::json!({ "someone": {} })));
+    }
 
     #[test]
     fn the_engine_wallpaper_prefers_a_decodable_file() -> std::io::Result<()> {

@@ -1,26 +1,37 @@
 //! An animated wallpaper drawn behind the desktop's icons and widgets: a GIF
-//! (its frames decoded once with WIC, in the background) or a video (played
-//! by Media Foundation's media engine on the shell's own GPU device, so
-//! decoding is done by the graphics card and frames never touch the CPU).
+//! (its frames decoded with WIC on a worker, a few ahead of the one shown)
+//! or a video (played by Media Foundation's media engine on the shell's own
+//! GPU device, so decoding is done by the graphics card and frames never
+//! touch the CPU).
 //!
-//! Wallpaper Engine always comes first: while it runs, nothing is played
-//! here. Playing stops while windows cover every desktop.
+//! Wallpaper Engine always comes first: while it shows a wallpaper, nothing
+//! is played here. Playing stops while windows cover every desktop.
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use norbanner_core::geom::Rect;
-use norbanner_shell::icons::IconImage;
+use norbanner_shell::{
+    icons::IconImage,
+    wallpaper::{Media, media},
+};
 use windows::{
     Win32::{
-        Foundation::RECT,
+        Foundation::{RECT, S_OK},
         Graphics::{
             Direct2D::{
-                Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT},
+                Common::{
+                    D2D_SIZE_U, D2D1_ALPHA_MODE, D2D1_ALPHA_MODE_IGNORE,
+                    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
+                },
                 D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, ID2D1Bitmap1,
             },
             Direct3D11::{
@@ -40,9 +51,9 @@ use windows::{
         Media::MediaFoundation::{
             CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEngine,
             IMFMediaEngineClassFactory, IMFMediaEngineNotify, IMFMediaEngineNotify_Impl,
-            MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER,
-            MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFCreateAttributes,
-            MFCreateDXGIDeviceManager, MFSTARTUP_FULL, MFStartup,
+            MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_EVENT_ERROR,
+            MF_MEDIA_ENGINE_FORCEMUTE, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION,
+            MFCreateAttributes, MFCreateDXGIDeviceManager, MFSTARTUP_FULL, MFStartup,
         },
         System::Com::{
             CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
@@ -54,199 +65,219 @@ use windows::{
 
 use crate::render::{Gpu, paint::Painter};
 
-/// Files that play as a video wallpaper.
-const VIDEO: [&str; 6] = ["mp4", "webm", "mkv", "mov", "wmv", "avi"];
-
-/// Whether `path` can be an animated wallpaper (a GIF or a video).
-pub fn playable(path: &str) -> bool {
-    let ext = Path::new(path)
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    ext == "gif" || VIDEO.contains(&ext.as_str())
-}
-
-/// GIF frames composed in full, with how long each shows.
-type Frames = Arc<Vec<(IconImage, Duration)>>;
+/// A video that gives no picture for this long will not give one: Windows
+/// has no decoder for it, or it is only sound.
+const NO_PICTURE: Duration = Duration::from_secs(12);
 
 pub enum Live {
-    Gif {
-        path: PathBuf,
-        /// Until the frames are decoded.
-        pending: Option<mpsc::Receiver<Option<Frames>>>,
-        frames: Option<Frames>,
-        start: Instant,
-        key: u64,
-    },
+    Gif(Gif),
     Video(Video),
 }
 
 impl Live {
-    /// Starts playing `path`; `None` when it cannot be played.
-    pub fn open(path: &str, gpu: &Gpu) -> Option<Self> {
-        let path = PathBuf::from(path);
+    /// Starts playing `path`, at most `side` pixels on its longer side;
+    /// `None` when it cannot be played.
+    pub fn open(path: &str, side: u32, gpu: &Gpu) -> Option<Self> {
+        let path = Path::new(path);
         if !path.is_file() {
             return None;
         }
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        if ext == "gif" {
-            let (tx, rx) = mpsc::channel();
-            let file = path.clone();
-            let _ = thread::Builder::new()
-                .name("live-gif".into())
-                .spawn(move || {
-                    // SAFETY: COM for this worker thread only.
-                    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                    let _ = tx.send(gif_frames(&file).map(Arc::new));
-                });
-            let key = crate::state::image_key(&path.to_string_lossy()) ^ 0x6c69_7665;
-            return Some(Self::Gif {
-                path,
-                pending: Some(rx),
-                frames: None,
-                start: Instant::now(),
-                key,
-            });
-        }
-        if VIDEO.contains(&ext.as_str()) {
-            return match Video::open(&path, gpu) {
-                Ok(video) => Some(Self::Video(video)),
-                Err(error) => {
-                    norbanner_shell::log::line(&format!(
-                        "live wallpaper: could not play {}: {error}",
-                        path.display()
-                    ));
-                    None
-                }
-            };
-        }
-        None
+        let opened = match media(path)? {
+            Media::Gif => Gif::open(path).map(Self::Gif).map_err(|e| e.to_string()),
+            Media::Video => Video::open(path, side, gpu)
+                .map(Self::Video)
+                .map_err(|e| e.to_string()),
+            Media::Image => return None,
+        };
+        opened
+            .map_err(|error| {
+                norbanner_shell::log::line(&format!(
+                    "live wallpaper: could not play {}: {error}",
+                    path.display()
+                ));
+            })
+            .ok()
     }
 
     /// The file it plays.
     pub fn path(&self) -> &Path {
         match self {
-            Self::Gif { path, .. } => path,
+            Self::Gif(gif) => &gif.path,
             Self::Video(video) => &video.path,
         }
     }
 
     /// Pauses (covered desktops) or plays on.
     pub fn set_paused(&mut self, paused: bool) {
-        if let Self::Video(video) = self {
-            video.set_paused(paused);
+        match self {
+            Self::Gif(gif) => gif.paused = paused,
+            Self::Video(video) => video.set_paused(paused),
         }
     }
 
     /// Whether it changes from frame to frame (it needs the animation timer).
     pub fn moving(&self) -> bool {
         match self {
-            Self::Gif {
-                frames, pending, ..
-            } => pending.is_some() || frames.as_ref().is_some_and(|f| f.len() > 1),
+            Self::Gif(gif) => !gif.paused && !gif.ended,
             Self::Video(video) => !video.paused,
         }
     }
 
-    /// Before drawing the desktops: the GIF's frames once decoded, the
-    /// video's newest frame copied to its texture.
-    pub fn advance(&mut self, gpu: &Gpu) {
+    /// Whether it has a picture to show: until then the still one stays.
+    pub fn shown(&self) -> bool {
+        self.bitmap().is_some()
+    }
+
+    /// Whether it turned out that it cannot be played.
+    pub fn failed(&self) -> bool {
         match self {
-            Self::Gif {
-                pending,
-                frames,
-                path,
-                start,
-                ..
-            } => {
-                if let Some(rx) = pending {
-                    match rx.try_recv() {
-                        Ok(decoded) => {
-                            if decoded.is_none() {
-                                norbanner_shell::log::line(&format!(
-                                    "live wallpaper: could not read {}",
-                                    path.display()
-                                ));
-                            }
-                            *frames = decoded;
-                            *pending = None;
-                            *start = Instant::now();
-                        }
-                        Err(mpsc::TryRecvError::Disconnected) => *pending = None,
-                        Err(mpsc::TryRecvError::Empty) => {}
-                    }
-                }
-            }
+            Self::Gif(gif) => gif.ended && gif.bitmap.is_none(),
+            Self::Video(video) => video.failed(),
+        }
+    }
+
+    /// Takes the newest frame, if its time has come. Whether the picture
+    /// changed, and the desktops have to be drawn again.
+    pub fn advance(&mut self, gpu: &Gpu, now: Instant) -> bool {
+        match self {
+            Self::Gif(gif) => gif.advance(gpu, now),
             Self::Video(video) => video.advance(gpu),
         }
     }
 
-    /// Draws the current frame covering `rect`.
-    pub fn paint(&self, p: &mut Painter, rect: Rect, now: Instant) {
+    fn bitmap(&self) -> Option<&ID2D1Bitmap1> {
         match self {
-            Self::Gif {
-                frames: Some(frames),
-                start,
-                key,
-                ..
-            } => {
-                let Some((n, image)) = frame_at(frames, now.saturating_duration_since(*start))
-                else {
-                    return;
-                };
-                p.image(key.wrapping_add(n as u64), image, rect, 0.0);
-            }
-            Self::Gif { .. } => {}
-            Self::Video(video) => {
-                if let Some(bitmap) = &video.bitmap {
-                    p.bitmap_cover(bitmap, rect);
-                }
-            }
+            Self::Gif(gif) => gif.bitmap.as_ref().map(|(bitmap, _, _)| bitmap),
+            Self::Video(video) => video.bitmap.as_ref(),
         }
     }
 
-    /// Drops the GIF's frames from the picture cache.
-    pub fn forget(&self) {
-        if let Self::Gif {
-            frames: Some(frames),
-            key,
-            ..
-        } = self
-        {
-            for n in 0..frames.len() {
-                crate::render::paint::forget_image(key.wrapping_add(n as u64));
-            }
+    /// Draws the current frame covering `rect`.
+    pub fn paint(&self, p: &mut Painter, rect: Rect) {
+        if let Some(bitmap) = self.bitmap() {
+            p.bitmap_cover(bitmap, rect);
         }
     }
 }
 
-/// The frame showing `elapsed` into the loop, and its place.
-fn frame_at(frames: &[(IconImage, Duration)], elapsed: Duration) -> Option<(usize, &IconImage)> {
-    let total: Duration = frames.iter().map(|(_, d)| *d).sum();
-    if total.is_zero() {
-        return frames.first().map(|(image, _)| (0, image));
+/// A GIF frame composed in full, with how long it shows.
+type Frame = (IconImage, Duration);
+
+/// Frames decoded ahead of the one shown. A GIF's frames are big once
+/// decoded (8 MB each at 1080p): only these few are ever in memory.
+const FRAMES_AHEAD: usize = 2;
+
+pub struct Gif {
+    path: PathBuf,
+    frames: mpsc::Receiver<Frame>,
+    /// The picture shown, reused for every frame.
+    bitmap: Option<(ID2D1Bitmap1, u32, u32)>,
+    /// When the next frame's time comes.
+    due: Option<Instant>,
+    paused: bool,
+    /// No more frames will come: a single picture, or not a GIF.
+    ended: bool,
+}
+
+impl Gif {
+    fn open(path: &Path) -> std::io::Result<Self> {
+        let (tx, frames) = mpsc::sync_channel(FRAMES_AHEAD);
+        let file = path.to_path_buf();
+        thread::Builder::new()
+            .name("live-gif".into())
+            .spawn(move || {
+                // SAFETY: COM for this worker thread only.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                // Full, the channel holds the worker back (a paused
+                // wallpaper costs nothing); closed, it ends it.
+                if play_gif(&file, |frame| tx.send(frame).is_ok()).is_none() {
+                    norbanner_shell::log::line(&format!(
+                        "live wallpaper: could not read {}",
+                        file.display()
+                    ));
+                }
+            })?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            frames,
+            bitmap: None,
+            due: None,
+            paused: false,
+            ended: false,
+        })
     }
-    let mut at = Duration::from_nanos((elapsed.as_nanos() % total.as_nanos()) as u64);
-    for (n, (image, delay)) in frames.iter().enumerate() {
-        if at < *delay {
-            return Some((n, image));
+
+    fn advance(&mut self, gpu: &Gpu, now: Instant) -> bool {
+        if self.paused || self.ended || self.due.is_some_and(|due| now < due) {
+            return false;
         }
-        at -= *delay;
+        match self.frames.try_recv() {
+            Ok((image, delay)) => {
+                // On time, frames follow each other exactly; after a pause
+                // the loop goes on from where it was.
+                self.due = Some(
+                    self.due
+                        .map(|due| due + delay)
+                        .filter(|next| *next > now)
+                        .unwrap_or(now + delay),
+                );
+                self.show(gpu, &image)
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.ended = true;
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+        }
     }
-    frames.last().map(|(image, _)| (frames.len() - 1, image))
+
+    fn show(&mut self, gpu: &Gpu, image: &IconImage) -> bool {
+        let pitch = image.width * 4;
+        // SAFETY: `bgra` holds width*height*4 bytes, for a bitmap of that
+        // size on the shell's own device context.
+        unsafe {
+            if let Some((bitmap, w, h)) = &self.bitmap
+                && (*w, *h) == (image.width, image.height)
+            {
+                return bitmap
+                    .CopyFromMemory(None, image.bgra.as_ptr().cast(), pitch)
+                    .is_ok();
+            }
+            self.bitmap = gpu
+                .dc
+                .CreateBitmap(
+                    D2D_SIZE_U {
+                        width: image.width,
+                        height: image.height,
+                    },
+                    Some(image.bgra.as_ptr().cast()),
+                    pitch,
+                    &bitmap_properties(D2D1_ALPHA_MODE_PREMULTIPLIED),
+                )
+                .ok()
+                .map(|bitmap| (bitmap, image.width, image.height));
+        }
+        self.bitmap.is_some()
+    }
+}
+
+fn bitmap_properties(alpha: D2D1_ALPHA_MODE) -> D2D1_BITMAP_PROPERTIES1 {
+    D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: alpha,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+        colorContext: std::mem::ManuallyDrop::new(None),
+    }
 }
 
 /// How long a GIF frame shows: browsers treat 0 and 1 hundredths as 10.
 fn gif_delay(hundredths: u32) -> Duration {
     Duration::from_millis(u64::from(if hundredths <= 1 { 10 } else { hundredths }) * 10)
 }
-
-/// At most this much memory for a GIF's frames: past it, frames are left
-/// out (the loop is cut short) rather than the whole file refused.
-const GIF_BUDGET: usize = 384 * 1024 * 1024;
 
 fn number(reader: &windows::Win32::Graphics::Imaging::IWICMetadataQueryReader, name: &str) -> u32 {
     use windows::Win32::System::{
@@ -277,8 +308,10 @@ fn number(reader: &windows::Win32::Graphics::Imaging::IWICMetadataQueryReader, n
     }
 }
 
-/// Every frame of a GIF, composed onto its canvas as browsers show it.
-fn gif_frames(path: &Path) -> Option<Vec<(IconImage, Duration)>> {
+/// Gives `show` every frame of a GIF, composed onto its canvas as browsers
+/// show it, over and over until it returns `false`. A GIF with a single
+/// frame is given once. `None` when the file cannot be read.
+fn play_gif(path: &Path, mut show: impl FnMut(Frame) -> bool) -> Option<()> {
     // SAFETY: WIC objects live for this function; pixel buffers are sized
     // for exactly the rects copied.
     unsafe {
@@ -312,13 +345,21 @@ fn gif_frames(path: &Path) -> Option<Vec<(IconImage, Duration)>> {
         let stride = width as usize * 4;
         let frame_bytes = stride * height as usize;
         let mut canvas = vec![0u8; frame_bytes];
-        let mut frames = Vec::new();
-        for index in 0..count {
-            if (frames.len() + 1) * frame_bytes > GIF_BUDGET {
-                break;
+        // Frames that can be read: a damaged end is left out of the loop.
+        let mut readable = count;
+        for index in (0..count).cycle() {
+            if index >= readable {
+                continue;
+            }
+            if index == 0 {
+                canvas.fill(0);
             }
             let Ok(frame) = decoder.GetFrame(index) else {
-                break;
+                if index == 0 {
+                    return None;
+                }
+                readable = index;
+                continue;
             };
             let reader = frame.GetMetadataQueryReader().ok();
             let read = |name: &str| reader.as_ref().map_or(0, |r| number(r, name));
@@ -363,14 +404,14 @@ fn gif_frames(path: &Path) -> Option<Vec<(IconImage, Duration)>> {
                     canvas[dst..dst + 4].copy_from_slice(&pixels[src..src + 4]);
                 }
             }
-            frames.push((
-                IconImage {
-                    width,
-                    height,
-                    bgra: canvas.clone(),
-                },
-                delay,
-            ));
+            let composed = IconImage {
+                width,
+                height,
+                bgra: canvas.clone(),
+            };
+            if !show((composed, delay)) || readable == 1 {
+                break;
+            }
             match disposal {
                 // Back to the background: the frame's rect cleared.
                 2 => {
@@ -389,16 +430,23 @@ fn gif_frames(path: &Path) -> Option<Vec<(IconImage, Duration)>> {
                 _ => {}
             }
         }
-        (!frames.is_empty()).then_some(frames)
+        Some(())
     }
 }
 
-/// Media engine events are not needed: frames are asked for each tick.
+/// Frames are asked for each tick; of the engine's events only errors count
+/// (a codec Windows does not have, a damaged file).
 #[implement(IMFMediaEngineNotify)]
-struct Quiet;
+struct Notify(Arc<AtomicU32>);
 
-impl IMFMediaEngineNotify_Impl for Quiet_Impl {
-    fn EventNotify(&self, _event: u32, _param1: usize, _param2: u32) -> windows::core::Result<()> {
+impl IMFMediaEngineNotify_Impl for Notify_Impl {
+    fn EventNotify(&self, event: u32, param1: usize, param2: u32) -> windows::core::Result<()> {
+        if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32 {
+            self.0.store((param1 as u32).max(1), Ordering::Relaxed);
+            norbanner_shell::log::line(&format!(
+                "live wallpaper: the video cannot be played (error {param1}, {param2:#010x})"
+            ));
+        }
         Ok(())
     }
 }
@@ -408,14 +456,35 @@ pub struct Video {
     engine: IMFMediaEngine,
     /// Kept alive with the engine.
     _manager: IMFDXGIDeviceManager,
-    texture: Option<(ID3D11Texture2D, u32, u32)>,
+    /// What frames are copied to, as a texture and as a picture to draw.
+    texture: Option<(ID3D11Texture2D, ID2D1Bitmap1, u32, u32)>,
+    /// The same picture, once it has a frame.
     bitmap: Option<ID2D1Bitmap1>,
     last: i64,
     paused: bool,
+    /// The longer side its frames are kept at: the largest screen's.
+    side: u32,
+    /// The media engine's error, 0 for none.
+    error: Arc<AtomicU32>,
+    /// Since when it plays without having given a picture.
+    waiting: Option<Instant>,
+}
+
+/// The size to keep a video's frames at: its own, or smaller when it is
+/// larger than the screen (even numbers, as video processors want).
+fn frame_size(w: u32, h: u32, side: u32) -> (u32, u32) {
+    let longer = w.max(h);
+    if side == 0 || longer <= side {
+        return (w, h);
+    }
+    let fit =
+        |v: u32| ((u64::from(v) * u64::from(side) / u64::from(longer)) as u32).next_multiple_of(2);
+    (fit(w), fit(h))
 }
 
 impl Video {
-    fn open(path: &Path, gpu: &Gpu) -> windows::core::Result<Self> {
+    fn open(path: &Path, side: u32, gpu: &Gpu) -> windows::core::Result<Self> {
+        let error = Arc::new(AtomicU32::new(0));
         // SAFETY: Media Foundation set up on this (the UI, COM) thread; the
         // device manager and engine are kept in the returned value.
         unsafe {
@@ -432,7 +501,7 @@ impl Video {
             let mut attributes: Option<IMFAttributes> = None;
             MFCreateAttributes(&mut attributes, 3)?;
             let attributes = attributes.ok_or_else(windows::core::Error::empty)?;
-            let notify: IMFMediaEngineNotify = Quiet.into();
+            let notify: IMFMediaEngineNotify = Notify(error.clone()).into();
             attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
             attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &manager)?;
             attributes.SetUINT32(
@@ -441,7 +510,7 @@ impl Video {
             )?;
             let factory: IMFMediaEngineClassFactory =
                 CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_ALL)?;
-            let engine = factory.CreateInstance(0, &attributes)?;
+            let engine = factory.CreateInstance(MF_MEDIA_ENGINE_FORCEMUTE.0 as u32, &attributes)?;
             engine.SetMuted(true)?;
             engine.SetLoop(true)?;
             engine.SetAutoPlay(true)?;
@@ -454,6 +523,9 @@ impl Video {
                 bitmap: None,
                 last: -1,
                 paused: false,
+                side,
+                error,
+                waiting: Some(Instant::now()),
             })
         }
     }
@@ -463,6 +535,8 @@ impl Video {
             return;
         }
         self.paused = paused;
+        // Time covered does not count as time without a picture.
+        self.waiting = (!paused && self.bitmap.is_none()).then(Instant::now);
         // SAFETY: Plain calls on our engine.
         unsafe {
             let _ = if paused {
@@ -473,18 +547,29 @@ impl Video {
         }
     }
 
-    fn advance(&mut self, gpu: &Gpu) {
+    fn failed(&self) -> bool {
+        self.error.load(Ordering::Relaxed) != 0
+            || self
+                .waiting
+                .is_some_and(|since| since.elapsed() > NO_PICTURE)
+    }
+
+    fn advance(&mut self, gpu: &Gpu) -> bool {
         if self.paused {
-            return;
+            return false;
         }
         // SAFETY: The engine, device and textures are ours; the frame is
-        // copied into a texture of exactly the video's size.
+        // copied into a texture of exactly the size asked for.
         unsafe {
-            let Ok(time) = self.engine.OnVideoStreamTick() else {
-                return;
-            };
-            if time == self.last && self.bitmap.is_some() {
-                return;
+            // S_FALSE (no newer frame) is not an error, so the plain call
+            // would read as a frame.
+            let mut time = 0;
+            let ticked = (Interface::vtable(&self.engine).OnVideoStreamTick)(
+                Interface::as_raw(&self.engine),
+                &raw mut time,
+            );
+            if ticked != S_OK || (time == self.last && self.bitmap.is_some()) {
+                return false;
             }
             let (mut w, mut h) = (0, 0);
             if self
@@ -494,12 +579,13 @@ impl Video {
                 || w == 0
                 || h == 0
             {
-                return;
+                return false;
             }
+            let (w, h) = frame_size(w, h, self.side);
             if self
                 .texture
                 .as_ref()
-                .is_none_or(|(_, tw, th)| (*tw, *th) != (w, h))
+                .is_none_or(|(_, _, tw, th)| (*tw, *th) != (w, h))
             {
                 self.bitmap = None;
                 self.texture = None;
@@ -524,29 +610,22 @@ impl Video {
                     .CreateTexture2D(&desc, None, Some(&mut texture))
                     .is_err()
                 {
-                    return;
+                    return false;
                 }
-                let Some(texture) = texture else { return };
+                let Some(texture) = texture else {
+                    return false;
+                };
                 let Ok(surface) = texture.cast::<IDXGISurface>() else {
-                    return;
+                    return false;
                 };
-                let props = D2D1_BITMAP_PROPERTIES1 {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-                    colorContext: std::mem::ManuallyDrop::new(None),
+                // A video is opaque, whatever its frames leave in the alpha.
+                let props = bitmap_properties(D2D1_ALPHA_MODE_IGNORE);
+                let Ok(bitmap) = gpu.dc.CreateBitmapFromDxgiSurface(&surface, Some(&props)) else {
+                    return false;
                 };
-                self.bitmap = gpu
-                    .dc
-                    .CreateBitmapFromDxgiSurface(&surface, Some(&props))
-                    .ok();
-                self.texture = Some((texture, w, h));
+                self.texture = Some((texture, bitmap, w, h));
             }
-            if let Some((texture, w, h)) = &self.texture {
+            if let Some((texture, bitmap, w, h)) = &self.texture {
                 let target = RECT {
                     left: 0,
                     top: 0,
@@ -559,9 +638,13 @@ impl Video {
                     .is_ok()
                 {
                     self.last = time;
+                    self.waiting = None;
+                    self.bitmap = Some(bitmap.clone());
+                    return true;
                 }
             }
         }
+        false
     }
 }
 
@@ -579,30 +662,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_gifs_and_videos_play() {
-        assert!(playable(r"C:\w\loop.GIF"));
-        assert!(playable(r"C:\w\sea.mp4"));
-        assert!(!playable(r"C:\w\still.png"));
-        assert!(!playable("noext"));
+    fn a_gif_frame_without_a_delay_shows_as_browsers_do() {
+        assert_eq!(gif_delay(0), Duration::from_millis(100));
+        assert_eq!(gif_delay(4), Duration::from_millis(40));
     }
 
     #[test]
-    fn frames_follow_their_delays() {
-        let image = || IconImage {
-            width: 1,
-            height: 1,
-            bgra: vec![0; 4],
-        };
-        let frames = vec![
-            (image(), Duration::from_millis(100)),
-            (image(), Duration::from_millis(300)),
-        ];
-        let at = |ms| frame_at(&frames, Duration::from_millis(ms)).map(|(n, _)| n);
-        assert_eq!(at(0), Some(0));
-        assert_eq!(at(150), Some(1));
-        assert_eq!(at(420), Some(0));
-        assert_eq!(gif_delay(0), Duration::from_millis(100));
-        assert_eq!(gif_delay(4), Duration::from_millis(40));
+    fn video_frames_are_never_larger_than_the_screen() {
+        assert_eq!(frame_size(1920, 1080, 1920), (1920, 1080));
+        assert_eq!(frame_size(3840, 2160, 1920), (1920, 1080));
+        assert_eq!(frame_size(1080, 1920, 960), (540, 960));
+        assert_eq!(frame_size(640, 360, 0), (640, 360));
+    }
+
+    /// Two frames of 2×2: red, then blue.
+    #[test]
+    fn a_gif_loops_until_told_to_stop() -> std::io::Result<()> {
+        // SAFETY: COM for this test thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let mut gif = b"GIF89a\x02\0\x02\0\x80\0\0\xff\0\0\0\0\xff".to_vec();
+        for pixels in [[0x84u8, 0x51], [0x8c, 0x53]] {
+            gif.extend(b"!\xf9\x04\x04\x05\0\0\0,\0\0\0\0\x02\0\x02\0\0\x02\x02");
+            gif.extend(pixels);
+            gif.push(0);
+        }
+        gif.push(b';');
+        let path = std::env::temp_dir().join(format!("norbanner-{}.gif", std::process::id()));
+        std::fs::write(&path, &gif)?;
+        let mut seen = Vec::new();
+        let read = play_gif(&path, |(image, delay)| {
+            seen.push((image.bgra[0], image.bgra[2], delay.as_millis()));
+            seen.len() < 5
+        });
+        std::fs::remove_file(&path)?;
+        assert!(read.is_some());
+        let (red, blue) = ((0, 255, 50), (255, 0, 50));
+        assert_eq!(seen, [red, blue, red, blue, red]);
+        Ok(())
     }
 }
 
@@ -610,25 +706,11 @@ mod tests {
 mod live_tests {
     use super::*;
 
-    /// `NORBANNER_LIVE_GIF=<file.gif> cargo test -- --ignored gif_decodes`
+    /// `NORBANNER_LIVE=<file.gif|file.mp4> cargo test -- --ignored live_plays`
     #[test]
-    #[ignore = "needs a GIF file"]
-    fn gif_decodes() {
-        let Ok(path) = std::env::var("NORBANNER_LIVE_GIF") else {
-            return;
-        };
-        // SAFETY: COM for this test thread.
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let frames = gif_frames(Path::new(&path)).unwrap_or_default();
-        println!("{} frames", frames.len());
-        assert!(frames.len() > 1);
-    }
-
-    /// `NORBANNER_LIVE_VIDEO=<file.mp4> cargo test -- --ignored video_plays`
-    #[test]
-    #[ignore = "needs a video file and a GPU"]
-    fn video_plays() {
-        let Ok(path) = std::env::var("NORBANNER_LIVE_VIDEO") else {
+    #[ignore = "needs a GIF or a video, and a GPU"]
+    fn live_plays() {
+        let Ok(path) = std::env::var("NORBANNER_LIVE") else {
             return;
         };
         // SAFETY: COM for this test thread.
@@ -636,21 +718,21 @@ mod live_tests {
         let Ok(gpu) = Gpu::new() else {
             panic!("no GPU");
         };
-        let mut video = match Video::open(Path::new(&path), &gpu) {
-            Ok(video) => video,
-            Err(error) => panic!("could not open the video: {error}"),
+        let Some(mut live) = Live::open(&path, 1920, &gpu) else {
+            panic!("could not open it");
         };
         let start = Instant::now();
         let mut frames = 0;
-        let mut last = -1;
+        let mut first = None;
         while start.elapsed() < Duration::from_secs(3) {
-            video.advance(&gpu);
-            if video.last != last && video.bitmap.is_some() {
+            if live.advance(&gpu, Instant::now()) {
                 frames += 1;
-                last = video.last;
+                first.get_or_insert_with(|| start.elapsed());
             }
-            thread::sleep(Duration::from_millis(16));
+            assert!(!live.failed(), "it cannot be played");
+            thread::sleep(Duration::from_millis(8));
         }
+        println!("first frame after {first:?}");
         println!("{frames} frames in 3 s");
         assert!(frames > 10);
     }

@@ -442,6 +442,63 @@ pub fn close(windows: &[isize]) {
     }
 }
 
+/// Ends the programs the windows belong to at once, as Task Manager does:
+/// for one that does not answer. Returns whether every one could be ended
+/// (Windows' own and those running as administrator cannot).
+#[must_use]
+pub fn end(windows: &[isize]) -> bool {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, PROCESS_TERMINATE, TerminateProcess,
+    };
+    let mut pids: Vec<u32> = windows.iter().filter_map(|&w| window_process(w)).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    // SAFETY: The shell window query has no arguments.
+    let explorer = window_process(unsafe { GetShellWindow() }.0 as isize);
+    let mut ended = !pids.is_empty();
+    for pid in pids {
+        // SAFETY: The handle is closed before the next one. Explorer is the
+        // desktop and the taskbar, and this program is the shell.
+        unsafe {
+            if pid == GetCurrentProcessId() || Some(pid) == explorer {
+                ended = false;
+                continue;
+            }
+            let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
+                ended = false;
+                continue;
+            };
+            ended &= TerminateProcess(process, 1).is_ok();
+            let _ = CloseHandle(process);
+        }
+    }
+    ended
+}
+
+/// The program a window belongs to. A Store app's window is a frame of
+/// Windows' that every such app shares: the program is the one of the window
+/// inside, and none is given when it cannot be found.
+fn window_process(window: isize) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetClassNameW};
+    let owner = |hwnd: HWND| {
+        let mut pid = 0u32;
+        // SAFETY: A read-only query on a window that may be gone.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        (pid != 0).then_some(pid)
+    };
+    let hwnd = HWND(window as *mut _);
+    let mut class = [0u16; 64];
+    // SAFETY: Read-only queries into a bounded local buffer.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    if String::from_utf16_lossy(&class[..len]) != "ApplicationFrameWindow" {
+        return owner(hwnd);
+    }
+    // SAFETY: As above.
+    let inside =
+        unsafe { FindWindowExW(Some(hwnd), None, w!("Windows.UI.Core.CoreWindow"), None) }.ok()?;
+    owner(inside)
+}
+
 /// Brings an app's windows to the foreground. `windows` is ordered from front
 /// to back; the first window receives focus.
 ///

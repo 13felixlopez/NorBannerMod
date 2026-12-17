@@ -97,3 +97,48 @@ test("the stepper clamps to its range", async () => {
   assert.match(html, /aria-label="−" disabled/);
   assert.match(html, /<output class="stepper-value">1<\/output>/);
 });
+
+test("every text is used somewhere", () => {
+  const code = readdirSync(source).filter((file) => /\.tsx?$/.test(file))
+    .map((file) => readFileSync(path.join(source, file), "utf8")).join("\n");
+  const english = JSON.parse(readFileSync(path.join(source, "i18n", "en.json"), "utf8"));
+  const unused = Object.keys(english).filter((key) => !new RegExp(`\\b${key}\\b`).test(code));
+  assert.deepEqual(unused, []);
+});
+
+test("every command with a shortcut has a name in every language", async () => {
+  const { SHORTCUT_COMMANDS } = await load("shortcuts.ts");
+  const dir = path.join(source, "i18n");
+  for (const file of readdirSync(dir)) {
+    const { commandNames } = JSON.parse(readFileSync(path.join(dir, file), "utf8"));
+    assert.deepEqual(Object.keys(commandNames).sort(), [...SHORTCUT_COMMANDS].sort(), file);
+  }
+});
+
+test("shortcuts are read as the shell writes them, and never take a typing key", async () => {
+  const { shortcutOf, sameShortcut, showShortcut } = await load("shortcuts.ts");
+  const press = (keyCode, held = {}) =>
+    shortcutOf({ keyCode, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...held });
+  assert.deepEqual(press(87, { ctrlKey: true, shiftKey: true }), { keys: "ctrl+shift+w" });
+  assert.deepEqual(press(32, { altKey: true }), { keys: "alt+space" });
+  assert.deepEqual(press(119), { keys: "f8" });
+  assert.equal(press(17, { ctrlKey: true }), "pending");
+  assert.equal(press(87), "typing");
+  assert.equal(press(87, { shiftKey: true }), "typing");
+  assert.ok(sameShortcut("shift+ctrl+w", "ctrl+shift+w"));
+  assert.ok(!sameShortcut("", ""));
+  assert.equal(showShortcut("ctrl+shift+w"), "Ctrl + Shift + W");
+});
+
+test("an animated wallpaper leaves no picture marked in the gallery", async () => {
+  const config = await load("config.ts", tauri);
+  const controls = await load("controls.tsx");
+  const { WallpaperGallery } = await load("WallpaperGallery.tsx", {
+    "./config": config, "./controls": controls, "./wallpaper-catalog": { WALLPAPERS: [{ id: 1, preview: "a.jpg" }] },
+  });
+  const texts = { ...JSON.parse(readFileSync(path.join(source, "i18n", "en.json"), "utf8")) };
+  const html = renderToStaticMarkup(React.createElement(WallpaperGallery, {
+    texts, animated: true, onApplied: () => {}, onAnimated: () => {},
+  }));
+  assert.doesNotMatch(html, /aria-pressed="true"/);
+});

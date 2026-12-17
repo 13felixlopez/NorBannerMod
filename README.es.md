@@ -72,7 +72,7 @@ módulos de Caelestia están hechos y cuáles vienen después.
 
 Norbanner puede reemplazar el escritorio de Windows por el suyo, dibujado en
 la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
-Paneles → *Escritorio*.
+*Escritorio*.
 
 - **Tus iconos, sincronizados.** Los archivos y accesos directos de la
   carpeta Escritorio con sus iconos reales, partiendo de la disposición que

@@ -271,7 +271,8 @@ pub fn draw(
     let safe = safe_area(ui.config, ui.t, bounds);
     // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
     // drawn over it (its moving picture shows through).
-    if ui.config.desktop.wallpaper && !ui.state.engine {
+    // Nor over the animated one, already painted.
+    if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
         wallpaper(ui, bounds);
     }
     let dragging = extras.dragged.is_some();
@@ -311,7 +312,7 @@ pub fn draw(
     // Items staying put first, then the dragged ones above them.
     for (i, icon) in desk_icons.iter().enumerate() {
         if !moving.contains(&i) {
-            desk_icon(ui, icon, icon.rect, amount(&icon.id));
+            desk_icon(ui, icon, icon.rect, amount(&icon.id), bounds);
         }
     }
     for &i in &moving {
@@ -342,7 +343,7 @@ pub fn draw(
             12.0 * icon_scale_factor,
         );
         ui.p.push_scale(1.1, cx, cy);
-        desk_icon(ui, icon, moved, 0.0);
+        desk_icon(ui, icon, moved, 0.0, bounds);
         ui.p.pop_transform();
     }
     if let Some(band) = extras.band {
@@ -546,7 +547,7 @@ pub fn draw_moving(
 ) {
     for &(i, r, reach) in which {
         ui.p.wipe(reach);
-        if ui.config.desktop.wallpaper && !ui.state.engine {
+        if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
             ui.p.clip(reach);
             wallpaper(ui, bounds);
             ui.p.unclip();
@@ -557,12 +558,24 @@ pub fn draw_moving(
     }
 }
 
+/// How long a new wallpaper takes to show over the one before.
+pub const WALLPAPER_FADE: std::time::Duration = std::time::Duration::from_millis(450);
+
 /// The wallpaper over the whole screen, filled as Windows shows it.
 fn wallpaper(ui: &mut Ui, bounds: Rect) {
+    let key = |number: u32| state::image_key(&format!("desk-wallpaper:{number}"));
+    let mut shown = 1.0;
+    if let Some((number, image, since)) = &ui.state.wallpaper_before {
+        let t = ui.now.saturating_duration_since(*since).as_secs_f32();
+        let t = (t / WALLPAPER_FADE.as_secs_f32()).min(1.0);
+        if t < 1.0 {
+            ui.p.image(key(*number), image, bounds, 0.0);
+            shown = t * t * (3.0 - 2.0 * t);
+        }
+    }
     match ui.state.wallpaper.clone() {
-        Some((generation, image)) => {
-            let key = state::image_key(&format!("desk-wallpaper:{generation}"));
-            ui.p.image(key, &image, bounds, 0.0);
+        Some((number, image)) => {
+            ui.p.faded(shown, |p| p.image(key(number), &image, bounds, 0.0));
         }
         None => ui.p.rect(bounds, 0.0, ui.pal.surface_dim),
     }
@@ -774,40 +787,60 @@ fn drop_places(ui: &mut Ui, slots: &[Rect], targets: &[Rect], fade: f32) {
     }
 }
 
-/// A folder drawn in the theme's colours: the back with its tab in the
-/// darker tone, the front lit from the top, a soft line along its edge.
-fn themed_folder(ui: &mut Ui, r: Rect) {
+/// A folder drawn in the theme's colours: the back with its tab, a sheet
+/// peeking out, and the front lit from the top. As glass, the wallpaper
+/// shows blurred through both, tinted.
+fn themed_folder(ui: &mut Ui, r: Rect, bounds: Rect) {
     let p = *ui.pal;
     let r = r.inset(r.w * 0.06);
     let (w, h) = (r.w, r.h);
-    let back = p.primary_container;
-    // The tab and the back.
-    ui.p.rect(
-        Rect::new(r.x, r.y + h * 0.1, w * 0.46, h * 0.2),
-        h * 0.07,
-        back,
-    );
-    ui.p.rect(Rect::new(r.x, r.y + h * 0.18, w, h * 0.72), h * 0.1, back);
-    // A sheet peeking out.
-    ui.p.rect(
-        Rect::new(r.x + w * 0.1, r.y + h * 0.24, w * 0.8, h * 0.3),
-        h * 0.05,
-        p.on_primary_container.with_alpha(0.55),
-    );
-    // The front, lit from above.
+    let tab = Rect::new(r.x, r.y + h * 0.1, w * 0.46, h * 0.2);
+    let back = Rect::new(r.x, r.y + h * 0.18, w, h * 0.72);
+    let sheet = Rect::new(r.x + w * 0.1, r.y + h * 0.24, w * 0.8, h * 0.3);
     let front = Rect::new(r.x, r.y + h * 0.32, w, h * 0.6);
-    ui.p.glow(front, h * 0.1, Color::rgba(0.0, 0.0, 0.0, 0.25), 4.0);
-    ui.p.rect_gradient(front, h * 0.1, p.primary, p.tertiary);
-    ui.p.rect(
-        Rect::new(front.x + w * 0.08, front.y + 1.5, front.w - w * 0.16, 1.5),
-        0.75,
-        Color::rgba(1.0, 1.0, 1.0, 0.35),
+    let white = |a: f32| Color::rgba(1.0, 1.0, 1.0, a);
+    let edge = Rect::new(front.x + w * 0.08, front.y + 1.5, front.w - w * 0.16, 1.5);
+    if !ui.config.desktop.glass_folders {
+        ui.p.rect(tab, h * 0.07, p.primary_container);
+        ui.p.rect(back, h * 0.1, p.primary_container);
+        ui.p.rect(sheet, h * 0.05, p.on_primary_container.with_alpha(0.55));
+        ui.p.glow(front, h * 0.1, Color::rgba(0.0, 0.0, 0.0, 0.25), 4.0);
+        ui.p.rect_gradient(front, h * 0.1, p.primary, p.tertiary);
+        ui.p.rect(edge, 0.75, white(0.35));
+        return;
+    }
+    let radius = h * 0.12;
+    ui.p.glow(front, radius, Color::rgba(0.0, 0.0, 0.0, 0.28), 5.0);
+    // The back, fainter, and the sheet inside, seen through the front.
+    ui.p.rect(tab, h * 0.07, p.primary.with_alpha(0.42));
+    ui.p.rect(back, radius, p.primary.with_alpha(0.42));
+    ui.p.rect(sheet, h * 0.05, white(0.5));
+    if let Some((generation, image)) = ui.state.backdrop.clone() {
+        let key = state::image_key(&format!("desk-glass:{generation}"));
+        // Not whole, so the sheet is guessed behind the glass.
+        ui.p.faded(0.86, |painter| {
+            painter.image_window(key, &image, bounds, front, radius);
+        });
+    }
+    ui.p.rect_gradient(
+        front,
+        radius,
+        p.primary.with_alpha(0.34),
+        p.tertiary.with_alpha(0.2),
     );
+    ui.p.rect_vgradient(
+        Rect::new(front.x, front.y, front.w, front.h * 0.5),
+        radius,
+        white(0.26),
+        white(0.0),
+    );
+    ui.p.outline(front, radius, 1.0, white(0.34));
+    ui.p.rect(edge, 0.75, white(0.5));
 }
 
 /// An item of the Desktop folder: its icon and name, highlighted when
 /// selected, and the hover effect chosen in the settings (`amount` 0–1).
-fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
+fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32, bounds: Rect) {
     let p = *ui.pal;
     let effect = ui.config.desktop.hover_effect.as_str();
     let scale = icon_scale(ui.config.desktop.icon_size_px());
@@ -880,7 +913,7 @@ fn desk_icon(ui: &mut Ui, icon: &DeskIcon, r: Rect, amount: f32) {
         }
     }
     if icon.folder && ui.config.desktop.themed_folders {
-        themed_folder(ui, image_rect);
+        themed_folder(ui, image_rect, bounds);
     } else {
         match ui.state.icons.get(&icon.id) {
             Some(image) => {

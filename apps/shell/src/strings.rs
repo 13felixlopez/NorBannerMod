@@ -39,7 +39,6 @@ pub struct Strings {
     pub action_settings: &'static str,
     pub action_quit: &'static str,
     pub action_calc_desc: &'static str,
-    pub action_wallpaper_desc: &'static str,
     pub action_variant_desc: &'static str,
     pub action_dark_desc: &'static str,
     pub action_light_desc: &'static str,
@@ -50,7 +49,6 @@ pub struct Strings {
     pub action_reboot_desc: &'static str,
     pub action_settings_desc: &'static str,
     pub action_quit_desc: &'static str,
-    pub no_wallpapers: &'static str,
     pub nothing_playing: &'static str,
     pub os_build: &'static str,
     /// The background apps bubble.
@@ -125,7 +123,6 @@ const EN: Strings = Strings {
     action_settings: "Settings",
     action_quit: "Quit shell",
     action_calc_desc: "Do simple maths",
-    action_wallpaper_desc: "Change the wallpaper",
     action_variant_desc: "Change how colours are picked from the wallpaper",
     action_dark_desc: "Use dark colours",
     action_light_desc: "Use light colours",
@@ -136,7 +133,6 @@ const EN: Strings = Strings {
     action_reboot_desc: "Restart the computer",
     action_settings_desc: "Configure the shell",
     action_quit_desc: "Close Norbanner and bring back the taskbar",
-    no_wallpapers: "No wallpapers in Pictures\\Wallpapers",
     nothing_playing: "Nothing playing",
     os_build: "Build",
     tray_close: "Close",
@@ -205,7 +201,6 @@ const ES: Strings = Strings {
     action_settings: "Configuración",
     action_quit: "Salir de la shell",
     action_calc_desc: "Haz cuentas sencillas",
-    action_wallpaper_desc: "Cambia el fondo de pantalla",
     action_variant_desc: "Cambia cómo se eligen los colores del fondo",
     action_dark_desc: "Usa colores oscuros",
     action_light_desc: "Usa colores claros",
@@ -216,7 +211,6 @@ const ES: Strings = Strings {
     action_reboot_desc: "Reinicia el equipo",
     action_settings_desc: "Configura la shell",
     action_quit_desc: "Cierra Norbanner y devuelve la barra de tareas",
-    no_wallpapers: "No hay fondos en Imágenes\\Wallpapers",
     nothing_playing: "No se reproduce nada",
     os_build: "Compilación",
     tray_close: "Cerrar",
@@ -285,7 +279,6 @@ const FR: Strings = Strings {
     action_settings: "Paramètres",
     action_quit: "Quitter le shell",
     action_calc_desc: "Faire des calculs simples",
-    action_wallpaper_desc: "Changer le fond d'écran",
     action_variant_desc: "Changer la façon de choisir les couleurs",
     action_dark_desc: "Utiliser des couleurs sombres",
     action_light_desc: "Utiliser des couleurs claires",
@@ -296,7 +289,6 @@ const FR: Strings = Strings {
     action_reboot_desc: "Redémarrer l'ordinateur",
     action_settings_desc: "Configurer le shell",
     action_quit_desc: "Fermer Norbanner et rendre la barre des tâches",
-    no_wallpapers: "Aucun fond dans Images\\Wallpapers",
     nothing_playing: "Aucune lecture",
     os_build: "Build",
     tray_close: "Fermer",
@@ -365,7 +357,6 @@ const PT: Strings = Strings {
     action_settings: "Configurações",
     action_quit: "Fechar a shell",
     action_calc_desc: "Faça contas simples",
-    action_wallpaper_desc: "Mude o papel de parede",
     action_variant_desc: "Mude como as cores são escolhidas",
     action_dark_desc: "Use cores escuras",
     action_light_desc: "Use cores claras",
@@ -376,7 +367,6 @@ const PT: Strings = Strings {
     action_reboot_desc: "Reinicie o computador",
     action_settings_desc: "Configure a shell",
     action_quit_desc: "Feche o Norbanner e devolva a barra de tarefas",
-    no_wallpapers: "Nenhum papel de parede em Imagens\\Wallpapers",
     nothing_playing: "Nada tocando",
     os_build: "Build",
     tray_close: "Fechar",
@@ -457,6 +447,378 @@ pub fn word(key: &str) -> &str {
 
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
+    (
+        "wall_choose_folder",
+        [
+            "Choose folder…",
+            "Elegir carpeta…",
+            "Choisir un dossier…",
+            "Escolher pasta…",
+        ],
+    ),
+    (
+        "wall_folder_is",
+        [
+            "Your folder: {}",
+            "Tu carpeta: {}",
+            "Votre dossier : {}",
+            "Sua pasta: {}",
+        ],
+    ),
+    (
+        "wall_folder_unset",
+        [
+            "No wallpapers folder chosen: these are your Pictures",
+            "Sin carpeta de fondos elegida: se ven tus Imágenes",
+            "Aucun dossier de fonds choisi : voici vos Images",
+            "Nenhuma pasta escolhida: estas são suas Imagens",
+        ],
+    ),
+    (
+        "wall_folder_missing",
+        [
+            "The folder is not there any more: {}",
+            "La carpeta ya no está: {}",
+            "Le dossier n'existe plus : {}",
+            "A pasta não existe mais: {}",
+        ],
+    ),
+    (
+        "wall_folder_empty",
+        [
+            "No pictures, GIFs or videos in {}",
+            "No hay imágenes, GIF ni vídeos en {}",
+            "Aucune image, GIF ou vidéo dans {}",
+            "Nenhuma imagem, GIF ou vídeo em {}",
+        ],
+    ),
+    (
+        "wall_folder_set",
+        [
+            "Wallpapers folder chosen",
+            "Carpeta de fondos elegida",
+            "Dossier de fonds choisi",
+            "Pasta de papéis de parede escolhida",
+        ],
+    ),
+    (
+        "wall_plays",
+        [
+            "Plays as an animated wallpaper",
+            "Se reproduce como fondo animado",
+            "Joué comme fond animé",
+            "Reproduzido como fundo animado",
+        ],
+    ),
+    (
+        "wall_takes_live_off",
+        [
+            "Applying it takes the animated wallpaper off",
+            "Al aplicarlo se quita el fondo animado",
+            "L'appliquer retire le fond animé",
+            "Aplicar remove o fundo animado",
+        ],
+    ),
+    (
+        "wall_took_live_off",
+        [
+            "The animated wallpaper was taken off.",
+            "Se quitó el fondo animado.",
+            "Le fond animé a été retiré.",
+            "O fundo animado foi removido.",
+        ],
+    ),
+    (
+        "wall_live_on",
+        [
+            "Animated wallpaper on",
+            "Fondo animado activado",
+            "Fond animé activé",
+            "Fundo animado ativado",
+        ],
+    ),
+    (
+        "wall_live_on_body",
+        [
+            "It replaces your still wallpaper until you take it off (right-click the desktop).",
+            "Sustituye a tu fondo fijo hasta que lo quites (clic derecho en el escritorio).",
+            "Il remplace votre fond fixe jusqu'à ce que vous le retiriez (clic droit sur le bureau).",
+            "Substitui seu fundo fixo até você removê-lo (clique direito na área de trabalho).",
+        ],
+    ),
+    (
+        "wall_live_off",
+        [
+            "Animated wallpaper removed",
+            "Fondo animado quitado",
+            "Fond animé retiré",
+            "Fundo animado removido",
+        ],
+    ),
+    (
+        "wall_live_off_body",
+        [
+            "Your usual wallpaper is back.",
+            "Vuelve tu fondo de siempre.",
+            "Votre fond habituel est de retour.",
+            "Seu fundo de sempre voltou.",
+        ],
+    ),
+    (
+        "wall_live_failed",
+        [
+            "The animated wallpaper can't be played",
+            "No se puede reproducir el fondo animado",
+            "Impossible de lire le fond animé",
+            "Não é possível reproduzir o fundo animado",
+        ],
+    ),
+    (
+        "wall_live_failed_body",
+        [
+            "Windows can't decode that file. Install its codec from the Microsoft Store (HEVC, VP9, AV1) or use an H.264 MP4. Your usual wallpaper is back.",
+            "Windows no puede leer ese archivo. Instala su códec desde Microsoft Store (HEVC, VP9, AV1) o usa un MP4 H.264. Vuelve tu fondo de siempre.",
+            "Windows ne peut pas lire ce fichier. Installez son codec depuis le Microsoft Store (HEVC, VP9, AV1) ou utilisez un MP4 H.264. Votre fond habituel est de retour.",
+            "O Windows não consegue ler esse arquivo. Instale o codec na Microsoft Store (HEVC, VP9, AV1) ou use um MP4 H.264. Seu fundo de sempre voltou.",
+        ],
+    ),
+    (
+        "wall_live_gone_body",
+        [
+            "Its file is not there any more. Your usual wallpaper is back.",
+            "Su archivo ya no está. Vuelve tu fondo de siempre.",
+            "Son fichier n'existe plus. Votre fond habituel est de retour.",
+            "O arquivo não existe mais. Seu fundo de sempre voltou.",
+        ],
+    ),
+    (
+        "wall_needs_desktop",
+        [
+            "Videos need Norbanner's desktop on",
+            "Los vídeos necesitan el escritorio de Norbanner activado",
+            "Les vidéos demandent le bureau de Norbanner",
+            "Vídeos precisam da área de trabalho do Norbanner",
+        ],
+    ),
+    (
+        "wall_engine_body",
+        [
+            "Take its wallpaper off, or close it, to use one from here.",
+            "Quita su fondo o ciérralo para usar uno de aquí.",
+            "Retirez son fond ou fermez-le pour en utiliser un d'ici.",
+            "Remova o fundo dele ou feche-o para usar um daqui.",
+        ],
+    ),
+    (
+        "wall_engine_took_over",
+        [
+            "Wallpaper Engine's wallpaper shows now",
+            "Ahora se ve el fondo de Wallpaper Engine",
+            "Le fond de Wallpaper Engine s'affiche",
+            "Agora aparece o fundo do Wallpaper Engine",
+        ],
+    ),
+    (
+        "wall_engine_took_over_body",
+        [
+            "Your animated wallpaper waits, and comes back when it closes.",
+            "Tu fondo animado queda en pausa y vuelve al cerrarlo.",
+            "Votre fond animé attend et revient à sa fermeture.",
+            "Seu fundo animado espera e volta quando ele fechar.",
+        ],
+    ),
+    (
+        "wall_unsupported_body",
+        [
+            "That kind of file can't be a wallpaper.",
+            "Ese tipo de archivo no puede ser un fondo.",
+            "Ce type de fichier ne peut pas être un fond.",
+            "Esse tipo de arquivo não pode ser um fundo.",
+        ],
+    ),
+    (
+        "wall_missing_body",
+        [
+            "The file is not there any more.",
+            "El archivo ya no está.",
+            "Le fichier n'existe plus.",
+            "O arquivo não existe mais.",
+        ],
+    ),
+    (
+        "cmd_next_wallpaper",
+        [
+            "Next wallpaper",
+            "Siguiente fondo",
+            "Fond suivant",
+            "Próximo fundo",
+        ],
+    ),
+    (
+        "cmd_next_wallpaper_desc",
+        [
+            "The next one in your folder",
+            "El siguiente de tu carpeta",
+            "Le suivant de votre dossier",
+            "O próximo da sua pasta",
+        ],
+    ),
+    (
+        "cmd_live",
+        [
+            "Video or GIF as wallpaper…",
+            "Vídeo o GIF de fondo…",
+            "Vidéo ou GIF en fond…",
+            "Vídeo ou GIF de fundo…",
+        ],
+    ),
+    (
+        "cmd_live_desc",
+        [
+            "Choose a file from anywhere",
+            "Elige un archivo de donde quieras",
+            "Choisissez un fichier n'importe où",
+            "Escolha um arquivo de qualquer lugar",
+        ],
+    ),
+    (
+        "cmd_still_desc",
+        [
+            "Back to your still wallpaper",
+            "Vuelve a tu fondo fijo",
+            "Retour à votre fond fixe",
+            "Volta ao seu fundo fixo",
+        ],
+    ),
+    (
+        "cmd_walls_desc",
+        [
+            "Where >wallpaper takes them from",
+            "De dónde los saca >wallpaper",
+            "D'où >wallpaper les prend",
+            "De onde >wallpaper os tira",
+        ],
+    ),
+    (
+        "cmd_icons",
+        [
+            "Desktop icons",
+            "Iconos del escritorio",
+            "Icônes du bureau",
+            "Ícones da área de trabalho",
+        ],
+    ),
+    (
+        "cmd_icons_hide",
+        ["Hide them", "Ocultarlos", "Les masquer", "Ocultá-los"],
+    ),
+    (
+        "cmd_icons_show",
+        ["Show them", "Mostrarlos", "Les afficher", "Mostrá-los"],
+    ),
+    (
+        "cmd_keyboard_desc",
+        [
+            "Type in another language",
+            "Escribe en otro idioma",
+            "Écrire dans une autre langue",
+            "Escreva em outro idioma",
+        ],
+    ),
+    (
+        "cmd_screenshot",
+        [
+            "Screenshot",
+            "Captura de pantalla",
+            "Capture d'écran",
+            "Captura de tela",
+        ],
+    ),
+    (
+        "cmd_screenshot_desc",
+        [
+            "Pick the part of the screen",
+            "Elige la parte de la pantalla",
+            "Choisissez la partie de l'écran",
+            "Escolha a parte da tela",
+        ],
+    ),
+    (
+        "cmd_dashboard",
+        ["Dashboard", "Panel", "Tableau de bord", "Painel"],
+    ),
+    (
+        "cmd_dashboard_desc",
+        [
+            "Music, weather and performance",
+            "Música, tiempo y rendimiento",
+            "Musique, météo et performances",
+            "Música, clima e desempenho",
+        ],
+    ),
+    (
+        "cmd_tasks_desc",
+        [
+            "Windows' running programs",
+            "Los programas abiertos en Windows",
+            "Les programmes ouverts dans Windows",
+            "Os programas abertos no Windows",
+        ],
+    ),
+    (
+        "shortcut_taken",
+        [
+            "Shortcut not available",
+            "Atajo no disponible",
+            "Raccourci indisponible",
+            "Atalho indisponível",
+        ],
+    ),
+    (
+        "shortcut_taken_body",
+        [
+            "{}: another program or Windows uses it. Choose another in Settings.",
+            "{}: lo usa otro programa o Windows. Elige otro en Ajustes.",
+            "{} : un autre programme ou Windows l'utilise. Choisissez-en un autre dans Réglages.",
+            "{}: outro programa ou o Windows o usa. Escolha outro em Ajustes.",
+        ],
+    ),
+    (
+        "end_task",
+        [
+            "End task",
+            "Finalizar tarea",
+            "Fin de tâche",
+            "Finalizar tarefa",
+        ],
+    ),
+    (
+        "end_task_body",
+        [
+            "It closes at once, and what was not saved is lost.",
+            "Se cierra al instante y se pierde lo que no se haya guardado.",
+            "Il se ferme aussitôt et ce qui n'était pas enregistré est perdu.",
+            "Fecha na hora e o que não foi salvo é perdido.",
+        ],
+    ),
+    (
+        "end_task_failed",
+        [
+            "Couldn't end the task",
+            "No se pudo finalizar la tarea",
+            "Impossible de terminer la tâche",
+            "Não foi possível finalizar a tarefa",
+        ],
+    ),
+    (
+        "end_task_failed_body",
+        [
+            "Windows protects it, or it runs as administrator.",
+            "Windows la protege o se ejecuta como administrador.",
+            "Windows la protège ou elle s'exécute en administrateur.",
+            "O Windows a protege ou ela roda como administrador.",
+        ],
+    ),
     (
         "app_menu",
         [
@@ -649,10 +1011,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Déconnexion…",
             "Saindo…",
         ],
-    ),
-    (
-        "star_press",
-        ["PRESS PLAY", "PULSA PLAY", "APPUIE SUR PLAY", "APERTE PLAY"],
     ),
     (
         "return_windows",
@@ -1270,52 +1628,8 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "weather_retry",
         ["Try again", "Reintentar", "Réessayer", "Tentar de novo"],
     ),
-    (
-        "tab_dashboard",
-        ["Dashboard", "Panel", "Tableau de bord", "Painel"],
-    ),
-    ("tab_media", ["Media", "Multimedia", "Média", "Multimídia"]),
-    (
-        "tab_performance",
-        ["Performance", "Rendimiento", "Performance", "Desempenho"],
-    ),
     ("tab_weather", ["Weather", "Tiempo", "Météo", "Tempo"]),
-    (
-        "tab_workspaces",
-        ["Workspaces", "Espacios", "Espaces", "Espaços"],
-    ),
-    (
-        "tab_terminal",
-        ["Terminal", "Terminal", "Terminal", "Terminal"],
-    ),
-    (
-        "terminal_open",
-        [
-            "Open Windows Terminal",
-            "Abrir Windows Terminal",
-            "Ouvrir Windows Terminal",
-            "Abrir Windows Terminal",
-        ],
-    ),
-    (
-        "terminal_hint",
-        [
-            "Launch a command line in your current workspace.",
-            "Abre una consola en el espacio actual.",
-            "Ouvre un terminal dans l’espace actuel.",
-            "Abre um terminal no espaço atual.",
-        ],
-    ),
     ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
-    (
-        "workspaces_empty",
-        [
-            "No workspaces with windows",
-            "No hay espacios con ventanas",
-            "Aucun espace avec des fenêtres",
-            "Nenhum espaço com janelas",
-        ],
-    ),
     (
         "weather_loading",
         [
@@ -1637,7 +1951,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Moldura neon desativada",
         ],
     ),
-    ("wall_apply", ["Apply", "Aplicar", "Appliquer", "Aplicar"]),
     ("wall_current", ["Current", "Actual", "Actuel", "Atual"]),
     (
         "wall_applying",
@@ -1790,19 +2103,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("delete", ["Delete", "Eliminar", "Supprimer", "Excluir"]),
     (
-        "properties",
-        ["Properties", "Propiedades", "Propriétés", "Propriedades"],
-    ),
-    (
-        "new_folder",
-        [
-            "New folder",
-            "Nueva carpeta",
-            "Nouveau dossier",
-            "Nova pasta",
-        ],
-    ),
-    (
         "refresh",
         ["Refresh", "Actualizar", "Actualiser", "Atualizar"],
     ),
@@ -1822,15 +2122,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Cambiar fondo de pantalla",
             "Changer le fond d'écran",
             "Mudar papel de parede",
-        ],
-    ),
-    (
-        "display_settings",
-        [
-            "Display settings",
-            "Configuración de pantalla",
-            "Paramètres d'affichage",
-            "Configurações de tela",
         ],
     ),
     (

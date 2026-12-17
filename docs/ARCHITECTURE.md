@@ -103,10 +103,13 @@ to use another file (handy to try settings without touching the real one).
   "border": { "thickness": 10, "rounding": 25, "smoothing": 20 },
   "theme": { "source": "wallpaper", "mode": "dark", "variant": "tonalSpot" },
   "bar": { "persistent": true, "clock": { "showDate": true } },
-  "launcher": { "hotkey": "super", "maxShown": 7 },
+  "launcher": { "hotkey": "super", "shortcuts": { "wallpaper": "ctrl+shift+w", "next": "ctrl+alt+n" } },
   "general": { "replaceTaskbar": true, "reserveSpace": true }
 }
 ```
+
+`launcher.shortcuts` gives a launcher command (its id, as typed after `>`)
+global keys; commands that end the session cannot have any.
 
 ## IPC
 

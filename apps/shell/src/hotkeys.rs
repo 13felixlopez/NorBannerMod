@@ -79,6 +79,9 @@ static SWALLOWED: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::n
 
 pub const HOTKEY_LAUNCHER: i32 = 1;
 pub const HOTKEY_SESSION: i32 = 2;
+/// Shortcuts of launcher commands have ids from here on, in the order they
+/// were given to [`Hooks::configure`].
+pub const HOTKEY_COMMANDS: i32 = 100;
 
 /// Whether the shell takes the volume keys from Windows.
 pub fn set_volume_keys(enabled: bool) {
@@ -468,8 +471,10 @@ impl Hooks {
         }
     }
 
-    /// Applies the launcher and session shortcuts from the configuration.
-    pub fn configure(&mut self, launcher: &str, session: &str) {
+    /// Registers the launcher's and the session menu's shortcuts and those
+    /// of `commands` (see [`HOTKEY_COMMANDS`]). Returns the ones that could
+    /// not be: another program or Windows has them.
+    pub fn configure(&mut self, launcher: &str, session: &str, commands: &[&str]) -> Vec<String> {
         for id in self.registered.drain(..) {
             // SAFETY: Unregisters a hotkey this window registered.
             unsafe {
@@ -478,38 +483,52 @@ impl Hooks {
         }
         let launcher = launcher.trim().to_ascii_lowercase();
         SUPER_TAP.store(launcher == "super", Ordering::Relaxed);
+        let mut taken = Vec::new();
+        let commands = (HOTKEY_COMMANDS..).zip(commands.iter().copied());
         for (id, spec) in [
             (HOTKEY_LAUNCHER, launcher.as_str()),
             (HOTKEY_SESSION, session),
-        ] {
+        ]
+        .into_iter()
+        .chain(commands)
+        {
             if spec == "super" || spec == "none" || spec.is_empty() {
                 continue;
             }
-            match parse(spec) {
+            let registered = match parse(spec) {
+                // A key alone (or with Shift) would be taken from typing.
+                Some((modifiers, key)) if !types_nothing(modifiers, key) => Err("types text"),
                 Some((modifiers, key)) if is_windows_navigation(modifiers, key) => {
-                    norbanner_shell::log::line(&format!(
-                        "shortcut `{spec}` is reserved for Windows window and desktop navigation"
-                    ));
+                    Err("is reserved for Windows window and desktop navigation")
                 }
                 // SAFETY: Registers a hotkey for this window.
                 Some((modifiers, key)) => unsafe {
-                    if RegisterHotKey(Some(self.hwnd), id, modifiers, key).is_ok() {
-                        self.registered.push(id);
-                    } else {
-                        norbanner_shell::log::line(&format!(
-                            "shortcut `{spec}` is taken by another app"
-                        ));
-                    }
+                    RegisterHotKey(Some(self.hwnd), id, modifiers, key)
+                        .map_err(|_| "is taken by another app")
                 },
-                None => norbanner_shell::log::line(&format!("could not read shortcut `{spec}`")),
+                None => Err("could not be read"),
+            };
+            match registered {
+                Ok(()) => self.registered.push(id),
+                Err(why) => {
+                    norbanner_shell::log::line(&format!("shortcut `{spec}` {why}"));
+                    taken.push(spec.to_string());
+                }
             }
         }
+        taken
     }
+}
+
+/// Whether a chord writes nothing in a text: with Ctrl, Alt or Windows, or a
+/// function key.
+fn types_nothing(modifiers: HOT_KEY_MODIFIERS, key: u32) -> bool {
+    modifiers.0 & (MOD_CONTROL.0 | MOD_ALT.0 | MOD_WIN.0) != 0 || (0x70..=0x87).contains(&key)
 }
 
 impl Drop for Hooks {
     fn drop(&mut self) {
-        self.configure("none", "none");
+        self.configure("none", "none", &[]);
         if let Some(hook) = self.hook.take() {
             // SAFETY: Removes the hook installed in `new`.
             unsafe {
@@ -536,6 +555,13 @@ mod tests {
             Some((MOD_NOREPEAT | MOD_CONTROL, u32::from(b'X')))
         );
         assert_eq!(parse("ctrl+banana"), None);
+    }
+
+    #[test]
+    fn a_shortcut_never_takes_a_key_from_typing() {
+        let ok = |spec| parse(spec).is_some_and(|(m, k)| types_nothing(m, k));
+        assert!(ok("ctrl+shift+w") && ok("alt+k") && ok("f8") && ok("win+f5"));
+        assert!(!ok("w") && !ok("shift+a") && !ok("space"));
     }
 
     #[test]

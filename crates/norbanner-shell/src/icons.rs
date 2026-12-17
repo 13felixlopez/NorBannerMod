@@ -11,7 +11,7 @@ use windows::{
         UI::{
             Shell::{
                 IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SHDefExtractIconW,
-                SIIGBF_ICONONLY,
+                SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
             },
             WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO},
         },
@@ -103,6 +103,24 @@ pub fn item_icon(item: &IShellItem, size: u32) -> Option<IconImage> {
         OwnedBitmap(
             factory
                 .GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY)
+                .ok()?,
+        )
+    };
+    read_pixels(&bitmap)
+}
+
+/// The picture Explorer shows for a file (a video's frame), fitting
+/// `side`×`side`; `None` when it has only an icon. Requires COM.
+#[must_use]
+pub fn file_thumbnail(path: &std::path::Path, side: u32) -> Option<IconImage> {
+    let side = side as i32;
+    // SAFETY: The path lives for the call; the bitmap is owned from here.
+    let bitmap = unsafe {
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        OwnedBitmap(
+            factory
+                .GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY)
                 .ok()?,
         )
     };

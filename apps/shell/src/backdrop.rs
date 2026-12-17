@@ -3,6 +3,39 @@
 
 use norbanner_shell::icons::IconImage;
 
+/// `image` fitted to `side`×`side` by averaging, to blur it or take its
+/// colours without reading its file again. A smaller one is copied.
+pub fn shrink(image: &IconImage, side: usize) -> IconImage {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w.max(h) <= side || image.bgra.len() < w * h * 4 {
+        return image.clone();
+    }
+    let (sw, sh) = ((w * side / w.max(h)).max(1), (h * side / w.max(h)).max(1));
+    let mut bgra = Vec::with_capacity(sw * sh * 4);
+    for sy in 0..sh {
+        let rows = sy * h / sh..((sy + 1) * h / sh).max(sy * h / sh + 1);
+        for sx in 0..sw {
+            let columns = sx * w / sw..((sx + 1) * w / sw).max(sx * w / sw + 1);
+            let mut sum = [0u32; 4];
+            for y in rows.clone() {
+                let line = &image.bgra[(y * w + columns.start) * 4..(y * w + columns.end) * 4];
+                for px in line.as_chunks::<4>().0 {
+                    for (total, value) in sum.iter_mut().zip(px) {
+                        *total += u32::from(*value);
+                    }
+                }
+            }
+            let n = (rows.len() * columns.len()) as u32;
+            bgra.extend(sum.map(|total| (total / n) as u8));
+        }
+    }
+    IconImage {
+        width: sw as u32,
+        height: sh as u32,
+        bgra,
+    }
+}
+
 /// A soft wash of a picture's colours (an album cover behind its music
 /// widget): shrunk to a few pixels by averaging, then blurred, so nothing
 /// of its shapes or letters shows, only its light.

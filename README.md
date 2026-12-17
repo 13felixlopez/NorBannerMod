@@ -69,7 +69,7 @@ Caelestia modules are done and planned.
 ## Its own desktop
 
 Norbanner can replace Windows' desktop with its own, drawn on the GPU just in
-front of the wallpaper. Turn it on in Settings → Panels → *Desktop*.
+front of the wallpaper. Turn it on in Settings → *Desktop*.
 
 - **Your icons, synced.** The Desktop folder's files and shortcuts with their
   real icons, starting from the layout Windows already had. Select several

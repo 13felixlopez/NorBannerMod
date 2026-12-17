@@ -10,11 +10,29 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- **Wallpapers: one at a time, and they work.** Videos and GIFs now play (the still picture was painted over them), and a picture, a video and Wallpaper Engine never overlap. A picture takes the animated wallpaper off, a video or GIF takes the picture's place, and a notice tells you what changed or why a file can't be played.
+- **The wallpaper gallery shows all of them**: `>wallpaper` is a grid that scrolls through the whole folder, with previews, GIFs and videos included. It says which folder it uses, and you can choose another right there.
+- **Faster wallpaper changes**: the file is read once instead of three times, and the new one fades in. Spotlight, a picture per screen and a Pictures folder moved by OneDrive work too.
+- **More commands, and shortcuts for them**: next wallpaper, video or GIF, wallpapers folder, desktop icons, keyboard layout, screenshot, panel and Task Manager. Give any of them your own keys in Settings → Shortcuts. The list scrolls, and Page Up, Page Down, Home and End work.
+- **End task from the bar**: right-click an app and choose it. It names the app and asks first. Right-click menus no longer close by themselves when Windows refuses them the keyboard.
+- **Glass folders** on the desktop, with the wallpaper blurred behind them. The theme's colour and Windows' own look are still there.
+- **Settings in order**: wallpapers, desktop and shortcuts have their own pages, and no option shows up twice.
+- **Cleaner glass**: no pale line or change of tone where a panel meets the frame, and the frame's own edge no longer shows inside the panels.
+- **Less memory**: GIFs are read as they play, and the gallery only keeps the previews near the ones you see.
 - **Depth clock**: a new style for the desktop's clock, with the time behind whoever is in your wallpaper. The cut-out is made on your computer, once for each wallpaper. It needs a still wallpaper.
 - **Much lighter while music plays**: the Beautiful lyrics on the desktop took about ten times more processor than they do now. Only what moves is drawn again (the lyrics, the bar, the neon frame), not the whole screen, and it looks the same.
 
 ### Español
 
+- **Fondos: uno cada vez, y funcionan.** Los vídeos y los GIF ya se ven (la imagen fija se pintaba encima), y una imagen, un vídeo y Wallpaper Engine nunca se montan. Una imagen quita el fondo animado, un vídeo o GIF ocupa el lugar de la imagen, y un aviso te dice qué cambió o por qué no se puede reproducir un archivo.
+- **La galería de fondos los muestra todos**: `>wallpaper` es una cuadrícula que recorre la carpeta entera, con vistas previas y con los GIF y vídeos. Dice qué carpeta usa y puedes elegir otra ahí mismo.
+- **Cambio de fondo más rápido**: el archivo se lee una vez en lugar de tres, y el nuevo entra con un fundido. También funcionan Spotlight, una imagen por pantalla y la carpeta Imágenes movida por OneDrive.
+- **Más comandos, y atajos para ellos**: siguiente fondo, vídeo o GIF, carpeta de fondos, iconos del escritorio, idioma del teclado, captura, panel y Administrador de tareas. Ponles tus propias teclas en Ajustes → Atajos. La lista se desplaza, y funcionan Re Pág, Av Pág, Inicio y Fin.
+- **Finalizar tarea desde la barra**: clic derecho en una app y elígelo. Antes pregunta y dice qué app es. Los menús del clic derecho ya no se cierran solos cuando Windows no les da el teclado.
+- **Carpetas de cristal** en el escritorio, con el fondo desenfocado detrás. Siguen estando las del color del tema y las de Windows.
+- **Ajustes en orden**: los fondos, el escritorio y los atajos tienen su propia página, y ninguna opción sale dos veces.
+- **Cristal más limpio**: sin la línea clara ni el cambio de tono donde un panel toca el marco, y el borde del marco ya no se ve dentro de los paneles.
+- **Menos memoria**: los GIF se leen mientras se reproducen, y la galería solo guarda las vistas previas cercanas a las que ves.
 - **Reloj con profundidad**: un estilo nuevo para el reloj del escritorio, con la hora detrás de quien aparezca en tu fondo. El recorte se hace en tu equipo, una vez por cada fondo. Necesita un fondo que no sea animado.
 - **Mucho más ligero mientras suena música**: la letra «Beautiful» del escritorio gastaba unas diez veces más procesador que ahora. Solo se vuelve a dibujar lo que se mueve (la letra, la barra, el marco neón), no la pantalla entera, y se ve igual.
 

@@ -1370,6 +1370,16 @@ impl Screen {
             // screen.
             if primary {
                 battery::plug_notice(&mut ui, scene_inner, now);
+                // A notice goes over it while both show.
+                let plugged = state
+                    .plug
+                    .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN);
+                let lift = if plugged {
+                    tokens.font.normal * 2.9 + 12.0
+                } else {
+                    0.0
+                };
+                crate::modules::notice::draw(&mut ui, scene_inner, lift, now);
             }
             // The app dragged out of the launcher follows the pointer.
             if let Some((app_id, (x, y))) = &ghost
@@ -1409,6 +1419,7 @@ impl Screen {
             || self.desk_ghost.is_some()
             || self.launch_drag.is_some()
             || state.overlay.is_some()
+            || state.notice.is_some()
             || state
                 .plug
                 .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)

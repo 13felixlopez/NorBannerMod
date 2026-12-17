@@ -96,12 +96,14 @@ export interface Config {
     performanceStyle?: "rings" | "tiles" | "caelestia";
   };
   launcher: {
-    enabled: boolean; showOnHover: boolean; dragThreshold: number; maxShown: number;
+    enabled: boolean; showOnHover: boolean; dragThreshold: number;
     /** The screen edge the launcher opens from. */
     side: "left" | "right" | "top" | "bottom";
     actionPrefix: string; hotkey: string; enableCalculator: boolean;
     galleryStyle: "cinematic" | "minimal" | "neon";
     galleryAnimation: boolean;
+    /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
+    shortcuts?: Record<string, string>;
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
@@ -131,6 +133,12 @@ export interface Config {
     hoverEffect?: HoverEffect;
     /** Folders in the theme's colours instead of Windows' yellow. */
     themedFolders?: boolean;
+    /** Themed folders as clear glass over the blurred wallpaper. */
+    glassFolders?: boolean;
+    /** Show the files and shortcuts of the Desktop folder. */
+    icons?: boolean;
+    /** The GIF or video that plays as the wallpaper; empty for none. */
+    liveWallpaper?: string;
     arrange?: "free" | "categories";
     widgets?: DeskWidget[];
     themes?: DeskTheme[];
@@ -158,11 +166,19 @@ export type Palette = Record<string, string>;
 export const loadConfig = () => invoke<Config>("get_config");
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
-export const schemePreview = (theme: Config["theme"]) => invoke<Palette>("scheme_preview", { theme });
+/** `live`: the animated wallpaper, whose colours count while it plays. */
+export const schemePreview = (theme: Config["theme"], live: string) => invoke<Palette>("scheme_preview", { theme, live });
 /** Windows' open dialog for an image; the path, or null when cancelled. */
 export const pickLogo = (filter: string) => invoke<string | null>("pick_logo", { filter });
-/** The same dialog, for a wallpaper. */
-export const pickImage = pickLogo;
+/** A picture, GIF or video for the wallpaper, and whether it moves (the shell
+ * plays those; Windows shows the others). */
+export const pickWallpaper = (filter: string) => invoke<{ path: string; moves: boolean } | null>("pick_wallpaper", { filter });
+export const pickAnimation = (filter: string) => invoke<string | null>("pick_animation", { filter });
+export const pickFolder = () => invoke<string | null>("pick_folder");
+/** The folder `>wallpaper` lists: the chosen one, one that is gone, or the
+ * user's pictures while none is chosen. */
+export interface WallpaperFolder { kind: "chosen" | "missing" | "pictures"; path: string; count: number }
+export const wallpaperFolder = (configured: string) => invoke<WallpaperFolder>("wallpaper_folder", { configured });
 /** Sets an image file from the computer as the wallpaper. */
 export const applyWallpaperFile = async (path: string) => {
   await invoke<void>("apply_wallpaper_file", { path });

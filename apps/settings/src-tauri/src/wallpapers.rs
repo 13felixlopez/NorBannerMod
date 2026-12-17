@@ -47,8 +47,6 @@ static CATALOG: [Wallpaper; 6] = [
     wallpaper!("desktop-05.jpg"),
     wallpaper!("desktop-06.jpg"),
 ];
-/// Image files Windows can show as a wallpaper, for one picked from disk.
-const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "bmp", "gif", "jfif"];
 static APPLYING: AtomicBool = AtomicBool::new(false);
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
@@ -246,7 +244,7 @@ pub async fn apply_wallpaper_file(path: String) -> Result<(), String> {
 /// desktop to it then.
 #[tauri::command]
 pub fn wallpaper_engine_running() -> bool {
-    norbanner_shell::wallpaper::engine_running()
+    norbanner_shell::wallpaper::engine_showing().is_some()
 }
 
 /// Puts Windows' own desktop back (a solid colour): the gallery's "off".
@@ -276,10 +274,7 @@ pub async fn clear_wallpaper() -> Result<(), String> {
 fn is_image_file(path: &Path) -> bool {
     path.is_absolute()
         && path.is_file()
-        && path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        && norbanner_shell::wallpaper::media(path) == Some(norbanner_shell::wallpaper::Media::Image)
 }
 
 #[cfg(test)]

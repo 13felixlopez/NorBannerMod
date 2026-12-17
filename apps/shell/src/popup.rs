@@ -22,18 +22,17 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
-                GetCapture, ReleaseCapture, SetCapture, SetFocus, VK_DOWN, VK_ESCAPE, VK_LEFT,
-                VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
+                GetCapture, ReleaseCapture, SetCapture, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN,
+                VK_RIGHT, VK_SPACE, VK_UP,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetForegroundWindow, IDC_ARROW, LWA_ALPHA, LoadCursorW, MSG,
                 MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW,
-                SW_SHOWNOACTIVATE, SetForegroundWindow, SetLayeredWindowAttributes, ShowWindow,
-                TranslateMessage, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-                WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
-                WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_POPUP,
+                SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, ShowWindow, TranslateMessage,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT,
+                WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED,
+                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -176,15 +175,14 @@ pub fn run(
         pending: None,
     };
     menu.open(items, POINT { x, y }, None)?;
-    // The first level takes the keyboard; the mouse goes to it wherever it
-    // is, so a click elsewhere closes the menu.
-    // SAFETY: Our own windows.
-    unsafe {
-        let root = menu.levels[0].hwnd;
-        let _ = SetForegroundWindow(root);
-        let _ = SetFocus(Some(root));
-        SetCapture(root);
-    }
+    // The first level takes the keyboard (borrowing the front app's input,
+    // as Windows may refuse a plain request and the menu would close at
+    // once); the mouse goes to it wherever it is, so a click elsewhere
+    // closes the menu.
+    let root = menu.levels[0].hwnd;
+    crate::app::take_focus(root);
+    // SAFETY: Our own window.
+    unsafe { SetCapture(root) };
     let result = menu.pump(owner, fill);
     // SAFETY: Releases the capture taken above.
     unsafe {
