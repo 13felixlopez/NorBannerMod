@@ -78,6 +78,21 @@ fn preview() -> Result<()> {
         state.shelf.items.push(path);
     }
     state.shelf.items.push(r"C:\Windows\notepad.exe".into());
+    // The bar's apps: pinned, open, in front, and with several windows.
+    let app = |id: &str, windows: &[isize]| crate::state::DesktopApp {
+        app_id: id.into(),
+        windows: windows.to_vec(),
+    };
+    let pins = config.bar.pins.clone().unwrap_or_default();
+    let counts: [&[isize]; 6] = [&[], &[0], &[1, 2], &[3], &[4, 5, 6], &[7; 12]];
+    state.desktop_apps = vec![
+        pins.iter()
+            .zip(counts.iter().cycle())
+            .map(|(id, windows)| app(id, windows))
+            .chain([app(r"C:\Windows\notepad.exe", &[20, 21])])
+            .collect(),
+        vec![app(r"C:\Windows\regedit.exe", &[30, 31])],
+    ];
     for dark in [true, false] {
         config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
         config.theme.liquid_glass = true;
@@ -105,6 +120,8 @@ fn preview() -> Result<()> {
             "own-commands",
             "own-gallery",
             "own-beside",
+            "own-numbers",
+            "own-centre",
         ] {
             // `NORBANNER_PREVIEW_ONLY=own` draws only some.
             if std::env::var("NORBANNER_PREVIEW_ONLY").is_ok_and(|only| !view.contains(&only)) {
@@ -173,13 +190,14 @@ fn preview() -> Result<()> {
                     norbanner_config::Side::Bottom
                 };
             }
+            state.app_numbers = view == "own-numbers";
             let now = Instant::now();
             match own.unwrap_or(view) {
                 "dashboard" => screen.dashboard.set(true, 0.0, now),
                 "launcher" | "commands" | "gallery" | "beside" => {
                     screen.launcher.set(true, 0.0, now)
                 }
-                "session" => screen.session.set(true, 0.0, now),
+                "session" | "centre" => screen.session.set(true, 0.0, now),
                 _ => {}
             }
             let tokens = Tokens::for_scale(&config, 1.0);

@@ -54,8 +54,16 @@ pub enum Event {
     Timer(usize),
     /// The Windows key was tapped on its own.
     SuperTap,
-    /// Win+digit: switch to this workspace (0-based).
+    /// Ctrl+Win+digit: switch to this workspace (0-based).
     Workspace(usize),
+    /// Win+digit: the bar's app with that place (0-based); with Shift,
+    /// another window of it.
+    AppKey {
+        index: usize,
+        new: bool,
+    },
+    /// The Windows key went down or up.
+    WinKey(bool),
     /// Win+Space: the next keyboard language (+1), or the previous (−1).
     LanguageKey(i32),
     /// A volume key the shell took from Windows: +1, −1, or 0 for mute.

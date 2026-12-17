@@ -847,6 +847,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
         ui.p.rect_gradient(accent, 1.5, a, b);
     }
 
+    let mut number = 0;
     for (i, tile, app) in tiles {
         let here = i == current;
         let is_front = front.is_some_and(|hwnd| app.windows.contains(&hwnd));
@@ -862,16 +863,20 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
                 windows: app.windows.clone(),
             }
         };
-        ui.button(tile, side * 0.24, pal.on_surface, action);
-        let icon = tile.inset(side * 0.12);
-        // Apps on other workspaces are dimmed.
-        // Pinned apps that are not open are dimmed too.
-        let opacity = if app.windows.is_empty() {
-            0.55
-        } else if is_front || here {
-            1.0
-        } else {
-            0.5
+        let open = !app.windows.is_empty();
+        // An open app stands on a tile of its own; a pinned one does not.
+        if open && !is_front && here {
+            ui.p.rect(tile, side * 0.24, pal.on_surface.with_alpha(0.07));
+        }
+        let hovered = ui.button(tile, side * 0.24, pal.on_surface, action);
+        let icon = tile.inset(side * if hovered { 0.06 } else { 0.1 });
+        // Pinned apps that are not open are dimmed a little, and those on
+        // other workspaces more.
+        let opacity = match (open, here) {
+            _ if hovered => 1.0,
+            (true, true) => 1.0,
+            (false, _) => 0.65,
+            (true, false) => 0.5,
         };
         if let Some(image) = ui.state.icons.get(&app.app_id) {
             ui.p.faded(opacity, |p| {
@@ -881,22 +886,79 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             let (tx, ty) = tile.center();
             ui.p.circle(tx, ty, side / 6.0, pal.outline);
         }
-        // Several windows: a short bar beside the icon, longer with more.
-        let n = app.windows.len();
-        if n > 1 {
-            let w = (4.0 + 4.0 * (n.min(4) as f32 - 1.0)).min(side * 0.6);
-            let marker = match along {
-                Along::Vertical => {
-                    Rect::new(tile.center().0 - w / 2.0, tile.bottom() - 3.0, w, 2.5)
-                }
-                Along::Horizontal => {
-                    Rect::new(tile.right() - 3.0, tile.center().1 - w / 2.0, 2.5, w)
-                }
+        // Open, not in front: a dot where the one in front has its line.
+        if open && !is_front {
+            let dot = match along {
+                Along::Vertical => Rect::new(rect.x + 1.5, tile.center().1 - 2.5, 3.0, 5.0),
+                Along::Horizontal => Rect::new(tile.center().0 - 2.5, rect.y + 1.5, 5.0, 3.0),
             };
-            ui.p.rect(marker, 1.25, if is_front { b } else { pal.outline });
+            ui.p.rect(dot, 1.5, pal.on_surface_variant.with_alpha(opacity * 0.8));
+        }
+        // How many windows it has, unless the numbers of the keys show.
+        if app.windows.len() > 1 && !ui.state.app_numbers {
+            let text = count_label(app.windows.len());
+            ui.p.faded(if here { 1.0 } else { 0.6 }, |p| {
+                corner_badge(
+                    p,
+                    tile,
+                    Corner::Bottom,
+                    &text,
+                    (pal.primary, pal.on_primary),
+                );
+            });
+        }
+        // The Windows key is held: the number that opens it.
+        if here {
+            number += 1;
+            if ui.state.app_numbers && number <= 9 {
+                let ink = (pal.inverse_surface, pal.inverse_on_surface);
+                corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
+            }
         }
     }
     folders(ui, state, &folder_tiles, side, a);
+}
+
+/// What the badge of an app with `windows` windows says.
+fn count_label(windows: usize) -> String {
+    if windows > 9 {
+        "9+".into()
+    } else {
+        windows.to_string()
+    }
+}
+
+/// Which of a tile's right corners a badge sits on.
+#[derive(Clone, Copy)]
+enum Corner {
+    Top,
+    Bottom,
+}
+
+/// A small pill with a number on a corner of `tile`.
+fn corner_badge(
+    p: &mut crate::render::Painter,
+    tile: Rect,
+    corner: Corner,
+    text: &str,
+    (fill, ink): (Color, Color),
+) {
+    let h = (tile.h * 0.42).max(11.0);
+    let style = TextStyle::new(h * 0.76).weight(700.0).center();
+    let w = (p.measure(text, style).0 + h * 0.5).max(h);
+    let y = match corner {
+        Corner::Top => tile.y - 1.0,
+        Corner::Bottom => tile.bottom() - h + 1.0,
+    };
+    let badge = Rect::new(tile.right() - w + 2.0, y, w, h);
+    // A thin shade all around sets it off whatever icon is under it.
+    p.rect(
+        badge.inset(-1.25),
+        h / 2.0 + 1.25,
+        crate::modules::clocks::black(0.3),
+    );
+    p.rect(badge, h / 2.0, fill);
+    p.text(text, badge, style, ink);
 }
 
 /// The app folders' tiles (up to four of their apps' icons in a square)
@@ -1597,6 +1659,13 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_windows_fit_the_badge() {
+        assert_eq!(count_label(2), "2");
+        assert_eq!(count_label(9), "9");
+        assert_eq!(count_label(23), "9+");
+    }
 
     #[test]
     fn the_axis_follows_the_bar_shape() {

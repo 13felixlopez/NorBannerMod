@@ -140,6 +140,8 @@ const TIMER_KEYBOARD: usize = 41;
 const TIMER_LANGUAGE: usize = 42;
 /// Is the panel of Windows that came to the front its Start menu?
 const TIMER_START: usize = 43;
+/// The Windows key held for a moment: the bar's apps show their numbers.
+const TIMER_NUMBERS: usize = 44;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -447,7 +449,17 @@ pub(crate) fn take_focus(hwnd: HWND) {
             && front_thread != me
             && AttachThreadInput(me, front_thread, true).as_bool();
         let _ = SetForegroundWindow(hwnd);
-        let _ = SetFocus(Some(hwnd));
+        if GetForegroundWindow() != hwnd {
+            // Refused (the bare desktop in front does it): asked again as the
+            // program behind the last input.
+            shell_launcher::claim_input();
+            let _ = SetForegroundWindow(hwnd);
+        }
+        // Refused again, the focus would be lost at once, and what was just
+        // opened would close with it.
+        if GetForegroundWindow() == hwnd {
+            let _ = SetFocus(Some(hwnd));
+        }
         if attached {
             let _ = AttachThreadInput(me, front_thread, false);
         }
@@ -3477,10 +3489,13 @@ impl App {
         let Some(i) = self.pointer_screen() else {
             return;
         };
-        self.close_keyboard_drawers();
+        // It opens where the control centre was: never both, not even while
+        // one closes.
+        let before = self.leave_control_centre(i);
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
         let screen = &mut self.screens[i];
         screen.battery.set(true, scale, now);
+        screen.battery.open_from(before, scale, now);
         screen.set_activatable(true);
         screen.dirty = true;
         let (hwnd, id) = (screen.hwnd, screen.id());
@@ -4327,11 +4342,16 @@ impl App {
                 // opens it too, on the screen under the pointer, closing a
                 // panel it would cover.
                 if self.screens.iter().any(|s| {
-                    s.wifi.wanted || s.bluetooth.wanted || s.battery.wanted || s.launcher.wanted
+                    s.wifi.wanted
+                        || s.bluetooth.wanted
+                        || s.battery.wanted
+                        || s.launcher.wanted
+                        || s.session.wanted
                 }) {
                     self.close_keyboard_drawers();
                 }
                 if let Some(i) = self.pointer_screen() {
+                    self.screens[i].session.close_now();
                     let scale = self.config.appearance.anim();
                     let screen = &mut self.screens[i];
                     if !screen.tray.wanted {
@@ -4848,6 +4868,40 @@ impl App {
         }
     }
 
+    /// Win+1 … Win+9: that app of the bar, counting the current desktop's as
+    /// they show. Opened if it is not; in front already, its next window, or
+    /// put away when it has only one. `new`: another window of it.
+    fn app_key(&mut self, index: usize, new: bool) {
+        let desktop = self.state.desktops.current;
+        let Some(app) = self
+            .state
+            .desktop_apps
+            .get(desktop)
+            .and_then(|apps| apps.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        self.close_keyboard_drawers();
+        // Windows lets only who had the last input bring a window forward,
+        // and the hook kept this key from everybody.
+        shell_launcher::claim_input();
+        if new || app.windows.is_empty() {
+            self.perform(Action::Launch(app.app_id));
+        } else {
+            self.activate_app(desktop, &app.windows);
+        }
+    }
+
+    /// Shows on the bar's apps the number that opens each, or hides them.
+    fn show_app_numbers(&mut self, show: bool) {
+        if self.state.app_numbers != show {
+            self.state.app_numbers = show;
+            hotkeys::set_numbers_shown(show);
+            self.mark_all_dirty();
+        }
+    }
+
     fn activate_app(&mut self, desktop: usize, windows: &[isize]) {
         if windows.is_empty() {
             return;
@@ -4859,8 +4913,14 @@ impl App {
             desktops::go_to(desktop);
             return;
         }
-        let front = tracker::foreground_window();
-        match windows.iter().position(|&w| w == front) {
+        // Just minimized, with nothing else to go to, Windows still calls it
+        // the one in front: it has to come back then, not go away again.
+        let front = Some(tracker::foreground_window()).filter(|&hwnd| {
+            // SAFETY: A read-only query; a window that is gone reads as false.
+            !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(hwnd as *mut _)) }
+                .as_bool()
+        });
+        match windows.iter().position(|&w| Some(w) == front) {
             // In front with one window: minimize, as the taskbar does.
             Some(_) if windows.len() == 1 => shell_launcher::minimize(windows),
             // In front with several: the next one.
@@ -5566,6 +5626,13 @@ impl App {
                 }
                 self.hover(now);
             }
+            Event::Timer(TIMER_NUMBERS) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
+                }
+                self.show_app_numbers(hotkeys::win_held());
+            }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
             Event::Hotkey(hotkeys::HOTKEY_SESSION) => self.toggle_session(),
@@ -5573,6 +5640,20 @@ impl App {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
             Event::Workspace(index) => desktops::go_to(index),
+            Event::AppKey { index, new } => self.app_key(index, new),
+            Event::WinKey(down) => {
+                // SAFETY: One-shot timer on our own window.
+                unsafe {
+                    if down {
+                        SetTimer(Some(self.control), TIMER_NUMBERS, 350, None);
+                    } else {
+                        let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
+                    }
+                }
+                if !down {
+                    self.show_app_numbers(false);
+                }
+            }
             Event::VolumeKey(0) => {
                 self.perform(Action::ToggleMute);
                 self.show_osd();
@@ -6292,6 +6373,10 @@ impl App {
                 }
             }
         }
+        // A release of the Windows key the hook missed (the lock screen).
+        if self.state.app_numbers && !hotkeys::win_held() {
+            self.show_app_numbers(false);
+        }
         self.refresh_keyboard();
         // Hand edits to shell.json apply live.
         let stamp = std::fs::metadata(&self.config_path)
@@ -6521,6 +6606,10 @@ impl App {
                 }
             });
             let free_for = |own: BarSpot| spot.is_none_or(|s| s == own);
+            // The control centre that a click keeps open, or with one of its
+            // sliders held, stays: nothing opens over it.
+            let centre_stays =
+                screen.session.wanted && (screen.session_pinned || screen.drag.is_some());
             // The keyboard languages stay while the pointer is over them (or
             // their indicator), and a moment longer.
             if screen.keyboard.wanted {
@@ -6556,7 +6645,8 @@ impl App {
                     || screen.bluetooth.wanted
                     || screen.battery.wanted
                     || screen.keyboard.wanted
-                    || screen.launcher.wanted;
+                    || screen.launcher.wanted
+                    || centre_stays;
                 let want = (over_button || over_bubble) && !panel_open && !carrying;
                 if want != screen.tray.wanted {
                     screen.tray.set(want, scale, now);
@@ -6597,7 +6687,8 @@ impl App {
             let panel_open = screen.wifi.wanted
                 || screen.bluetooth.wanted
                 || screen.battery.wanted
-                || screen.keyboard.wanted;
+                || screen.keyboard.wanted
+                || centre_stays;
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
             {

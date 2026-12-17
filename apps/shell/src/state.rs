@@ -220,6 +220,8 @@ pub struct SystemState {
     pub desktops: Desktops,
     /// App ids of the windows on each desktop, in `desktops.list` order.
     pub desktop_apps: Vec<Vec<DesktopApp>>,
+    /// The Windows key is held: the bar's apps show their numbers.
+    pub app_numbers: bool,
     pub active: Option<ActiveWindow>,
     pub media: Option<Track>,
     /// Apps running in the background with a tray icon, for the bubble.

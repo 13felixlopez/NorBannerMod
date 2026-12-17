@@ -59,7 +59,7 @@ fn white(a: f32) -> Color {
     Color::rgba(1.0, 1.0, 1.0, a)
 }
 
-fn black(a: f32) -> Color {
+pub fn black(a: f32) -> Color {
     Color::rgba(0.0, 0.0, 0.0, a)
 }
 
