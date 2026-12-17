@@ -2275,4 +2275,49 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Sem letra para esta música",
         ],
     ),
+    (
+        "lyrics_source",
+        [
+            "Lyrics source",
+            "Servidor de la letra",
+            "Source des paroles",
+            "Fonte da letra",
+        ],
+    ),
+    (
+        "lyrics_auto",
+        [
+            "Automatic ({})",
+            "Automática ({})",
+            "Automatique ({})",
+            "Automática ({})",
+        ],
+    ),
+    (
+        "lyrics_by_word",
+        [
+            "{} · word by word",
+            "{} · palabra por palabra",
+            "{} · mot à mot",
+            "{} · palavra por palavra",
+        ],
+    ),
+    (
+        "lyrics_by_line",
+        [
+            "{} · line by line",
+            "{} · línea por línea",
+            "{} · ligne par ligne",
+            "{} · linha por linha",
+        ],
+    ),
+    (
+        "lyrics_again",
+        [
+            "Look it up again",
+            "Buscar otra vez",
+            "Chercher à nouveau",
+            "Procurar de novo",
+        ],
+    ),
 ];

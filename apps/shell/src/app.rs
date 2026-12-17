@@ -385,6 +385,11 @@ pub fn is_known_command(command: &str) -> bool {
     )
 }
 
+/// Ids of the lyrics source menu: automatic, each service after it, and
+/// looking the song up again. Above those of the desktop widgets' menus.
+const LYRICS_MENU: u32 = 900;
+const LYRICS_AGAIN: u32 = 950;
+
 /// What identifies a song for its lyrics; `None` until the player has
 /// reported its length.
 fn song_of(track: &media::Track) -> Option<crate::lyrics::Song> {
@@ -2734,6 +2739,14 @@ impl App {
             .iter()
             .find(|(rect, _)| rect.contains(lx, ly))
             .map(|(_, app)| (app.app_id.clone(), app.windows.clone()));
+        let on_lyrics = screen
+            .hit_at(lx, ly, |k| {
+                matches!(k, HitKind::Scroll(Action::LyricsOffset(_)))
+            })
+            .is_some();
+        if tile.is_none() && on_lyrics {
+            return self.lyrics_menu(i, x, y);
+        }
         let mut from_launcher = false;
         let (app_id, windows) = match tile {
             Some(found) => found,
@@ -2988,6 +3001,90 @@ impl App {
     /// or a desktop widget that needs them.
     fn lyrics_wanted(&self) -> bool {
         self.config.dashboard.lyrics || self.desk_wants_lyrics()
+    }
+
+    /// The menu of where `song`'s lyrics come from: the services that have
+    /// them, and how finely each is timed. `None` until it is looked up.
+    fn lyrics_entries(&self, song: &crate::lyrics::Song) -> Option<Vec<crate::menu::Entry>> {
+        use crate::menu::Entry;
+        let word = crate::strings::word;
+        let fetcher = self.lyrics.as_ref()?;
+        let (versions, auto) = fetcher.versions(song)?;
+        // A chosen service that has nothing now leaves the automatic one.
+        let chosen = fetcher
+            .chosen(song)
+            .filter(|&chosen| versions.iter().any(|v| v.source == chosen));
+        let name = |source: usize| crate::lyrics::SOURCES[source].0;
+        let mut entries = Vec::new();
+        if let Some(auto) = versions.get(auto) {
+            entries.push(Entry::Check(
+                LYRICS_MENU,
+                word("lyrics_auto").replace("{}", name(auto.source)),
+                chosen.is_none(),
+            ));
+            entries.push(Entry::Separator);
+        }
+        entries.extend(versions.iter().map(|version| {
+            let timing = word(if norbanner_core::lyrics::word_timed(&version.lines) {
+                "lyrics_by_word"
+            } else {
+                "lyrics_by_line"
+            });
+            Entry::Check(
+                LYRICS_MENU + 1 + version.source as u32,
+                timing.replace("{}", name(version.source)),
+                chosen == Some(version.source),
+            )
+        }));
+        if !versions.is_empty() {
+            entries.push(Entry::Separator);
+        }
+        entries.push(Entry::Icon(
+            LYRICS_AGAIN,
+            word("lyrics_again").into(),
+            crate::icons::RESTART_ALT,
+        ));
+        Some(entries)
+    }
+
+    /// Does what was picked in the menu of [`Self::lyrics_entries`].
+    fn lyrics_chosen(&mut self, song: &crate::lyrics::Song, id: u32) {
+        let Some(fetcher) = &mut self.lyrics else {
+            return;
+        };
+        if id == LYRICS_AGAIN {
+            fetcher.again(song, Some(Duration::from_secs(song.seconds)));
+        } else {
+            let source = id.checked_sub(LYRICS_MENU + 1).map(|n| n as usize);
+            if fetcher.chosen(song) != source {
+                fetcher.choose(song, source);
+                // It corrected the other version's timing.
+                self.lyrics_offsets.remove(song);
+            }
+        }
+        self.sync_lyrics();
+        self.mark_desks_dirty();
+    }
+
+    /// The right-click menu of the lyrics island.
+    fn lyrics_menu(&mut self, i: usize, x: i32, y: i32) {
+        let Some(song) = self.state.media.as_ref().and_then(song_of) else {
+            return;
+        };
+        let Some(entries) = self.lyrics_entries(&song) else {
+            return;
+        };
+        let screen = &self.screens[i];
+        let chosen = crate::menu::show_entries(
+            self.menu_ctx(),
+            screen.hwnd,
+            screen.rect.left + x,
+            screen.rect.top + y,
+            &entries,
+        );
+        if let Some(id) = chosen {
+            self.lyrics_chosen(&song, id);
+        }
     }
 
     /// Brings the lyrics island up to date with the playing song: looks the

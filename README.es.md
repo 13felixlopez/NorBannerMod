@@ -176,10 +176,10 @@ de red, todas opcionales:
   desactiva en Configuración → General → *Buscar actualizaciones*).
 - Con la isla de letras activada (apagada por defecto; botón de la nota en la
   tarjeta de música del panel), el título, el artista, el álbum y la duración
-  de la canción que suena se envían a [lrclib.net](https://lrclib.net) para
-  buscar su letra sincronizada y, si no tiene una que cuadre con la canción,
-  a [Unison](https://betterlyrics.org) y a la
-  [API de Better Lyrics](https://github.com/better-lyrics/api).
+  de la canción que suena se envían a [lrclib.net](https://lrclib.net), a
+  [Unison](https://betterlyrics.org) y a la
+  [API de Better Lyrics](https://github.com/better-lyrics/api) para buscar su
+  letra sincronizada, palabra por palabra cuando alguno la tiene.
 - El panel del tiempo hace una petición de ubicación por IP a `ipapi.co` y
   pide a Open-Meteo las condiciones y el pronóstico. Solo ocurre mientras el
   panel (que muestra el resumen del tiempo) o el elemento del tiempo de la

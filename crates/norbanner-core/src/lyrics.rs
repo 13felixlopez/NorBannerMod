@@ -22,6 +22,8 @@ pub struct Line {
     pub at: Duration,
     pub text: String,
     pub words: Vec<Word>,
+    /// The word times are the file's own, not estimated.
+    pub timed: bool,
 }
 
 /// Lines in time order. Metadata tags (`[ar:…]`, `[offset:…]`) and lines
@@ -61,6 +63,7 @@ pub fn parse(lrc: &str) -> Vec<Line> {
                 at,
                 text: text.clone(),
                 words: words.clone(),
+                timed: !words.is_empty(),
             });
         }
     }
@@ -343,6 +346,62 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// Whether the word times come from the file for most of the lyrics, rather
+/// than being estimated. Lines of a single word (or written without spaces)
+/// say nothing either way.
+#[must_use]
+pub fn word_timed(lines: &[Line]) -> bool {
+    let several = lines.iter().filter(|line| line.words.len() > 1);
+    let total = several.clone().count();
+    let timed = several.filter(|line| line.timed).count();
+    total >= 3 && timed * 4 >= total * 3
+}
+
+/// Whether two versions of a song's lyrics were timed on the same recording:
+/// the lines they share start at about the same moment. When they share too
+/// few to tell (another alphabet), their first lines have to.
+#[must_use]
+pub fn agree(a: &[Line], b: &[Line]) -> bool {
+    // Services split long lines differently: how they begin is enough.
+    let starts = |lines: &[Line]| -> Vec<(String, Duration)> {
+        lines
+            .iter()
+            .filter(|line| !line.text.is_empty())
+            .map(|line| {
+                let words: Vec<String> = line.text.split_whitespace().take(3).map(bare).collect();
+                (words.join(" "), line.at)
+            })
+            .collect()
+    };
+    let (a, b) = (starts(a), starts(b));
+    let mut apart: Vec<Duration> = a
+        .iter()
+        .filter_map(|(text, at)| {
+            b.iter()
+                .filter(|(other, _)| other == text)
+                .map(|(_, other)| other.abs_diff(*at))
+                .min()
+        })
+        .collect();
+    if apart.len() < 3 {
+        return match (a.first(), b.first()) {
+            (Some((_, a)), Some((_, b))) => a.abs_diff(*b) <= Duration::from_secs(2),
+            _ => false,
+        };
+    }
+    apart.sort_unstable();
+    apart[apart.len() / 2] <= Duration::from_millis(800)
+}
+
+/// Only the letters and digits, in lower case: "Soda Stereo" and
+/// "SodaStereo" are the same name.
+fn bare(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// The line being sung at `position`: the last one that has started.
 #[must_use]
 pub fn index_at(lines: &[Line], position: Duration) -> Option<usize> {
@@ -399,25 +458,7 @@ const TITLE_NOISE: &[&str] = &[
 /// "Artist - " (music video titles).
 #[must_use]
 pub fn clean_title(title: &str, artist: &str) -> String {
-    let mut out = String::with_capacity(title.len());
-    let mut rest = title;
-    while let Some(open) = rest.find(['(', '[']) {
-        let close = if rest[open..].starts_with('(') {
-            ')'
-        } else {
-            ']'
-        };
-        let Some(len) = rest[open..].find(close) else {
-            break;
-        };
-        let inside = rest[open + 1..open + len].to_lowercase();
-        out.push_str(&rest[..open]);
-        if !TITLE_NOISE.iter().any(|noise| inside.contains(noise)) {
-            out.push_str(&rest[open..=open + len]);
-        }
-        rest = &rest[open + len + 1..];
-    }
-    out.push_str(rest);
+    let mut out = clean_brackets(title);
     // "Title - Remastered 2011", "Title - Live" stay; only remasters go.
     if let Some((head, tail)) = out.rsplit_once(" - ")
         && tail.to_lowercase().contains("remaster")
@@ -440,6 +481,30 @@ pub fn clean_title(title: &str, artist: &str) -> String {
     }
 }
 
+/// The title without the bracketed additions of [`TITLE_NOISE`].
+fn clean_brackets(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some(open) = rest.find(['(', '[']) {
+        let close = if rest[open..].starts_with('(') {
+            ')'
+        } else {
+            ']'
+        };
+        let Some(len) = rest[open..].find(close) else {
+            break;
+        };
+        let inside = rest[open + 1..open + len].to_lowercase();
+        out.push_str(&rest[..open]);
+        if !TITLE_NOISE.iter().any(|noise| inside.contains(noise)) {
+            out.push_str(&rest[open..=open + len]);
+        }
+        rest = &rest[open + len + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The first artist of a credit ("A, B & C", "A feat. B", "A x B") and
 /// without YouTube's " - Topic" or "VEVO".
 #[must_use]
@@ -459,6 +524,94 @@ pub fn main_artist(artist: &str) -> String {
         .filter(|&cut| name.is_char_boundary(cut))
         .unwrap_or(name.len());
     name[..cut].trim().to_string()
+}
+
+/// What a video's title adds after the song's name, outside brackets.
+const TITLE_TAILS: &[&str] = &[
+    "official music video",
+    "official lyric video",
+    "official video",
+    "official audio",
+    "video oficial",
+    "audio oficial",
+    "lyric video",
+    "con letra",
+    "letra",
+    "lyrics",
+];
+
+/// "Song - Live" names a version, not an artist called Song.
+const VERSIONS: &[&str] = &[
+    "live",
+    "en vivo",
+    "en directo",
+    "remix",
+    "mix",
+    "version",
+    "versión",
+    "edit",
+    "remaster",
+    "acoustic",
+    "acústic",
+    "acustic",
+    "instrumental",
+    "demo",
+    "session",
+    "from ",
+];
+
+/// A song's possible names as `(title, artist)`, likeliest first. Music apps
+/// say both, but a video on YouTube says "Artist - Title" and, as its
+/// artist, the channel: "ArtistVEVO", or anybody's. `has_album`: the player
+/// named an album, so it is a music app and its title is only a title.
+#[must_use]
+pub fn names(title: &str, artist: &str, has_album: bool) -> Vec<(String, String)> {
+    let given = (title.trim().to_string(), artist.trim().to_string());
+    let mut found = Vec::new();
+    let mut video = clean_brackets(title).replace(['–', '—'], "-");
+    // "Artist - Title | Official Video", "Artist - Title Letra".
+    loop {
+        let end = video.trim_end_matches(|c: char| c.is_whitespace() || "|-•".contains(c));
+        let lower = end.to_lowercase();
+        let cut = TITLE_TAILS
+            .iter()
+            .find_map(|tail| lower.strip_suffix(tail))
+            // A song can be called "Lyrics"; lower-casing can change lengths.
+            .filter(|head| head.ends_with([' ', '|']) && !head.trim().is_empty())
+            .map(str::len)
+            .filter(|&cut| end.is_char_boundary(cut));
+        let next = end[..cut.unwrap_or(end.len())].to_string();
+        let done = next == video;
+        video = next;
+        if done {
+            break;
+        }
+    }
+    if let Some((head, tail)) = video.split_once(" - ") {
+        let (head, tail) = (main_artist(head), tail.trim());
+        let (who, channel) = (bare(&head), bare(&main_artist(artist)));
+        // "Queen" on "Queen Official", "Soda Stereo" on "SodaStereoVEVO".
+        let same = !who.is_empty() && channel.starts_with(&who);
+        let lower = tail.to_lowercase();
+        let version = VERSIONS.iter().any(|word| lower.contains(word));
+        let named = !who.is_empty() && !tail.is_empty();
+        if named && same {
+            found.push((tail.to_string(), head));
+            found.push(given);
+        } else if named && !has_album && !version {
+            found.push(given);
+            found.push((tail.to_string(), head));
+        } else {
+            found.push(given);
+        }
+    } else {
+        let shorter = (video.trim().to_string(), given.1.clone());
+        found.push(given);
+        if !has_album && shorter.0 != clean_title(title, artist) && !shorter.0.is_empty() {
+            found.push(shorter);
+        }
+    }
+    found
 }
 
 /// A version of a song's lyrics a service offers.
@@ -707,6 +860,50 @@ mod tests {
         assert_eq!(main_artist("Some Band - Topic"), "Some Band");
         assert_eq!(main_artist("SomeBandVEVO"), "SomeBand");
         assert_eq!(main_artist("Ñandú"), "Ñandú");
+    }
+
+    #[test]
+    fn names_a_video_by_its_title() {
+        let first = |title: &str, artist: &str| names(title, artist, false)[0].clone();
+        let pair = |title: &str, artist: &str| (title.to_string(), artist.to_string());
+        // The band's own channel, whatever it adds to the name.
+        for (title, channel) in [
+            ("Some Band - Night Drive (Official Video)", "SomeBandVEVO"),
+            ("Some Band – Night Drive", "Some Band Official"),
+            (
+                "Some Band, Guest - Night Drive | Official Video",
+                "Some Band",
+            ),
+        ] {
+            assert_eq!(first(title, channel), pair("Night Drive", "Some Band"));
+        }
+        // Anybody's channel: as given first, then by the title.
+        assert_eq!(
+            names("Some Band - Night Drive Letra", "Lyrics 4 You", false),
+            [
+                pair("Some Band - Night Drive Letra", "Lyrics 4 You"),
+                pair("Night Drive", "Some Band")
+            ]
+        );
+        // A music app's title is a title, and a version is not a song.
+        assert_eq!(names("Night - Drive", "Some Band", true).len(), 1);
+        assert_eq!(names("Night Drive - Live", "Some Band", false).len(), 1);
+        assert_eq!(names("Lyrics", "Some Band", false).len(), 1);
+        assert_eq!(names("", "", false).len(), 1);
+    }
+
+    #[test]
+    fn tells_real_word_times_from_estimates() {
+        let plain = "[00:10.00]one two\n[00:12.00]three four\n[00:14.00]five six";
+        assert!(!word_timed(&parse(plain)));
+        let tagged = "[00:10.00]<00:10.00>one <00:10.50>two\n\
+            [00:12.00]<00:12.00>three <00:12.50>four\n[00:14.00]<00:14.00>five <00:14.50>six";
+        assert!(word_timed(&parse(tagged)));
+        assert!(agree(&parse(plain), &parse(tagged)));
+        // The same words, timed on a recording with a longer intro.
+        let later = "[00:15.00]one two\n[00:17.00]three four\n[00:19.00]five six";
+        assert!(!agree(&parse(plain), &parse(later)));
+        assert!(!agree(&parse(plain), &[]));
     }
 
     #[test]

@@ -361,7 +361,7 @@ section!(
         /// Refresh interval of the resource meters, in milliseconds.
         resource_update_interval: u32 = 1000,
         /// A small island at the top shows the playing song's synced lyrics.
-        /// Off by default: it looks the song up on lrclib.net, then on
+        /// Off by default: it looks the song up on lrclib.net and on
         /// Better Lyrics (Unison and its API).
         lyrics: bool = false,
         /// How the lyrics move: `sweep` (colour fills word by word), `word`

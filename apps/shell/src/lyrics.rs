@@ -1,10 +1,11 @@
-//! Synced lyrics for the playing song, looked up on a worker thread: on
-//! lrclib.net first, then, when it has no version that fits the song, on
-//! Unison (Better Lyrics' community lyrics, unison.betterlyrics.org) and on
-//! the Better Lyrics API (api.betterlyrics.org, by boidushya). Only the
-//! title, the artist, the album and the length are sent, and only while the
-//! user has the lyrics island on. Results (found or not) are kept for the
-//! session, so a song is looked up once.
+//! Synced lyrics for the playing song, looked up off the main thread on
+//! three services at once: lrclib.net, Unison (Better Lyrics' community
+//! lyrics, unison.betterlyrics.org) and the Better Lyrics API
+//! (api.betterlyrics.org, by boidushya). Lyrics timed word by word win over
+//! those timed by lines. Only the title, the artist, the album and the
+//! length are sent, and only while the user has the lyrics island on.
+//! Results (found or not) are kept for the session, so a song is looked up
+//! once.
 
 use std::{
     collections::HashMap,
@@ -13,7 +14,7 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use norbanner_core::lyrics::{self, Line};
@@ -37,6 +38,8 @@ const UNISON: &str = "unison.betterlyrics.org";
 const BETTER_LYRICS: &str = "api.betterlyrics.org";
 /// Unison versions fetched to choose from; each is a request.
 const UNISON_TRIES: usize = 3;
+/// How long the other services may still take once one has the lyrics.
+const PATIENCE: Duration = Duration::from_millis(2500);
 /// lrclib asks clients to name themselves.
 const AGENT: PCWSTR = w!("Norbanner (https://github.com/NobodyNot543/Norbanner)");
 /// Lyric files are small; anything bigger is not one.
@@ -57,15 +60,39 @@ pub struct Song {
     pub seconds: u64,
 }
 
-/// A finished lookup: the lyrics (`None` when the song has none), or `Err`
-/// when the service could not be reached, which is tried again later.
-pub type Found = (Song, Result<Option<Arc<Vec<Line>>>, ()>);
+/// One service's lyrics for a song: which of [`SOURCES`], and its lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Version {
+    pub source: usize,
+    pub lines: Arc<Vec<Line>>,
+}
+
+/// A finished lookup: what each service has for the song (nothing when it
+/// has no synced lyrics), or `Err` when a service could not be reached,
+/// which is tried again later.
+pub type Found = (Song, Result<Vec<Version>, ()>);
+
+/// A song to look up.
+struct Request {
+    song: Song,
+    length: Option<Duration>,
+    /// Wait for every service, however slow: one of them was asked for.
+    patient: bool,
+}
+
+/// A song already looked up.
+struct Known {
+    versions: Vec<Version>,
+    /// Which version [`best`] prefers.
+    auto: usize,
+}
 
 pub struct Fetcher {
-    requests: SyncSender<(Song, Option<Duration>)>,
+    requests: SyncSender<Request>,
     results: Arc<Mutex<Vec<Found>>>,
-    cache: HashMap<Song, Option<Arc<Vec<Line>>>>,
+    cache: HashMap<Song, Known>,
     pending: Option<Song>,
+    chosen: Chosen,
 }
 
 impl Fetcher {
@@ -86,6 +113,7 @@ impl Fetcher {
             results,
             cache: HashMap::new(),
             pending: None,
+            chosen: Chosen::load(),
         })
     }
 
@@ -94,14 +122,48 @@ impl Fetcher {
     /// the song plays, it starts the lookup once the worker is free.
     pub fn get(&mut self, song: &Song, length: Option<Duration>) -> Option<Option<Arc<Vec<Line>>>> {
         if let Some(known) = self.cache.get(song) {
-            return Some(known.clone());
+            let version = known.version(self.chosen.get(song));
+            return Some(version.map(|version| version.lines.clone()));
         }
-        if self.pending.as_ref() != Some(song)
-            && self.requests.try_send((song.clone(), length)).is_ok()
-        {
+        self.look_up(song, length, self.chosen.get(song).is_some());
+        None
+    }
+
+    /// Looks `song` up again, waiting for every service; what is known of it
+    /// stays until the answers come.
+    pub fn again(&mut self, song: &Song, length: Option<Duration>) {
+        self.look_up(song, length, true);
+    }
+
+    fn look_up(&mut self, song: &Song, length: Option<Duration>, patient: bool) {
+        let request = Request {
+            song: song.clone(),
+            length,
+            patient,
+        };
+        if self.pending.as_ref() != Some(song) && self.requests.try_send(request).is_ok() {
             self.pending = Some(song.clone());
         }
-        None
+    }
+
+    /// What each service has for `song`, and which of them is preferred when
+    /// the user has not chosen; `None` while it is not known.
+    pub fn versions(&self, song: &Song) -> Option<(&[Version], usize)> {
+        self.cache
+            .get(song)
+            .map(|known| (known.versions.as_slice(), known.auto))
+    }
+
+    /// The service the user chose for `song`.
+    pub fn chosen(&self, song: &Song) -> Option<usize> {
+        self.chosen.get(song)
+    }
+
+    /// Takes `song`'s lyrics from that service from now on, or from the
+    /// preferred one (`None`).
+    pub fn choose(&mut self, song: &Song, source: Option<usize>) {
+        self.chosen.set(song, source);
+        self.chosen.save();
     }
 
     /// Takes every finished lookup: found or not found go into the cache;
@@ -118,14 +180,25 @@ impl Fetcher {
                 self.pending = None;
             }
             match outcome {
-                Ok(lines) => {
-                    if lines.is_none() {
+                Ok(mut versions) => {
+                    // Looked up again: a service that does not answer this
+                    // time does not take away what it gave before.
+                    if let Some(known) = self.cache.remove(&song) {
+                        for old in known.versions {
+                            if versions.iter().all(|new| new.source != old.source) {
+                                versions.push(old);
+                            }
+                        }
+                        versions.sort_by_key(|version| version.source);
+                    }
+                    if versions.is_empty() {
                         norbanner_shell::log::line(&format!(
                             "lyrics: no synced lyrics for \"{}\" by {}",
                             song.title, song.artist
                         ));
                     }
-                    self.cache.insert(song, lines);
+                    let auto = best(&versions);
+                    self.cache.insert(song, Known { versions, auto });
                 }
                 Err(()) => norbanner_shell::log::line(&format!(
                     "lyrics: lookup failed for \"{}\" by {}; will try again",
@@ -136,16 +209,76 @@ impl Fetcher {
     }
 }
 
-fn run(
-    inbox: &Receiver<(Song, Option<Duration>)>,
-    results: &Mutex<Vec<Found>>,
-    window: isize,
-    message: u32,
-) {
-    while let Ok((song, length)) = inbox.recv() {
-        let outcome = lookup(&song, length).map(|lines| lines.map(Arc::new));
+impl Known {
+    /// The chosen service's version, or the preferred one when nothing was
+    /// chosen or that service has nothing.
+    fn version(&self, chosen: Option<usize>) -> Option<&Version> {
+        self.versions
+            .iter()
+            .find(|version| Some(version.source) == chosen)
+            .or_else(|| self.versions.get(self.auto))
+    }
+}
+
+/// How many songs' choices are kept; the oldest go first.
+const CHOICES: usize = 500;
+
+/// The service the user chose for a song, kept between sessions: `(title,
+/// artist, service)`, the latest last.
+#[derive(Default)]
+struct Chosen(Vec<(String, String, String)>);
+
+impl Chosen {
+    fn path() -> std::path::PathBuf {
+        norbanner_config::data_dir().join("lyrics.json")
+    }
+
+    fn load() -> Self {
+        std::fs::read(Self::path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .map(Self)
+            .unwrap_or_default()
+    }
+
+    fn save(&self) {
+        let path = Self::path();
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let written = serde_json::to_vec(&self.0)
+            .map_err(std::io::Error::other)
+            .and_then(|json| std::fs::write(&path, json));
+        if let Err(error) = written {
+            norbanner_shell::log::line(&format!("lyrics: choice not saved: {error}"));
+        }
+    }
+
+    fn get(&self, song: &Song) -> Option<usize> {
+        let (_, _, service) = self
+            .0
+            .iter()
+            .find(|(title, artist, _)| *title == song.title && *artist == song.artist)?;
+        SOURCES.iter().position(|(name, _)| name == service)
+    }
+
+    fn set(&mut self, song: &Song, source: Option<usize>) {
+        self.0
+            .retain(|(title, artist, _)| *title != song.title || *artist != song.artist);
+        if let Some((name, _)) = source.and_then(|source| SOURCES.get(source)) {
+            let name = (*name).to_string();
+            self.0.push((song.title.clone(), song.artist.clone(), name));
+        }
+        let extra = self.0.len().saturating_sub(CHOICES);
+        self.0.drain(..extra);
+    }
+}
+
+fn run(inbox: &Receiver<Request>, results: &Mutex<Vec<Found>>, window: isize, message: u32) {
+    while let Ok(request) = inbox.recv() {
+        let outcome = lookup(&request.song, request.length, request.patient);
         if let Ok(mut queue) = results.lock() {
-            queue.push((song, outcome));
+            queue.push((request.song, outcome));
         }
         // SAFETY: Posts a notification by value to the shell's own window.
         unsafe {
@@ -154,20 +287,92 @@ fn run(
     }
 }
 
-/// Looks the song up on lrclib, then on Unison and Better Lyrics when lrclib
-/// has nothing that fits it (no synced version, or none as long as the
-/// song). The lookup fails (tried again later) only when a service could
-/// not be reached and none found the lyrics.
-fn lookup(song: &Song, length: Option<Duration>) -> Result<Option<Vec<Line>>, ()> {
+pub type Source = fn(&Song, Option<Duration>) -> Result<Option<Vec<Line>>, ()>;
+
+/// Where lyrics come from, the most trusted first.
+pub const SOURCES: [(&str, Source); 3] = [
+    ("LRCLIB", lrclib),
+    ("Unison", unison),
+    ("Better Lyrics", better_lyrics),
+];
+
+/// Looks the song up under each name it may have until one has lyrics. The
+/// lookup fails (tried again later) only when a service could not be
+/// reached and none found the lyrics.
+fn lookup(song: &Song, length: Option<Duration>, patient: bool) -> Result<Vec<Version>, ()> {
     let mut failed = false;
-    for source in [lrclib, unison, better_lyrics] {
-        match source(song, length) {
-            Ok(Some(lines)) => return Ok(Some(lines)),
-            Ok(None) => {}
+    let has_album = !song.album.trim().is_empty();
+    for (title, artist) in lyrics::names(&song.title, &song.artist, has_album) {
+        let named = Song {
+            title,
+            artist,
+            ..song.clone()
+        };
+        match ask_all(&named, length, patient) {
+            Ok(versions) if versions.is_empty() => {}
+            Ok(versions) => return Ok(versions),
             Err(()) => failed = true,
         }
     }
-    if failed { Err(()) } else { Ok(None) }
+    if failed { Err(()) } else { Ok(Vec::new()) }
+}
+
+/// Asks every service at once, and once one answers with lyrics gives the
+/// others a moment more (all they need, if `patient`): theirs may have word
+/// times.
+fn ask_all(song: &Song, length: Option<Duration>, patient: bool) -> Result<Vec<Version>, ()> {
+    let (answers, inbox) = mpsc::channel();
+    for (i, (_, source)) in SOURCES.into_iter().enumerate() {
+        let (answers, song) = (answers.clone(), song.clone());
+        // Not waited for: one that is too late finds nobody listening. If it
+        // can't start, its sender goes with it and nobody waits for it.
+        let _ = thread::Builder::new()
+            .name("norbanner-lyrics-source".into())
+            .spawn(move || answers.send((i, source(&song, length))));
+    }
+    drop(answers);
+    let mut found = Vec::new();
+    let mut failed = false;
+    let mut until: Option<Instant> = None;
+    loop {
+        let answer = match until {
+            None => inbox.recv().ok(),
+            Some(until) => inbox
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .ok(),
+        };
+        match answer {
+            None => break,
+            Some((i, Ok(Some(lines)))) => {
+                found.push(Version {
+                    source: i,
+                    lines: Arc::new(lines),
+                });
+                if !patient {
+                    until.get_or_insert_with(|| Instant::now() + PATIENCE);
+                }
+            }
+            Some((_, Ok(None))) => {}
+            Some((_, Err(()))) => failed = true,
+        }
+    }
+    if found.is_empty() && failed {
+        return Err(());
+    }
+    found.sort_by_key(|version| version.source);
+    Ok(found)
+}
+
+/// Which version to show when the user has not chosen, of those the services
+/// gave (the most trusted first): the first with real word times, as long as
+/// it fits the same recording as the most trusted one; otherwise that one.
+fn best(versions: &[Version]) -> usize {
+    versions
+        .iter()
+        .position(|version| {
+            lyrics::word_timed(&version.lines) && lyrics::agree(&versions[0].lines, &version.lines)
+        })
+        .unwrap_or(0)
 }
 
 /// Looks the song up on lrclib as lyric services name it (players add "(Official
@@ -518,7 +723,7 @@ mod tests {
                 println!(
                     "{source}: {} lines, {} with word times; first {:?} at {:?}",
                     lines.len(),
-                    lines.iter().filter(|l| !l.words.is_empty()).count(),
+                    lines.iter().filter(|l| l.timed).count(),
                     first.map(|l| &l.text),
                     first.map(|l| l.at)
                 );
@@ -533,6 +738,12 @@ mod tests {
                 0
             }
         }
+    }
+
+    /// The lines of the version a lookup prefers.
+    fn looked_up(song: &Song, length: Option<Duration>) -> Result<Option<Vec<Line>>, ()> {
+        let versions = lookup(song, length, false)?;
+        Ok(versions.get(best(&versions)).map(|v| v.lines.to_vec()))
     }
 
     /// Asks the real services (run with `--ignored --nocapture`).
@@ -553,7 +764,7 @@ mod tests {
             show("lrclib", lrclib(case, length));
             unison_found += show("unison", unison(case, length)).min(1);
             better_found += show("better lyrics", better_lyrics(case, length)).min(1);
-            assert!(show("lookup", lookup(case, length)) > 0);
+            assert!(show("lookup", looked_up(case, length)) > 0);
         }
         assert!(unison_found > 0 && better_found > 0);
     }
@@ -572,14 +783,77 @@ mod tests {
             let case = song(title, artist, "", seconds.parse().unwrap_or(0));
             let length = (case.seconds > 0).then(|| Duration::from_secs(case.seconds));
             println!("== {artist} - {title}");
-            for (name, source) in [
-                ("lrclib", lrclib as fn(&Song, Option<Duration>) -> _),
-                ("unison", unison),
-                ("better lyrics", better_lyrics),
-            ] {
-                show(name, source(&case, length));
+            for (title, artist) in lyrics::names(title, artist, false) {
+                let case = song(&title, &artist, "", case.seconds);
+                for (name, source) in SOURCES {
+                    show(name, source(&case, length));
+                }
             }
+            let start = Instant::now();
+            show("lookup", looked_up(&case, length));
+            println!("took {:?}", start.elapsed());
         }
+    }
+
+    #[test]
+    fn prefers_word_times_that_fit() {
+        let lines = lyrics::parse("[00:10.00]one two\n[00:12.00]three four\n[00:14.00]five six");
+        let words = |second: u32| {
+            lyrics::parse(&format!(
+                "[00:{0}.00]<00:{0}.00>one <00:{0}.50>two\n\
+                 [00:{1}.00]<00:{1}.00>three <00:{1}.50>four\n\
+                 [00:{2}.00]<00:{2}.00>five <00:{2}.50>six",
+                second,
+                second + 2,
+                second + 4
+            ))
+        };
+        let versions = |all: Vec<Vec<Line>>| -> Vec<Version> {
+            all.into_iter()
+                .enumerate()
+                .map(|(source, lines)| Version {
+                    source,
+                    lines: Arc::new(lines),
+                })
+                .collect()
+        };
+        let fitting = versions(vec![lines.clone(), words(10)]);
+        assert_eq!(best(&fitting), 1);
+        // Timed on another recording: the trusted one stays.
+        assert_eq!(best(&versions(vec![lines, words(20)])), 0);
+        assert_eq!(best(&versions(vec![words(20)])), 0);
+        // The user's choice wins; a service without the song does not.
+        let known = Known {
+            auto: best(&fitting),
+            versions: fitting,
+        };
+        let source = |chosen| known.version(chosen).map(|v| v.source);
+        assert_eq!(source(None), Some(1));
+        assert_eq!(source(Some(0)), Some(0));
+        assert_eq!(source(Some(2)), Some(1));
+        let nothing = Known {
+            versions: Vec::new(),
+            auto: 0,
+        };
+        assert_eq!(nothing.version(Some(0)), None);
+    }
+
+    #[test]
+    fn keeps_the_choice_of_each_song() {
+        let mut chosen = Chosen::default();
+        let a = song("A", "Band", "", 100);
+        let b = song("B", "Band", "", 100);
+        chosen.set(&a, Some(1));
+        chosen.set(&b, Some(2));
+        chosen.set(&a, Some(0));
+        assert_eq!((chosen.get(&a), chosen.get(&b)), (Some(0), Some(2)));
+        chosen.set(&a, None);
+        assert_eq!(chosen.get(&a), None);
+        for n in 0..CHOICES {
+            chosen.set(&song(&n.to_string(), "", "", 1), Some(0));
+        }
+        assert_eq!(chosen.0.len(), CHOICES);
+        assert_eq!(chosen.get(&b), None);
     }
 
     #[test]

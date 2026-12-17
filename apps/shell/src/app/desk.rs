@@ -1542,6 +1542,18 @@ impl App {
                 fonts,
             ));
         }
+        // Where the playing song's lyrics come from.
+        let playing = self.state.media.as_ref().and_then(super::song_of);
+        if (widget.kind == "lyrics" || (widget.kind == "music" && widget.shows("lyrics")))
+            && let Some(song) = &playing
+            && let Some(sources) = self.lyrics_entries(song)
+        {
+            entries.push(Entry::SubIcon(
+                word("lyrics_source").into(),
+                crate::icons::CHAT,
+                sources,
+            ));
+        }
         let drip = widget.kind == "music" && widget.style == "drip";
         if drip {
             entries.push(Entry::SubIcon(
@@ -1626,6 +1638,11 @@ impl App {
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
             5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
             6 => self.perform(Action::Desk(Desk::ToggleDate(index))),
+            n if n >= super::LYRICS_MENU => {
+                if let Some(song) = playing {
+                    self.lyrics_chosen(&song, n);
+                }
+            }
             n => {
                 let Some(w) = self.config.desktop.widgets.get_mut(index) else {
                     return;

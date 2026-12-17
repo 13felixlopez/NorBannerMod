@@ -109,7 +109,7 @@
   "dashboardHint": "Sale del borde superior: reloj, calendario, recursos y multimedia.",
   "dashboardSize": "Tamaño",
   "lyricsIsland": "Isla de letras",
-  "lyricsIslandHint": "Muestra arriba la letra sincronizada de la canción que suena, en el escritorio. Busca la canción en lrclib.net y, si no está, en Better Lyrics.",
+  "lyricsIslandHint": "Muestra arriba la letra sincronizada de la canción que suena, en el escritorio. Funciona con cualquier reproductor, como Spotify o YouTube. Busca la canción en lrclib.net y Better Lyrics.",
   "lyricsAnimation": "Animación de la letra",
   "mediaStyle": "Estilo de la música",
   "musicTitle": "Música y letra",

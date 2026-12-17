@@ -193,10 +193,10 @@ network request paths:
   off in Settings → General → *Check for updates*).
 - With the lyrics island on (off by default; the note button in the
   dashboard's media card), the playing song's title, artist, album and
-  length are sent to [lrclib.net](https://lrclib.net) to find its synced
-  lyrics, and, when it has none that fit the song, to Better Lyrics'
+  length are sent to [lrclib.net](https://lrclib.net) and to Better Lyrics'
   [Unison](https://betterlyrics.org) and
-  [Better Lyrics API](https://github.com/better-lyrics/api).
+  [Better Lyrics API](https://github.com/better-lyrics/api) to find its
+  synced lyrics, word by word when one of them has them.
 - The weather panel makes an IP-based location request to `ipapi.co` and
   asks Open-Meteo for the current conditions and forecast. It runs while the
   dashboard (which shows the weather summary) or the bar's weather item (off

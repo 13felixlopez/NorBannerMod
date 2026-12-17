@@ -109,7 +109,7 @@
   "dashboardHint": "Sort du bord haut : horloge, calendrier, ressources et médias.",
   "dashboardSize": "Taille",
   "lyricsIsland": "Îlot des paroles",
-  "lyricsIslandHint": "Affiche en haut les paroles synchronisées du morceau en cours, sur le bureau. Cherche le morceau sur lrclib.net, puis sur Better Lyrics.",
+  "lyricsIslandHint": "Affiche en haut les paroles synchronisées du morceau en cours, sur le bureau. Cherche le morceau sur lrclib.net et Better Lyrics.",
   "lyricsAnimation": "Animation des paroles",
   "mediaStyle": "Style de la musique",
   "musicTitle": "Musique et paroles",
