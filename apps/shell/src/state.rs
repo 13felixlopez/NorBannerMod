@@ -9,7 +9,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use norbanner_shell::{
@@ -190,6 +190,14 @@ impl KeyboardView {
     }
 }
 
+/// The control centre's timer, running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Countdown {
+    pub ends: Instant,
+    /// How long it was asked for, with the minutes added since.
+    pub total: Duration,
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -201,6 +209,9 @@ pub struct SystemState {
     /// The charger was just plugged in (`true`) or out, and when: the
     /// battery's short animation and notice. Only real changes set it.
     pub plug: Option<(bool, Instant)>,
+    pub timer: Option<Countdown>,
+    /// The timer ended: when, and how many minutes it was.
+    pub timer_done: Option<(Instant, u64)>,
     pub weather: WeatherView,
     pub caps_lock: bool,
     pub num_lock: bool,

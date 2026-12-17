@@ -9,13 +9,13 @@
 use std::f32::consts::{PI, TAU};
 use std::time::Instant;
 
-use norbanner_config::{Config, Side, WIDGET_STYLES, Widget};
+use norbanner_config::{Config, Side, Widget};
 use norbanner_core::{calendar, geom::Rect};
 use norbanner_shell::sysinfo::format_bytes;
 use norbanner_theme::{Color, Palette};
 
 use crate::{
-    actions::{Action, Desk},
+    actions::{Action, Desk, DeskList},
     icons,
     media::{Control, Repeat},
     render::paint::TextStyle,
@@ -140,6 +140,11 @@ pub struct DeskView {
     pub caret: bool,
     /// The widget the editor's inspector shows.
     pub focus: Option<usize>,
+    /// How far the inspector is scrolled.
+    pub panel_scroll: f32,
+    /// The inspector's open list, and how far it is scrolled.
+    pub list: Option<DeskList>,
+    pub list_scroll: f32,
 }
 
 /// The key of an arrangement of screens: their logical sizes, main first.
@@ -191,6 +196,7 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         let (mw, mh) = norbanner_config::widget_min_size(&w.kind, &w.style);
         w.width = (w.width * ratio).max(mw).min(tw * 0.9).max(1.0);
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
+        w.date_size *= ratio;
         w.screen = target as u32;
         let bounds = Rect::new(0.0, 0.0, tw, th);
         let want = rect_of(&w, bounds, bounds);
@@ -382,7 +388,14 @@ pub fn draw(
         }
         let r = rect_of(widget, bounds, safe);
         placed.push((i, r));
-        draw_one(ui, widget, i, r, bounds, view, extras.palettes);
+        if view.editing && widget.in_depth() && ui.state.subject.is_some() {
+            // Its piece of the subject is drawn as the wallpaper has it: so
+            // is the rest of its place, not under the editor's shade.
+            ui.p.clip(r);
+            wallpaper(ui, bounds);
+            ui.p.unclip();
+        }
+        let date = draw_one(ui, widget, i, r, bounds, view, extras.palettes);
         if view.editing {
             ui.hits
                 .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
@@ -390,26 +403,30 @@ pub fn draw(
         if view.editing {
             handles(ui, r, view.focus == Some(i));
         }
+        // A clock's date apart from it is the same widget, elsewhere.
+        if let Some(date) = date {
+            placed.push((i, date));
+            if view.editing {
+                handles(ui, date, view.focus == Some(i));
+            }
+        }
     }
     if view.editing {
-        toolbar(ui, bounds, safe, view.screen);
+        let bar = toolbar(ui, bounds, safe, view.screen);
         if let Some(focus) = view.focus
             && let Some(widget) = widgets.get(focus).filter(|w| w.screen == view.screen)
         {
-            inspector(
-                ui,
-                bounds,
-                safe,
-                focus,
-                widget,
-                rect_of(widget, bounds, safe),
-            );
+            let top = safe.y + 8.0;
+            let area = Rect::new(safe.x, top, safe.w, (bar.y - 12.0 - top).max(1.0));
+            let at = rect_of(widget, bounds, safe);
+            super::inspector::draw(ui, bounds, area, focus, widget, at, view);
         }
     }
     placed
 }
 
-/// Draws one widget in `r`, turned in depth if it is.
+/// Draws one widget in `r`, turned in depth if it is. Returns where its
+/// date went when it goes on its own.
 fn draw_one(
     ui: &mut Ui,
     widget: &Widget,
@@ -418,7 +435,7 @@ fn draw_one(
     bounds: Rect,
     view: DeskView,
     palettes: (Palette, Palette, bool),
-) {
+) -> Option<Rect> {
     // Each widget in the palette that reads over what is behind it.
     let palette = palette_for(ui, widget, bounds, r, palettes);
     let mut w_ui = Ui {
@@ -434,9 +451,8 @@ fn draw_one(
         layer: ui.layer,
     };
     // Turned in depth, while editing too: what is seen is what it is.
-    // The depth clock shows part of the wallpaper: it cannot turn.
-    let depth = widget.kind == "clock" && widget.style == "depth";
-    let tilt = if depth {
+    // A clock in depth shows part of the wallpaper: it cannot turn.
+    let tilt = if widget.in_depth() {
         None
     } else {
         w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y)
@@ -444,14 +460,24 @@ fn draw_one(
     // Paper notes are their own card.
     let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
         // The drip card is its own melting shape.
-        || (widget.kind == "music" && widget.style == "drip")
-        || depth;
+        || (widget.kind == "music" && widget.style == "drip");
     if !paper {
         card(&mut w_ui, widget, r, bounds);
     }
     let inner = r.inset(w_ui.t.padding.large);
     match widget.kind.as_str() {
-        "clock" => clock(&mut w_ui, widget, inner, bounds),
+        "clock" => {
+            let covered = if widget.free_date() {
+                let mut dateless = widget.clone();
+                dateless.set_part("date", false);
+                clock(&mut w_ui, &dateless, inner)
+            } else {
+                clock(&mut w_ui, widget, inner)
+            };
+            if widget.in_depth() {
+                crate::modules::clocks::subject_over(&mut w_ui, covered.unwrap_or(r), bounds);
+            }
+        }
         "music" => music(&mut w_ui, widget, r, inner),
         "lyrics" => lyrics(&mut w_ui, widget, r, inner),
         "calendar" => month(&mut w_ui, widget, inner),
@@ -462,6 +488,11 @@ fn draw_one(
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
+    widget.free_date().then(|| {
+        let safe = safe_area(w_ui.config, w_ui.t, bounds);
+        let (ink, _, _) = accent(&w_ui, widget);
+        crate::modules::clocks::draw_free_date(&mut w_ui, widget, r, bounds, safe, ink)
+    })
 }
 
 /// Whether the widget moves all the time while a song plays, within its own
@@ -974,7 +1005,7 @@ fn card(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
 /// Liquid glass: the wallpaper seen through the card slightly magnified,
 /// as through a lens, a little frost, light caught along the top edge and
 /// rim, a shade at the bottom and a shadow under it.
-fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
+pub(super) fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
     if ui.p.lens(r, radius) {
         return;
     }
@@ -1072,13 +1103,18 @@ fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
 
 // ---- clock ---------------------------------------------------------------
 
-fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
+/// Draws a clock. Returns the only part of it the wallpaper's subject may
+/// cover, when that is not all of it.
+fn clock(ui: &mut Ui, widget: &Widget, r: Rect) -> Option<Rect> {
     let c = ui.state.clock;
     let twelve = ui.config.services.use_twelve_hour_clock;
     let (main, _, _) = accent(ui, widget);
     let p = *ui.pal;
-    if crate::modules::clocks::draw(ui, widget, r, main, bounds) {
-        return;
+    if widget.style == "huge" {
+        return Some(crate::modules::clocks::huge(ui, widget, r, main));
+    }
+    if crate::modules::clocks::draw(ui, widget, r, main) {
+        return None;
     }
     match widget.style.as_str() {
         "analog" => {
@@ -1183,6 +1219,7 @@ fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
             }
         }
     }
+    None
 }
 
 fn capitalize(text: &str) -> String {
@@ -4009,12 +4046,6 @@ fn handles(ui: &mut Ui, r: Rect, focused: bool) {
     }
 }
 
-/// Colours the user can give a widget besides the theme's.
-pub const SWATCHES: [&str; 12] = [
-    "#ff6b6b", "#ff9f43", "#feca57", "#1dd1a1", "#48dbfb", "#54a0ff", "#7d5fff", "#ff6bcb",
-    "#ffffff", "#c8d6e5", "#8395a7", "#222f3e",
-];
-
 /// A colour's lightness, 0–1.
 fn luma(c: Color) -> f32 {
     0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
@@ -4077,352 +4108,11 @@ fn palette_for(
     }
 }
 
-/// A rounded chip: filled when chosen; `face` draws its label in that
-/// font. Returns its width.
-#[allow(clippy::too_many_arguments)]
-fn chip(
-    ui: &mut Ui,
-    x: f32,
-    y: f32,
-    label: &str,
-    chosen: bool,
-    action: Action,
-    face: &str,
-    glyph: Option<char>,
-) -> f32 {
-    let p = *ui.pal;
-    let style = TextStyle::new(12.5).weight(600.0).face(face);
-    let (tw, _) = ui.p.measure(label, style);
-    let icon_w = if glyph.is_some() { 20.0 } else { 0.0 };
-    let w = tw + 24.0 + icon_w;
-    let r = Rect::new(x, y, w, 30.0);
-    let (bg, fg) = if chosen {
-        (p.primary, p.on_primary)
-    } else {
-        (p.on_surface.with_alpha(0.08), p.on_surface)
-    };
-    ui.p.rect(r, 15.0, bg);
-    ui.button(r, 15.0, fg, action);
-    if let Some(glyph) = glyph {
-        ui.p.icon(glyph, r.x + 12.0 + 7.0, r.y + 15.0, 16.0, 1.0, fg);
-    }
-    ui.p.text(
-        label,
-        Rect::new(r.x + 12.0 + icon_w, r.y, tw + 2.0, r.h),
-        style,
-        fg,
-    );
-    w
-}
-
-/// Lays chips out in rows from (`x`, `y`) within `width`; returns the y
-/// below them.
-fn chips(
-    ui: &mut Ui,
-    x: f32,
-    y: f32,
-    width: f32,
-    items: Vec<(String, bool, Action, String)>,
-) -> f32 {
-    let style = TextStyle::new(12.5).weight(600.0);
-    let (mut cx, mut cy) = (x, y);
-    for (label, chosen, action, face) in items {
-        let (tw, _) = ui.p.measure(&label, style.face(&face));
-        let w = tw + 24.0;
-        if cx > x && cx + w > x + width {
-            cx = x;
-            cy += 36.0;
-        }
-        chip(ui, cx, cy, &label, chosen, action, &face, None);
-        cx += w + 6.0;
-    }
-    cy + 30.0
-}
-
-fn section(ui: &mut Ui, x: f32, y: f32, label: &str) -> f32 {
-    ui.p.text(
-        &label.to_uppercase(),
-        Rect::new(x, y, 260.0, 18.0),
-        TextStyle::new(10.5).weight(700.0),
-        ui.pal.on_surface_variant,
-    );
-    y + 22.0
-}
-
-/// The kind's name and icon, for the inspector's title.
-fn kind_title(kind: &str) -> (String, char) {
-    let s = text();
-    match kind {
-        "clock" => (s.w_clock.into(), icons::SCHEDULE),
-        "music" => (s.w_music.into(), icons::MUSIC_NOTE),
-        "lyrics" => (crate::strings::word("lyrics").into(), icons::CHAT),
-        "calendar" => (s.w_calendar.into(), icons::APPS),
-        "notes" => (s.w_notes.into(), icons::CONTENT_PASTE),
-        "system" => (s.w_system.into(), icons::MEMORY),
-        "claude" => ("Claude".into(), icons::TERMINAL),
-        "visualizer" => (crate::strings::word("visualizer").into(), icons::GRAPHIC_EQ),
-        _ => (kind.into(), icons::APPS),
-    }
-}
-
-/// The editor's inspector: everything about the chosen widget, on a glass
-/// panel beside it. The widget itself shows every change live, tilt
-/// included.
-fn inspector(ui: &mut Ui, bounds: Rect, safe: Rect, index: usize, widget: &Widget, at: Rect) {
-    use crate::strings::word;
-    let p = *ui.pal;
-    let width = 340.0;
-    let pad = 18.0;
-    let inner_w = width - pad * 2.0;
-    // On the side away from the widget.
-    // Inside the part the bar and frame leave free, whichever edge the bar
-    // is on.
-    let left = at.center().0 > safe.center().0;
-    let x = if left {
-        safe.x + 24.0
-    } else {
-        safe.right() - width - 24.0
-    };
-    let top = safe.y + 24.0;
-    // Drawn twice: once to measure (off screen), once for real.
-    let mut height = 0.0;
-    for pass in 0..2 {
-        let y0 = if pass == 0 { -10_000.0 } else { top };
-        if pass == 1 {
-            let panel = Rect::new(x, top, width, height);
-            ui.p.glow(panel, 26.0, Color::rgba(0.0, 0.0, 0.0, 0.4), 18.0);
-            liquid_glass(ui, panel, 26.0, bounds);
-            ui.p.rect(panel, 26.0, p.surface_container.fade(0.72));
-            // A press on the panel keeps the widget chosen.
-            ui.click(panel, Action::Desk(Desk::Select(Some(index))));
-        }
-        let mut y = y0 + pad;
-        let (title, glyph) = kind_title(&widget.kind);
-        ui.p.icon(glyph, x + pad + 11.0, y + 14.0, 22.0, 1.0, p.primary);
-        ui.p.text(
-            &title,
-            Rect::new(x + pad + 30.0, y, inner_w - 70.0, 28.0),
-            TextStyle::new(17.0).weight(700.0),
-            p.on_surface,
-        );
-        ui.icon_button(
-            Rect::new(x + width - pad - 28.0, y, 28.0, 28.0),
-            icons::CLOSE,
-            18.0,
-            0.0,
-            None,
-            p.on_surface_variant,
-            Action::Desk(Desk::Select(None)),
-        );
-        y += 40.0;
-        // Style.
-        let styles: &[&str] = WIDGET_STYLES
-            .iter()
-            .find(|(k, _)| *k == widget.kind)
-            .map_or(&[], |(_, s)| s);
-        if styles.len() > 1 {
-            y = section(ui, x + pad, y, word("menu_style"));
-            let items = styles
-                .iter()
-                .map(|s| {
-                    (
-                        word(s).to_string(),
-                        widget.style == *s,
-                        Action::Desk(Desk::SetStyle(index, (*s).to_string())),
-                        String::new(),
-                    )
-                })
-                .collect();
-            y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        }
-        // Colour: the theme's three, then the user's own.
-        y = section(ui, x + pad, y, word("menu_color"));
-        let mut cx = x + pad;
-        let dot = 26.0;
-        let roles = [
-            ("primary", p.primary),
-            ("secondary", p.secondary),
-            ("tertiary", p.tertiary),
-        ];
-        let mut entries: Vec<(String, Color)> =
-            roles.iter().map(|(k, c)| ((*k).to_string(), *c)).collect();
-        for hex in SWATCHES {
-            if let Some(rgb) = norbanner_config::parse_hex(hex) {
-                entries.push((hex.to_string(), Color::from_u32(rgb)));
-            }
-        }
-        for (n, (key, colour)) in entries.into_iter().enumerate() {
-            if n == 3 {
-                // A gap between the theme's colours and the others.
-                cx += 8.0;
-            }
-            if cx + dot > x + pad + inner_w {
-                cx = x + pad;
-                y += dot + 8.0;
-            }
-            let r = Rect::new(cx, y, dot, dot);
-            let chosen = widget.color.eq_ignore_ascii_case(&key);
-            if chosen {
-                ui.p.circle(cx + dot / 2.0, y + dot / 2.0, dot / 2.0 + 3.0, p.on_surface);
-            }
-            ui.p.circle(cx + dot / 2.0, y + dot / 2.0, dot / 2.0, colour);
-            ui.p.outline(r, dot / 2.0, 1.0, p.on_surface.with_alpha(0.25));
-            ui.click(r, Action::Desk(Desk::SetColor(index, key)));
-            cx += dot + 7.0;
-        }
-        y += dot + 12.0;
-        // Back to the theme's own colour, whatever was picked.
-        let reset = Rect::new(x + pad, y, inner_w, 32.0);
-        let themed = widget.color == "primary";
-        ui.p.rect(
-            reset,
-            16.0,
-            p.secondary_container
-                .with_alpha(if themed { 0.5 } else { 1.0 }),
-        );
-        ui.button(
-            reset,
-            16.0,
-            p.on_secondary_container,
-            Action::Desk(Desk::SetColor(index, "primary".into())),
-        );
-        ui.p.icon(
-            icons::PALETTE,
-            reset.x + 20.0,
-            reset.y + 16.0,
-            18.0,
-            0.0,
-            p.on_secondary_container,
-        );
-        ui.p.text(
-            word("color_reset"),
-            Rect::new(reset.x + 38.0, reset.y, reset.w - 46.0, reset.h),
-            TextStyle::new(13.0).weight(600.0),
-            p.on_secondary_container,
-        );
-        y += 32.0 + 18.0;
-        // Background.
-        y = section(ui, x + pad, y, word("menu_background"));
-        let items = ["glass", "liquid", "solid", "none"]
-            .iter()
-            .map(|b| {
-                (
-                    word(b).to_string(),
-                    widget.background == *b,
-                    Action::Desk(Desk::SetBackground(index, (*b).to_string())),
-                    String::new(),
-                )
-            })
-            .collect();
-        y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        // Tilt, both ways and together, shown on the widget as chosen.
-        y = section(ui, x + pad, y, word("menu_tilt_x"));
-        let items = [-26, -14, 0, 14, 26]
-            .iter()
-            .map(|d| {
-                (
-                    format!("{d}°"),
-                    (widget.tilt - *d as f32).abs() < 0.5,
-                    Action::Desk(Desk::SetTilt(index, *d)),
-                    String::new(),
-                )
-            })
-            .collect();
-        y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        y = section(ui, x + pad, y, word("menu_tilt_y"));
-        let items = [-22, -12, 0, 12, 22]
-            .iter()
-            .map(|d| {
-                (
-                    format!("{d}°"),
-                    (widget.tilt_y - *d as f32).abs() < 0.5,
-                    Action::Desk(Desk::SetTiltY(index, *d)),
-                    String::new(),
-                )
-            })
-            .collect();
-        y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        // Font, each named in itself.
-        if matches!(widget.kind.as_str(), "clock" | "lyrics") {
-            y = section(ui, x + pad, y, word("menu_font"));
-            let mut items = vec![(
-                "Rubik".to_string(),
-                widget.font.is_empty(),
-                Action::Desk(Desk::SetFont(index, String::new())),
-                String::new(),
-            )];
-            items.extend(crate::render::paint::faces().into_iter().map(|f| {
-                let chosen = widget.font == f;
-                (
-                    f.clone(),
-                    chosen,
-                    Action::Desk(Desk::SetFont(index, f.clone())),
-                    f,
-                )
-            }));
-            y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        }
-        // Parts.
-        let parts: &[(&str, bool)] = norbanner_config::WIDGET_PARTS
-            .iter()
-            .find(|(k, _)| *k == widget.kind)
-            .map_or(&[], |(_, parts)| parts);
-        if !parts.is_empty() {
-            y = section(ui, x + pad, y, word("menu_show"));
-            let items = parts
-                .iter()
-                .map(|(part, _)| {
-                    (
-                        word(part).to_string(),
-                        widget.shows(part),
-                        Action::Desk(Desk::TogglePart(index, (*part).to_string())),
-                        String::new(),
-                    )
-                })
-                .collect();
-            y = chips(ui, x + pad, y, inner_w, items) + 14.0;
-        }
-        // Size and removal.
-        let w = chip(
-            ui,
-            x + pad,
-            y,
-            word("reset_size"),
-            false,
-            Action::Desk(Desk::ResetSize(index)),
-            "",
-            Some(icons::CACHED),
-        );
-        let remove = text().desk_remove;
-        let style = TextStyle::new(12.5).weight(600.0);
-        let (tw, _) = ui.p.measure(remove, style);
-        let rr = Rect::new(x + pad + w + 8.0, y, tw + 44.0, 30.0);
-        ui.p.rect(rr, 15.0, p.error.with_alpha(0.9));
-        ui.button(rr, 15.0, p.on_error, Action::Desk(Desk::Remove(index)));
-        ui.p.icon(
-            icons::CLOSE,
-            rr.x + 19.0,
-            rr.y + 15.0,
-            16.0,
-            1.0,
-            p.on_error,
-        );
-        ui.p.text(
-            remove,
-            Rect::new(rr.x + 32.0, rr.y, tw + 4.0, 30.0),
-            style,
-            p.on_error,
-        );
-        y += 30.0 + pad;
-        height = y - y0;
-    }
-}
-
 /// The bar of buttons that adds widgets and ends editing: liquid glass,
 /// each kind with its icon.
 /// The editor's toolbar, at the bottom of the part of the screen the bar
 /// and frame leave free (above a bottom bar, not under it).
-fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
+fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
     let p = *ui.pal;
     let s = text();
     let kinds: [(&str, char); 8] = [
@@ -4443,7 +4133,13 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
         .collect();
     widths.push(ui.p.measure(s.desk_done, style).0 + 36.0);
     let gap = 8.0;
-    let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len() as f32 - 1.0) + 20.0;
+    let around = gap * (widths.len() as f32 - 1.0) + 20.0;
+    // On a narrow screen only the icons stay.
+    let named = widths.iter().sum::<f32>() + around <= safe.w - 16.0;
+    if !named {
+        widths[..kinds.len()].fill(chip_h);
+    }
+    let total: f32 = widths.iter().sum::<f32>() + around;
     let bar = Rect::new(
         safe.x + (safe.w - total) / 2.0,
         safe.bottom() - chip_h - 20.0 - 24.0,
@@ -4471,12 +4167,14 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
             1.0,
             p.primary,
         );
-        ui.p.text(
-            name,
-            Rect::new(chip.x + 34.0, chip.y, widths[i] - 40.0, chip_h),
-            style,
-            p.on_surface,
-        );
+        if named {
+            ui.p.text(
+                name,
+                Rect::new(chip.x + 34.0, chip.y, widths[i] - 40.0, chip_h),
+                style,
+                p.on_surface,
+            );
+        }
         x += widths[i] + gap;
     }
     let done = Rect::new(x, bar.y + 10.0, widths[kinds.len()], chip_h);
@@ -4489,6 +4187,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) {
         Action::Desk(Desk::Edit(false)),
     );
     ui.p.text(s.desk_done, done, style.center(), p.on_primary);
+    bar
 }
 
 /// Whether `r` comes closer than a small gap to any of `others`: widgets

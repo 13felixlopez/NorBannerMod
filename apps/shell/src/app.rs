@@ -963,6 +963,11 @@ pub struct App {
     desk_note: Option<usize>,
     /// The widget the editor's inspector shows.
     desk_focus: Option<usize>,
+    /// The inspector: how far it is scrolled, its open list and how far
+    /// that is.
+    desk_panel_scroll: f32,
+    desk_list: Option<crate::actions::DeskList>,
+    desk_list_scroll: f32,
     /// The other mode's palette (light when the theme is dark, and the
     /// reverse), for widgets whose text sits right on the wallpaper.
     theme_other: Theme,
@@ -1193,6 +1198,9 @@ impl App {
             fence_scroll: std::collections::BTreeMap::new(),
             desk_note: None,
             desk_focus: None,
+            desk_panel_scroll: 0.0,
+            desk_list: None,
+            desk_list_scroll: 0.0,
             theme_other: Theme::default(),
             desk_items: Vec::new(),
             desk_items_stamp: Vec::new(),
@@ -1377,6 +1385,7 @@ impl App {
     }
 
     fn start_workers(&mut self) {
+        crate::pace::watch();
         let control = self.control.0 as isize;
         let notify = move || {
             // SAFETY: Posting to a possibly destroyed window is harmless.
@@ -3153,7 +3162,7 @@ impl App {
             screen.mixer.set(false, scale, now);
             screen.session.set(true, scale, now);
             screen.session_pinned = true;
-            self.session.focused = 0;
+            self.session.focused = None;
         }
         screen.set_activatable(true);
         screen.dirty = true;
@@ -3216,12 +3225,13 @@ impl App {
         let Some(i) = self.pointer_screen() else {
             return;
         };
-        self.close_keyboard_drawers();
+        let before = self.leave_control_centre(i);
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
         self.state.wifi.problem = None;
         self.state.wifi.asks_password = false;
         let screen = &mut self.screens[i];
         screen.wifi.set(true, scale, now);
+        screen.wifi.open_from(before, scale, now);
         screen.set_activatable(true);
         screen.dirty = true;
         let (hwnd, id) = (screen.hwnd, screen.id());
@@ -3481,10 +3491,11 @@ impl App {
         let Some(i) = self.pointer_screen() else {
             return;
         };
-        self.close_keyboard_drawers();
+        let before = self.leave_control_centre(i);
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
         let screen = &mut self.screens[i];
         screen.bluetooth.set(true, scale, now);
+        screen.bluetooth.open_from(before, scale, now);
         screen.set_activatable(true);
         screen.dirty = true;
         let (hwnd, id) = (screen.hwnd, screen.id());
@@ -3674,6 +3685,51 @@ impl App {
         }
     }
 
+    /// What the control centre shows of the Wi-Fi, looked at as it opens
+    /// unless it is recent.
+    fn control_centre_opened(&mut self) {
+        if !self.state.wifi.scanning
+            && self.state.wifi.joining.is_none()
+            && self
+                .wifi_scanned
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(30))
+        {
+            self.wifi_work(|| None);
+        }
+    }
+
+    /// Closes every panel, for another to open on screen `index`. One asked
+    /// for from the control centre comes out of the same place: it takes
+    /// over at once and goes on from where that was, which is returned.
+    fn leave_control_centre(&mut self, index: usize) -> f32 {
+        let now = Instant::now();
+        let before = self.screens[index].session.progress(now).clamp(0.0, 1.0);
+        self.close_keyboard_drawers();
+        self.screens[index].session.close_now();
+        before
+    }
+
+    /// The timer, once a second: what is left of it, or its end.
+    fn timer_tick(&mut self, now: Instant) {
+        if let Some(timer) = self.state.timer {
+            if now >= timer.ends {
+                self.state.timer = None;
+                self.state.timer_done = Some((now, timer.total.as_secs().div_ceil(60)));
+                norbanner_shell::sound::alarm();
+                self.mark_all_dirty();
+            }
+            for screen in &mut self.screens {
+                screen.dirty |= screen.session.wanted;
+            }
+        }
+        if let Some((at, _)) = self.state.timer_done
+            && now.duration_since(at) > Duration::from_secs(60)
+        {
+            self.state.timer_done = None;
+            self.mark_all_dirty();
+        }
+    }
+
     fn toggle_session(&mut self) {
         if !self.config.session.enabled {
             return;
@@ -3687,6 +3743,7 @@ impl App {
             self.close_keyboard_drawers();
         } else if let Some(i) = self.pointer_screen() {
             self.open_keyboard_drawer(i, false);
+            self.control_centre_opened();
         }
     }
 
@@ -3896,7 +3953,8 @@ impl App {
     }
 
     fn show_osd(&mut self) {
-        if !self.config.osd.enabled {
+        // The control centre has the same sliders.
+        if !self.config.osd.enabled || self.screens.iter().any(|s| s.session.wanted) {
             return;
         }
         let Some(i) = self.pointer_screen() else {
@@ -4109,6 +4167,32 @@ impl App {
                 if let Err(error) = shell_session::run_with_window(action, self.control) {
                     norbanner_shell::log::line(&format!("session action failed: {error}"));
                 }
+            }
+            Action::TimerStart(minutes) => {
+                let total = Duration::from_secs(u64::from(minutes) * 60);
+                self.state.timer = Some(crate::state::Countdown {
+                    ends: Instant::now() + total,
+                    total,
+                });
+                self.state.timer_done = None;
+                self.mark_all_dirty();
+            }
+            Action::TimerAdd(minutes) => {
+                if let Some(timer) = &mut self.state.timer {
+                    let more = Duration::from_secs(u64::from(minutes) * 60);
+                    timer.ends += more;
+                    timer.total += more;
+                }
+                self.mark_all_dirty();
+            }
+            Action::TimerStop => {
+                self.state.timer = None;
+                self.mark_all_dirty();
+            }
+            Action::TimerDismiss => {
+                self.state.timer_done = None;
+                norbanner_shell::sound::stop();
+                self.mark_all_dirty();
             }
             Action::ActivateApp { desktop, windows } => self.activate_app(desktop, &windows),
             Action::StepDesktop(delta) => desktops::step(delta),
@@ -4819,7 +4903,10 @@ impl App {
                 self.mark_mixer_dirty();
             }
         }
-        if let Some(i) = self.pointer_screen() {
+        // A slider of another panel leaves the edge's alone.
+        if let Some(i) = self.pointer_screen()
+            && self.screens[i].osd.wanted
+        {
             let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
             self.screens[i].osd_state.until = Some(Instant::now() + delay);
         }
@@ -5288,13 +5375,15 @@ impl App {
                     // The frame and the bar follow the music at a calmer
                     // rate than the pointer poll: each redraw covers whole
                     // screens, and 30 a second kept a core busy.
-                    let every = Duration::from_millis(match self.config.appearance.performance() {
+                    let every = crate::pace::frame(match self.config.appearance.performance() {
                         norbanner_config::Performance::Max => 125,
                         norbanner_config::Performance::Balanced => 66,
                         norbanner_config::Performance::Visual => 33,
                     });
+                    let every = Duration::from_millis(every.into());
+                    let centre = self.screens.iter().any(|s| s.session.wanted);
                     let due = dashboard_music || now.duration_since(self.music_tick) >= every;
-                    if due && (neon || bar_music || dashboard_music) {
+                    if due && (neon || bar_music || dashboard_music || centre) {
                         self.music_tick = now;
                         for screen in &mut self.screens {
                             let music_page = screen.dashboard.wanted
@@ -5302,7 +5391,8 @@ impl App {
                                     screen.dash_state.page,
                                     crate::modules::dashboard::Page::Dashboard
                                 );
-                            screen.dirty |= !screen.is_fullscreen && music_page;
+                            screen.dirty |=
+                                !screen.is_fullscreen && (music_page || screen.session.wanted);
                             screen.tick |= !screen.is_fullscreen && (neon || bar_music);
                         }
                     }
@@ -5328,7 +5418,8 @@ impl App {
                 // work.
                 if self.state.wifi.scanning || self.state.wifi.joining.is_some() {
                     for screen in &mut self.screens {
-                        screen.dirty |= screen.wifi.wanted;
+                        screen.dirty |= screen.wifi.wanted
+                            || (screen.session.wanted && self.state.wifi.joining.is_some());
                     }
                 }
                 if self.state.bt_panel.searching || self.state.bt_panel.busy.is_some() {
@@ -5589,11 +5680,14 @@ impl App {
         } else if session_open {
             match vk {
                 VK_ESCAPE => self.close_keyboard_drawers(),
-                VK_UP => self.session.move_focus(-1),
-                VK_DOWN | VK_TAB => self.session.move_focus(if shift { -1 } else { 1 }),
+                VK_UP | VK_LEFT => self.session.move_focus(-1),
+                VK_DOWN | VK_RIGHT | VK_TAB => self.session.move_focus(if shift { -1 } else { 1 }),
                 VK_RETURN => {
-                    let (action, _) = crate::modules::session::BUTTONS[self.session.focused];
-                    self.perform(Action::Session(action));
+                    // Nothing chosen with the arrows: Enter does nothing.
+                    if let Some(at) = self.session.focused {
+                        let (action, _) = crate::modules::session::BUTTONS[at];
+                        self.perform(Action::Session(action));
+                    }
                 }
                 _ => return,
             }
@@ -5998,6 +6092,7 @@ impl App {
         let shown = self.config.appearance.neon()
             || (self.bar_music() && self.config.appearance.glass())
             || dashboard_music
+            || self.screens.iter().any(|s| s.session.wanted)
             || self
                 .config
                 .desktop
@@ -6020,6 +6115,7 @@ impl App {
 
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
+        self.timer_tick(Instant::now());
         // Media progress changes at one-second precision in the dashboard.
         // Invalidate only that page on its visible tick; the renderer does
         // not need an animation frame for every playing track.
@@ -6214,6 +6310,7 @@ impl App {
         let rounding = config.border.rounding;
         let mut wanted_previews: Option<Vec<isize>> = None;
         let mut wanted_tray = false;
+        let mut wanted_session = false;
         let mut wanted_dwell = false;
         let mut wanted_keyboard = false;
         // While something is carried over the bar only the folders open, to
@@ -6326,7 +6423,7 @@ impl App {
                     screen.osd_dwell = None;
                 }
                 let timed = screen.osd_state.until.is_some_and(|until| now < until);
-                let dragging = screen.drag.is_some();
+                let dragging = screen.drag.is_some() && screen.osd.wanted;
                 let want = hovered || timed || dragging;
                 if want != screen.osd.wanted {
                     screen.osd.set(want, scale, now);
@@ -6430,8 +6527,11 @@ impl App {
                     || screen.mixer.wanted
                     || screen.keyboard.wanted
                     || screen.launcher.wanted;
-                let want = !busy && (over_button || over_bubble);
+                // Held by one of its sliders, wherever the pointer goes.
+                let held = screen.session.wanted && screen.drag.is_some();
+                let want = !busy && (over_button || over_bubble || held);
                 if want != screen.session.wanted {
+                    wanted_session |= want;
                     screen.session.set(want, scale, now);
                     screen.dirty = true;
                 }
@@ -6576,6 +6676,10 @@ impl App {
         }
         if wanted_tray {
             self.request_tray();
+        }
+        if wanted_session {
+            self.session.focused = None;
+            self.control_centre_opened();
         }
     }
 

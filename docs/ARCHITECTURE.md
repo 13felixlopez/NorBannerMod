@@ -80,7 +80,7 @@ liquid.
 | Dashboard Media and Performance tabs | — | Phase 2 |
 | Weather tab (dashboard) and bar item: conditions, details, hourly strip, 7-day forecast, auto location | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
 | `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants) | `modules/launcher.rs` (Start menu apps via `shell:AppsFolder`) | ✅ |
-| `modules/session` | `modules/session.rs` + `norbanner_shell::session` | ✅ |
+| `modules/session` (control centre) | `modules/session.rs` + `norbanner_shell::session` | ✅ |
 | `modules/osd` (volume, brightness) | `modules/osd.rs` (brightness via DDC/CI on external monitors) | ✅ |
 | `services/Colours` (Material You from the wallpaper) | `norbanner-theme` + `norbanner_shell::wallpaper` | ✅ |
 | IPC (`caelestia shell …`) | `norbanner shell …` over `WM_COPYDATA` | ✅ |

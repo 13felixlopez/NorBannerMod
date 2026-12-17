@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -310,16 +310,18 @@ section!(
             ("weather", false),
             ("clock", true),
             ("statusIcons", true),
-            ("power", false),
+            // The user's picture: the control centre comes out of it.
+            ("power", true),
         ]),
         status_icons: Vec<Entry> = entries(&[
-            ("lockStatus", true),
+            // Only the battery: the rest is in the control centre.
+            ("lockStatus", false),
             ("audio", false),
             ("microphone", false),
             // Only shows with two or more keyboard layouts installed.
             ("kbLayout", true),
-            ("network", true),
-            ("bluetooth", true),
+            ("network", false),
+            ("bluetooth", false),
             ("battery", true),
         ]),
         workspaces: Workspaces = Workspaces::default(),
@@ -416,7 +418,8 @@ section!(
 );
 
 section!(
-    /// Lock, sign out, shut down, hibernate and restart on the right edge.
+    /// The control centre beside the user's picture: Wi-Fi, music, sliders,
+    /// tiles, the timer and the session buttons.
     Session {
         enabled: bool = true,
         drag_threshold: f32 = 30.0,
@@ -481,6 +484,16 @@ section!(
         /// How fast a `drip` music widget drips and fills the desktop:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
+        /// A clock behind what stands out in the wallpaper.
+        depth: bool = false,
+        /// A clock's date apart from it, to be moved on its own.
+        date_free: bool = false,
+        /// Where that date is (top-left corner, as a fraction of the
+        /// screen); below 0, under the clock.
+        date_x: f32 = -1.0,
+        date_y: f32 = -1.0,
+        /// The size of its letters, in logical pixels.
+        date_size: f32 = 22.0,
     }
 );
 
@@ -563,7 +576,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
         "clock",
         &[
             "digital", "analog", "stacked", "flip", "neon", "words", "rings", "dots", "orbit",
-            "gradient", "lcd", "outline", "depth",
+            "gradient", "lcd", "outline", "huge",
         ],
     ),
     (
@@ -613,6 +626,18 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
 ];
 
 impl Widget {
+    /// Whether it goes behind the wallpaper's subject.
+    #[must_use]
+    pub fn in_depth(&self) -> bool {
+        self.depth && self.kind == "clock"
+    }
+
+    /// Whether its date goes on its own.
+    #[must_use]
+    pub fn free_date(&self) -> bool {
+        self.date_free && self.kind == "clock" && self.shows("date")
+    }
+
     /// Whether it shows `part` (its own choice, or the kind's default).
     #[must_use]
     pub fn shows(&self, part: &str) -> bool {
@@ -708,7 +733,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "gradient") => (380.0, 190.0),
         ("clock", "lcd") => (340.0, 150.0),
         ("clock", "outline") => (380.0, 190.0),
-        ("clock", "depth") => (680.0, 300.0),
+        ("clock", "huge") => (680.0, 300.0),
         ("clock", _) => (340.0, 160.0),
         ("music", "wave") => (420.0, 180.0),
         ("music", "vinyl") => (480.0, 200.0),
@@ -967,6 +992,42 @@ impl Config {
             .map(|(id, keys)| (id.trim().to_lowercase(), keys.trim().to_lowercase()))
             .filter(|(id, keys)| !id.is_empty() && !keys.is_empty())
             .collect();
+        // Version 4: the control centre, beside the user's picture, took over
+        // what the status icons did: only the battery stays in the bar (and
+        // the keyboard's language, which is more than an icon).
+        if self.version < 4 && self.session.enabled {
+            for entry in &mut self.bar.status_icons {
+                if !matches!(entry.id.as_str(), "battery" | "kbLayout") {
+                    entry.enabled = false;
+                }
+            }
+            match self.bar.entries.iter_mut().find(|e| e.id == "power") {
+                Some(entry) => entry.enabled = true,
+                None => self.bar.entries.push(Entry {
+                    id: "power".to_string(),
+                    enabled: true,
+                }),
+            }
+        }
+        // 0.1.96 had depth as a style of its own, always without a card and
+        // white unless given a colour.
+        let desktop = &mut self.desktop;
+        for w in desktop
+            .widgets
+            .iter_mut()
+            .chain(desktop.layouts.values_mut().flatten())
+            .chain(desktop.themes.iter_mut().flat_map(|t| &mut t.widgets))
+        {
+            w.date_size = w.date_size.clamp(10.0, 160.0);
+            if w.kind == "clock" && w.style == "depth" {
+                w.style = "huge".into();
+                w.depth = true;
+                w.background = "none".into();
+                if parse_hex(&w.color).is_none() {
+                    w.color = "#ffffff".into();
+                }
+            }
+        }
         self.dashboard.scale = self.dashboard.scale.clamp(0.7, 1.5);
         if !matches!(
             self.dashboard.lyrics_animation.as_str(),
@@ -1199,6 +1260,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_depth_style_becomes_the_switch() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"desktop":{"widgets":[{"kind":"clock","style":"depth","width":500}],
+                "layouts":{"1x1":[{"kind":"clock","style":"depth"}]}}}"#,
+        )?;
+        let config = config.sanitized();
+        for w in [
+            &config.desktop.widgets[0],
+            &config.desktop.layouts["1x1"][0],
+        ] {
+            assert!(w.in_depth());
+            assert_eq!((w.style.as_str(), w.background.as_str()), ("huge", "none"));
+        }
+        assert_eq!(config.desktop.widgets[0].width, 500.0);
+        Ok(())
+    }
+
+    #[test]
     fn every_style_is_designed_at_least_at_its_minimum() {
         for (kind, styles) in WIDGET_STYLES {
             for style in *styles {
@@ -1346,6 +1425,41 @@ mod tests {
         assert_eq!(config.version, CURRENT_VERSION);
         // Turned off by the user since: it stays off.
         assert!(!off(CURRENT_VERSION).keyboard_switcher());
+    }
+
+    #[test]
+    fn the_control_centre_takes_the_status_icons_once() {
+        let saved = |version, session: bool| {
+            let mut config = Config {
+                version,
+                ..Config::default()
+            };
+            config.session.enabled = session;
+            for entry in &mut config.bar.status_icons {
+                entry.enabled = true;
+            }
+            for entry in &mut config.bar.entries {
+                entry.enabled = entry.id != "power";
+            }
+            config.sanitized()
+        };
+        let on = |config: &Config| {
+            let icons = config.bar.status_icons.iter().filter(|e| e.enabled);
+            icons.map(|e| e.id.clone()).collect::<Vec<_>>()
+        };
+        let power = |config: &Config| {
+            let mut entries = config.bar.entries.iter();
+            entries.any(|e| e.id == "power" && e.enabled)
+        };
+        let config = saved(3, true);
+        assert_eq!(on(&config), ["kbLayout", "battery"]);
+        assert!(power(&config));
+        // Brought back by the user since: they stay. And without the control
+        // centre they are the only way to the Wi-Fi.
+        assert_eq!(on(&saved(CURRENT_VERSION, true)).len(), 7);
+        let without = saved(3, false);
+        assert_eq!(on(&without).len(), 7);
+        assert!(!power(&without));
     }
 
     #[test]

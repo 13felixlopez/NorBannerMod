@@ -37,6 +37,7 @@ mod media;
 mod menu;
 mod modules;
 mod notes;
+mod pace;
 mod picker;
 mod popup;
 mod previews;

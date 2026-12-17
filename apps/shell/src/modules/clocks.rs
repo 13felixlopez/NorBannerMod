@@ -1,6 +1,7 @@
 //! More looks for the desktop clock: flip cards, neon, the time in words,
 //! rings, LED dots, an orbit, a big gradient, a retro LCD and hollow
-//! outlined numbers, or numbers behind the wallpaper's subject. Each draws its date in its own look too.
+//! outlined numbers, or huge ones. Each draws its date in its own look too.
+//! Any of them can have the wallpaper's subject over it.
 
 use std::f32::consts::{PI, TAU};
 
@@ -18,7 +19,7 @@ use crate::{
 const FLIP: f32 = 0.6;
 
 /// Draws `widget` in one of these looks; false when its style is not one.
-pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color, bounds: Rect) -> bool {
+pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) -> bool {
     match widget.style.as_str() {
         "flip" => flip(ui, widget, r, main),
         "neon" => neon(ui, widget, r, main),
@@ -29,7 +30,6 @@ pub fn draw(ui: &mut Ui, widget: &Widget, r: Rect, main: Color, bounds: Rect) ->
         "gradient" => gradient(ui, widget, r, main),
         "lcd" => lcd(ui, widget, r, main),
         "outline" => outline(ui, widget, r, main),
-        "depth" => depth(ui, widget, r, bounds),
         _ => return false,
     }
     true
@@ -781,7 +781,7 @@ pub fn subject_key(number: u32) -> u64 {
 
 /// Big numbers on the wallpaper, behind what stands out in it: whoever is
 /// in the picture covers part of the time, as on a phone's lock screen.
-fn depth(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
+pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
     let c = ui.state.clock;
     let time = time_text(ui, widget, &c);
     let date = date(ui, widget, "dddd, d MMMM");
@@ -796,22 +796,10 @@ fn depth(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let (wide, _) = ui.p.measure(&time, style(100.0));
     let size = ((r.h - date_h) * 0.95).min(r.w * 97.0 / wide.max(1.0));
     let style = style(size);
-    let ink = norbanner_config::parse_hex(&widget.color).map_or(white(1.0), Color::from_u32);
     let height = size * 1.1;
     let top = r.y + (r.h - date_h - height) / 2.0;
-    let at = Rect::new(r.x, top + date_h, r.w, height);
-    ui.p.text_gradient(&time, at, style, ink, ink.with_alpha(0.82));
-    // The subject again, over the numbers: exactly where the wallpaper has
-    // it.
-    let subject = match (&ui.state.subject, &ui.state.wallpaper) {
-        (Some((of, Some(image))), Some((number, _))) if of == number => {
-            Some((*number, image.clone()))
-        }
-        _ => None,
-    };
-    if let Some((number, image)) = subject {
-        ui.p.image_window(subject_key(number), &image, bounds, at, 0.0);
-    }
+    let digits = Rect::new(r.x, top + date_h, r.w, height);
+    ui.p.text_gradient(&time, digits, style, ink, ink.with_alpha(0.82));
     // The date stays in front, where it reads.
     if let Some(date) = date {
         let at = Rect::new(r.x, top, r.w, date_h);
@@ -820,11 +808,117 @@ fn depth(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
         ui.p.text(&date, shade, style, black(0.35));
         ui.p.text(&date, at, style, ink);
     }
+    digits
+}
+
+/// The date of a clock (which is at `r`) on its own: where it goes within
+/// `safe`, and what it says.
+fn free_date(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, safe: Rect) -> (Rect, String) {
+    let text = date(ui, widget, "dddd, d MMMM").unwrap_or_default();
+    let size = widget.date_size;
+    let style = TextStyle::new(size).weight(700.0);
+    let w = (ui.p.measure(&text, style).0 + size).min(safe.w);
+    let h = size * 1.5;
+    let (x, y) = if widget.date_x < 0.0 || widget.date_y < 0.0 {
+        (r.center().0 - w / 2.0, r.bottom() + 4.0)
+    } else {
+        (
+            bounds.x + widget.date_x * bounds.w,
+            bounds.y + widget.date_y * bounds.h,
+        )
+    };
+    let place = Rect::new(
+        x.clamp(safe.x, (safe.right() - w).max(safe.x)),
+        y.clamp(safe.y, (safe.bottom() - h).max(safe.y)),
+        w,
+        h,
+    );
+    (place, text)
+}
+
+/// Draws a clock's date on its own, always in front. Returns where it went.
+pub fn draw_free_date(
+    ui: &mut Ui,
+    widget: &Widget,
+    r: Rect,
+    bounds: Rect,
+    safe: Rect,
+    ink: Color,
+) -> Rect {
+    let (at, text) = free_date(ui, widget, r, bounds, safe);
+    let style = TextStyle::new(widget.date_size).weight(700.0).center();
+    let shade = Rect::new(at.x, at.y + 1.5, at.w, at.h);
+    ui.p.text(&text, shade, style, black(0.35));
+    ui.p.text(&text, at, style, ink);
+    at
+}
+
+/// Why a clock at `r` with its depth on shows none, as a word's key.
+pub fn depth_note(ui: &Ui, r: Rect, bounds: Rect) -> Option<&'static str> {
+    if !crate::ui::still_wallpaper(ui.config, ui.state) {
+        return Some("depth_moving");
+    }
+    let Some((number, _)) = &ui.state.wallpaper else {
+        return Some("depth_missing");
+    };
+    match &ui.state.subject {
+        Some((of, Some(image))) if of == number => {
+            (!subject_under(image, r, bounds)).then_some("depth_apart")
+        }
+        Some((of, None)) if of == number => Some("depth_none"),
+        _ => Some("depth_wait"),
+    }
+}
+
+/// Whether any of the cut out `image`, laid over `bounds`, falls in `r`.
+fn subject_under(image: &norbanner_shell::icons::IconImage, r: Rect, bounds: Rect) -> bool {
+    const LOOKS: usize = 24;
+    let (iw, ih) = (image.width as f32, image.height as f32);
+    let scale = (bounds.w / iw).max(bounds.h / ih);
+    let ox = bounds.x + (bounds.w - iw * scale) / 2.0;
+    let oy = bounds.y + (bounds.h - ih * scale) / 2.0;
+    (0..LOOKS * LOOKS).any(|n| {
+        let along = |n: usize| (n as f32 + 0.5) / LOOKS as f32;
+        let x = (r.x + r.w * along(n % LOOKS) - ox) / scale;
+        let y = (r.y + r.h * along(n / LOOKS) - oy) / scale;
+        if !(0.0..iw).contains(&x) || !(0.0..ih).contains(&y) {
+            return false;
+        }
+        let at = (y as usize * image.width as usize + x as usize) * 4 + 3;
+        image.bgra.get(at).is_some_and(|a| *a > 96)
+    })
+}
+
+/// The wallpaper's subject again over `r`, exactly where the wallpaper (over
+/// `bounds`) has it: what was drawn there ends up behind it.
+pub fn subject_over(ui: &mut Ui, r: Rect, bounds: Rect) {
+    if let (Some((of, Some(image))), Some((number, _))) = (&ui.state.subject, &ui.state.wallpaper)
+        && of == number
+    {
+        ui.p.image_window(subject_key(*number), image, bounds, r, 0.0);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_subject_is_found_where_it_shows() {
+        // On the right half of a picture as wide as the screen's half.
+        let mut image = norbanner_shell::icons::IconImage {
+            width: 10,
+            height: 10,
+            bgra: vec![0; 400],
+        };
+        for row in image.bgra.as_chunks_mut::<40>().0 {
+            row[20..].fill(255);
+        }
+        let bounds = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let under = |x| subject_under(&image, Rect::new(x, 20.0, 60.0, 40.0), bounds);
+        assert!(!under(10.0));
+        assert!(under(120.0));
+    }
 
     /// The phrase the lit letters spell, word by word.
     fn phrase(grid: &[&str; 10], lit: &[(usize, usize, usize)]) -> String {

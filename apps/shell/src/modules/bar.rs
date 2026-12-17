@@ -454,6 +454,30 @@ fn music_length(ui: &Ui, vertical: bool) -> f32 {
     ui.t.bar_inner * 7.6
 }
 
+/// Three little bars dancing to what plays: the sound when it is analysed,
+/// otherwise a gentle dance; still while paused.
+pub fn equalizer(ui: &mut Ui, eq: Rect, main: Color, playing: bool) {
+    const BARS: usize = 3;
+    let sound = ui.state.spectrum;
+    let clock = ui
+        .now
+        .duration_since(*EQ_START.get_or_init(Instant::now))
+        .as_secs_f32();
+    for k in 0..BARS {
+        let v = if !playing {
+            0.2
+        } else if sound.level > 0.01 {
+            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
+        } else {
+            0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
+        };
+        let bw = eq.w / (BARS as f32 * 1.6);
+        let h = eq.h * v;
+        let x = eq.x + k as f32 * bw * 1.6;
+        ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
+    }
+}
+
 /// The song playing: its cover (with a little equalizer while it plays),
 /// title and artist, play/pause, and its progress as a thin line. A click
 /// on it brings the player forward.
@@ -505,7 +529,6 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
     draw_cover(ui, art);
     // The equalizer beside the cover: the sound when it is analysed,
     // otherwise a gentle dance; still while paused.
-    let bars = 3;
     let eq_w = side * 0.32;
     let eq = Rect::new(
         art.right() + side * 0.18,
@@ -513,23 +536,7 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         eq_w,
         side * 0.4,
     );
-    let sound = ui.state.spectrum;
-    let clock = now
-        .duration_since(*EQ_START.get_or_init(Instant::now))
-        .as_secs_f32();
-    for k in 0..bars {
-        let v = if !track.playing {
-            0.2
-        } else if sound.level > 0.01 {
-            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
-        } else {
-            0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
-        };
-        let bw = eq_w / (bars as f32 * 1.6);
-        let h = eq.h * v;
-        let x = eq.x + k as f32 * bw * 1.6;
-        ui.p.rect(Rect::new(x, eq.bottom() - h, bw, h), bw / 2.0, main);
-    }
+    equalizer(ui, eq, main, track.playing);
     // The words, then previous, play/pause and next.
     let small = side * 0.78;
     let next = Rect::new(
@@ -1219,11 +1226,16 @@ fn status_row(t: &crate::tokens::Tokens, status: Status, along: Along) -> f32 {
 
 fn status_height(ui: &Ui, along: Along) -> f32 {
     let t = ui.t;
-    let rows: f32 = statuses(ui).iter().map(|&s| status_row(t, s, along)).sum();
+    let shown = statuses(ui);
+    // With nothing to show, the group takes no place.
+    if shown.is_empty() {
+        return 0.0;
+    }
+    let rows: f32 = shown.iter().map(|&s| status_row(t, s, along)).sum();
     rows.max(t.icon.small) + t.padding.medium * 2.0
 }
 
-fn network_icon(network: Option<Network>) -> char {
+pub fn network_icon(network: Option<Network>) -> char {
     match network {
         Some(Network::Ethernet) => icons::LAN,
         Some(Network::Wifi { bars, .. }) => match bars {
@@ -1535,7 +1547,7 @@ pub fn pulsing_avatar(
 
 /// The power button: the user's picture in a ring that beats, or, without
 /// one, a dark well with the power symbol drawn in. The pointer over it
-/// opens the session bubble beside it; a click keeps it open.
+/// opens the control centre beside it; a click keeps it open.
 pub fn power_button(ui: &mut Ui, rect: Rect) {
     let pal = *ui.pal;
     let (a, b) = accents(ui);

@@ -38,6 +38,24 @@ test("every language has exactly the English keys", () => {
   }
 });
 
+test("the search leads to cards that exist, in the section that has them", () => {
+  const app = readFileSync(path.join(source, "App.tsx"), "utf8");
+  const pages = app.slice(app.indexOf("const pages: Record<Section"));
+  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins)/gm)];
+  const ids = new Map();
+  starts.forEach((start, i) => {
+    const page = pages.slice(start.index, starts[i + 1]?.index);
+    for (const [, id] of page.matchAll(/ id="([\w-]+)"/g)) ids.set(id, start[1]);
+  });
+  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"]]) {
+    const code = readFileSync(path.join(source, `${file}.tsx`), "utf8");
+    for (const [, id] of code.matchAll(/ id="([\w-]+)"/g)) ids.set(id, section);
+  }
+  const entries = [...app.matchAll(/section: "(\w+)"(?: as Section)?, label.*?target: "([\w-]+)"/g)];
+  assert.ok(entries.length > 60);
+  for (const [, section, target] of entries) assert.equal(ids.get(target), section, target);
+});
+
 test("patches merge into nested objects and replace lists", async () => {
   const { merge } = await load("config.ts", tauri);
   const config = { bar: { persistent: true, clock: { showIcon: true, showDate: false }, entries: [{ id: "a", enabled: true }] } };
@@ -141,4 +159,16 @@ test("an animated wallpaper leaves no picture marked in the gallery", async () =
     texts, animated: true, onApplied: () => {}, onAnimated: () => {},
   }));
   assert.doesNotMatch(html, /aria-pressed="true"/);
+});
+
+test("the glass lines the wallpaper up with the window's place on the screen", async () => {
+  const { coverage, channels } = await load("lens.ts");
+  // Same shape as the screen: the window's corner falls where it is.
+  const [sx, sy, x, y] = coverage(480, 270, 1920, 1080, 3840, 2160);
+  assert.deepEqual([x, y].map((v) => v.toFixed(3)), ["0.250", "0.250"]);
+  assert.ok(Math.abs(sx * 1920 - 1) < 1e-9 && Math.abs(sy * 1080 - 1) < 1e-9);
+  // A taller picture is cropped above and below, never at the sides.
+  const [tx, ty, left, top] = coverage(0, 0, 1920, 1080, 1000, 1000);
+  assert.ok(Math.abs(left) < 1e-9 && top > 0.2 && Math.abs(tx - ty) < 1e-9);
+  assert.deepEqual(channels("#ff0080"), [1, 0, 128 / 255]);
 });

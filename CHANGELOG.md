@@ -6,7 +6,7 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [Unreleased]
+## [0.2.0]
 
 ### English
 
@@ -18,9 +18,7 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Glass folders** on the desktop, with the wallpaper blurred behind them. The theme's colour and Windows' own look are still there.
 - **Settings in order**: wallpapers, desktop and shortcuts have their own pages, and no option shows up twice.
 - **Cleaner glass**: no pale line or change of tone where a panel meets the frame, and the frame's own edge no longer shows inside the panels.
-- **Less memory**: GIFs are read as they play, and the gallery only keeps the previews near the ones you see.
-- **Depth clock**: a new style for the desktop's clock, with the time behind whoever is in your wallpaper. The cut-out is made on your computer, once for each wallpaper. It needs a still wallpaper.
-- **Much lighter while music plays**: the Beautiful lyrics on the desktop took about ten times more processor than they do now. Only what moves is drawn again (the lyrics, the bar, the neon frame), not the whole screen, and it looks the same.
+- **Lighter GIFs and gallery**: GIFs are read as they play, and the gallery only keeps the previews near the ones you see.
 
 ### Español
 
@@ -32,7 +30,63 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Carpetas de cristal** en el escritorio, con el fondo desenfocado detrás. Siguen estando las del color del tema y las de Windows.
 - **Ajustes en orden**: los fondos, el escritorio y los atajos tienen su propia página, y ninguna opción sale dos veces.
 - **Cristal más limpio**: sin la línea clara ni el cambio de tono donde un panel toca el marco, y el borde del marco ya no se ve dentro de los paneles.
-- **Menos memoria**: los GIF se leen mientras se reproducen, y la galería solo guarda las vistas previas cercanas a las que ves.
+- **GIF y galería más ligeros**: los GIF se leen mientras se reproducen, y la galería solo guarda las vistas previas cercanas a las que ves.
+
+## [0.1.99]
+
+### English
+
+- **Control centre**: pass over your picture in the bar, or click it, and everything is in one panel: Wi-Fi, the music playing, brightness and volume sliders, screen capture, mute, Bluetooth, settings, a timer, and lock, sleep, restart, shut down and sign out. It fits the bar on any of the four sides and shrinks on short screens, and follows your theme, liquid glass included.
+- **A cleaner bar**: only the battery stays; Wi-Fi and Bluetooth moved to the control centre. You can bring any icon back in Settings → Bar → Status icons.
+- **Timer**: 1 to 60 minutes with one click; it can be given more time, and warns you with a sound and a notice.
+- **Settings in order**: new sections for "Desktop & wallpaper" and "Sound & brightness", the effects together, each option in the section it belongs to, and repeated switches gone.
+
+### Español
+
+- **Centro de control**: pasa el puntero por tu foto en la barra, o haz clic, y lo tienes todo en un panel: Wi-Fi, la música que suena, deslizadores de brillo y volumen, captura, silenciar, Bluetooth, ajustes, un temporizador, y bloquear, suspender, reiniciar, apagar y cerrar sesión. Se adapta a la barra en cualquiera de los cuatro lados, se encoge en pantallas bajas y sigue tu tema, también con cristal líquido.
+- **Barra más limpia**: solo queda la batería; el Wi-Fi y el Bluetooth pasaron al centro de control. Puedes devolver cualquier icono en Configuración → Barra → Iconos de estado.
+- **Temporizador**: de 1 a 60 minutos con un clic; se le puede sumar tiempo, y avisa con un sonido y un aviso en pantalla.
+- **Configuración ordenada**: apartados nuevos de «Escritorio y fondo» y «Sonido y brillo», los efectos juntos, cada opción en el apartado que le toca y sin interruptores repetidos.
+
+## [0.1.98]
+
+### English
+
+- **Depth works on every PC**: finding the figure in your wallpaper no longer depends on a part of Windows that some versions and trimmed-down installations lack. And when depth cannot show, the clock's panel says why: the wallpaper moves, it has no clear figure, or the clock is not over it.
+- **Move the date**: a new switch takes the date out of the clock, so you can drag it anywhere and size it from its corner.
+- **A limit on its own use**: if Norbanner goes past about half of one processor core, or half of the graphics card, its animations take fewer frames until it is back under.
+- **Settings made of liquid glass**: with liquid glass on, the settings window's own panes are that glass too: your wallpaper shows through them and bends along their edges.
+
+### Español
+
+- **La profundidad funciona en cualquier PC**: encontrar la figura de tu fondo ya no depende de una parte de Windows que falta en algunas versiones e instalaciones recortadas. Y si la profundidad no se puede ver, el panel del reloj dice el motivo: el fondo se mueve, no tiene una figura clara o el reloj no está encima.
+- **Mover la fecha**: un interruptor nuevo saca la fecha del reloj, para arrastrarla a donde quieras y cambiar su tamaño desde la esquina.
+- **Tope de consumo**: si Norbanner pasa de cerca de la mitad de un núcleo del procesador, o de la mitad de la tarjeta gráfica, sus animaciones usan menos fotogramas hasta volver a bajar.
+- **Configuración de cristal líquido**: con el cristal líquido activado, los paneles de la ventana de configuración también son de ese cristal: dejan ver tu fondo y lo curvan en los bordes.
+
+## [0.1.97]
+
+### English
+
+- **Depth is now a switch**: any style of the desktop's clock can go behind whoever is in your wallpaper. Right-click the clock, or use its panel while editing the desktop. The big clock that came with depth is now the style "Huge".
+- **A smaller editing panel that fits every screen**: style, font and background are lists, and what does not fit scrolls instead of going under the toolbar. On narrow screens the toolbar shows only its icons.
+- **Colour wheel**: give a widget any colour, with its brightness beside it and the theme's own colours at hand.
+
+### Español
+
+- **La profundidad ahora es un interruptor**: cualquier estilo del reloj del escritorio puede ir detrás de quien aparezca en tu fondo. Haz clic derecho en el reloj, o usa su panel al editar el escritorio. El reloj grande que traía la profundidad es ahora el estilo «Enorme».
+- **Panel de edición más pequeño y que cabe en cualquier pantalla**: el estilo, la fuente y el fondo son listas, y lo que no quepa se desplaza en vez de quedar bajo la barra de botones. En pantallas estrechas esa barra muestra solo los iconos.
+- **Paleta de color circular**: dale a un widget el color que quieras, con el brillo al lado y los colores del tema a mano.
+
+## [0.1.96]
+
+### English
+
+- **Depth clock**: a new style for the desktop's clock, with the time behind whoever is in your wallpaper. The cut-out is made on your computer, once for each wallpaper. It needs a still wallpaper.
+- **Much lighter while music plays**: the Beautiful lyrics on the desktop took about ten times more processor than they do now. Only what moves is drawn again (the lyrics, the bar, the neon frame), not the whole screen, and it looks the same.
+
+### Español
+
 - **Reloj con profundidad**: un estilo nuevo para el reloj del escritorio, con la hora detrás de quien aparezca en tu fondo. El recorte se hace en tu equipo, una vez por cada fondo. Necesita un fondo que no sea animado.
 - **Mucho más ligero mientras suena música**: la letra «Beautiful» del escritorio gastaba unas diez veces más procesador que ahora. Solo se vuelve a dibujar lo que se mueve (la letra, la barra, el marco neón), no la pantalla entera, y se ve igual.
 

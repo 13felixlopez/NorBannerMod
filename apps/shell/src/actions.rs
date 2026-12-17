@@ -49,6 +49,13 @@ pub enum Action {
     /// Opens a web search for this text.
     WebSearch(String),
     Session(session::Action),
+    /// Starts the control centre's timer for this many minutes.
+    TimerStart(u32),
+    /// Gives the running timer more minutes.
+    TimerAdd(u32),
+    TimerStop,
+    /// Puts away the notice that the timer ended.
+    TimerDismiss,
     /// Brings an app's windows forward (switching desktop if needed); if it
     /// is already in front, cycles its windows or minimizes it, as the
     /// taskbar does.
@@ -217,4 +224,22 @@ pub enum Desk {
     TogglePart(usize, String),
     /// Back to the style's designed size.
     ResetSize(usize),
+    /// Puts a clock behind the wallpaper's subject, or back in front.
+    ToggleDepth(usize),
+    /// Takes a clock's date out of it, to be moved, or puts it back.
+    ToggleDate(usize),
+    /// Opens a list of the inspector, scrolled this far.
+    OpenList(DeskList, i32),
+    CloseList,
+    /// Scrolling regions of the inspector, with how far each can go.
+    ScrollPanel(i32),
+    ScrollList(i32),
+}
+
+/// The inspector's lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskList {
+    Style,
+    Font,
+    Background,
 }

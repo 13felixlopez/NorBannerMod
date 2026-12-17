@@ -60,7 +60,6 @@ pub struct Tokens {
     pub dash_progress: f32,
     pub osd_slider_width: f32,
     pub osd_slider_height: f32,
-    pub session_button: f32,
 }
 
 /// How much to shrink the design on a screen Windows scales by `scale`.
@@ -120,7 +119,6 @@ impl Tokens {
             dash_progress: 6.0 * d,
             osd_slider_width: 14.0 * d,
             osd_slider_height: 120.0 * d,
-            session_button: 80.0 * d,
         }
     }
 }

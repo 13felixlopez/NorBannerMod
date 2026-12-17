@@ -24,6 +24,7 @@ pub mod plugins;
 pub mod power;
 pub mod session;
 pub mod shell_link;
+pub mod sound;
 pub mod spectrum;
 pub mod status;
 pub mod subject;

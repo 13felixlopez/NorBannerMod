@@ -10,6 +10,7 @@ pub mod dashboard;
 pub mod drip;
 pub mod folder;
 pub mod gallery;
+pub mod inspector;
 pub mod keyboard;
 pub mod launcher;
 pub mod lyric_fx;
