@@ -724,9 +724,9 @@ pub fn timer_notice(ui: &mut Ui, area: Rect) {
         h,
     );
     ui.p.glow(pill, h / 2.0, pal.tertiary.with_alpha(0.45), 16.0);
-    if !ui.p.lens(pill, h / 2.0) {
-        ui.p.rect(pill, h / 2.0, pal.surface_container_high.fade(0.96));
-    }
+    // It comes over any window: even of glass, its ground hides their text.
+    ui.p.lens(pill, h / 2.0);
+    ui.p.rect(pill, h / 2.0, pal.surface.with_alpha(0.9));
     ui.p.outline(pill, h / 2.0, 1.0, pal.tertiary.with_alpha(0.5));
     let (cx, cy) = (pill.x + h / 2.0, pill.center().1);
     ui.p.circle(cx, cy, h * 0.34, pal.tertiary);
