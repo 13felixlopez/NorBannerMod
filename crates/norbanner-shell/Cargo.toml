@@ -16,8 +16,6 @@ windows-core.workspace = true
 windows-future = "0.3"
 windows-collections = "0.3"
 windows = { workspace = true, features = [
-    "AI_MachineLearning",
-    "Storage_Streams",
     "Foundation",
     "Devices_Enumeration",
     "Devices_Radios",

@@ -1391,6 +1391,7 @@ impl App {
     }
 
     fn start_workers(&mut self) {
+        crate::pace::watch();
         let control = self.control.0 as isize;
         let notify = move || {
             // SAFETY: Posting to a possibly destroyed window is harmless.
@@ -5257,11 +5258,12 @@ impl App {
                     // The frame and the bar follow the music at a calmer
                     // rate than the pointer poll: each redraw covers whole
                     // screens, and 30 a second kept a core busy.
-                    let every = Duration::from_millis(match self.config.appearance.performance() {
+                    let every = crate::pace::frame(match self.config.appearance.performance() {
                         norbanner_config::Performance::Max => 125,
                         norbanner_config::Performance::Balanced => 66,
                         norbanner_config::Performance::Visual => 33,
                     });
+                    let every = Duration::from_millis(every.into());
                     let due = dashboard_music || now.duration_since(self.music_tick) >= every;
                     if due && (neon || bar_music || dashboard_music) {
                         self.music_tick = now;

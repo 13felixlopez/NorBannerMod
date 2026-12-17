@@ -480,6 +480,14 @@ section!(
         drip: String = "normal".into(),
         /// A clock behind what stands out in the wallpaper.
         depth: bool = false,
+        /// A clock's date apart from it, to be moved on its own.
+        date_free: bool = false,
+        /// Where that date is (top-left corner, as a fraction of the
+        /// screen); below 0, under the clock.
+        date_x: f32 = -1.0,
+        date_y: f32 = -1.0,
+        /// The size of its letters, in logical pixels.
+        date_size: f32 = 22.0,
     }
 );
 
@@ -616,6 +624,12 @@ impl Widget {
     #[must_use]
     pub fn in_depth(&self) -> bool {
         self.depth && self.kind == "clock"
+    }
+
+    /// Whether its date goes on its own.
+    #[must_use]
+    pub fn free_date(&self) -> bool {
+        self.date_free && self.kind == "clock" && self.shows("date")
     }
 
     /// Whether it shows `part` (its own choice, or the kind's default).
@@ -969,6 +983,7 @@ impl Config {
             .chain(desktop.layouts.values_mut().flatten())
             .chain(desktop.themes.iter_mut().flat_map(|t| &mut t.widgets))
         {
+            w.date_size = w.date_size.clamp(10.0, 160.0);
             if w.kind == "clock" && w.style == "depth" {
                 w.style = "huge".into();
                 w.depth = true;

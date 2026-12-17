@@ -537,6 +537,8 @@ impl App {
         } else {
             self.config.appearance.frame_ms(smooth)
         };
+        // Fewer frames while the shell uses too much.
+        let every = crate::pace::frame(every);
         if want == self.desk_anim && (!want || every == self.desk_anim_ms) {
             return;
         }
@@ -1181,9 +1183,37 @@ impl App {
                 widget.height =
                     snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
+            Grab::Date => {
+                let x = snap(drag.start.x + dx)
+                    .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
+                let y = snap(drag.start.y + dy)
+                    .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
+                widget.date_x = x / bounds.w;
+                widget.date_y = y / bounds.h;
+            }
+            Grab::DateSize => {
+                // Its corner stays where it is.
+                widget.date_x = drag.start.x / bounds.w;
+                widget.date_y = drag.start.y / bounds.h;
+                widget.date_size = ((drag.start.h + dy) / 1.5).clamp(10.0, 160.0);
+            }
             Grab::Wheel(_) | Grab::Shade(..) => {}
         }
         self.desks[i].dirty = true;
+    }
+
+    /// What a press at `at` takes hold of on a widget, or on its date when
+    /// `r`, the place pressed, is the date's own.
+    fn grab_at(&self, i: usize, widget: usize, r: Rect, at: (f32, f32)) -> Grab {
+        let whole = self.desks[i].placed.iter().find(|(n, _)| *n == widget);
+        let date = whole.is_some_and(|(_, first)| *first != r);
+        let grip = self.desk_editing && widgets::grip(r).contains(at.0, at.1);
+        match (date, grip) {
+            (false, false) => Grab::Move,
+            (false, true) => Grab::Resize,
+            (true, false) => Grab::Date,
+            (true, true) => Grab::DateSize,
+        }
     }
 
     pub(super) fn desk_mouse_down(&mut self, i: usize, x: i32, y: i32, right: bool) {
@@ -1230,9 +1260,10 @@ impl App {
                     .find(|(_, r)| r.contains(lx, ly))
                     .copied()
             {
+                let grab = self.grab_at(i, widget, r, (lx, ly));
                 self.desks[i].drag = Some(Drag {
                     widget,
-                    grab: Grab::Move,
+                    grab,
                     from: (lx, ly),
                     start: r,
                     moved: false,
@@ -1249,9 +1280,10 @@ impl App {
                 .find(|(_, r)| r.contains(lx, ly))
                 .copied()
             {
+                let grab = self.grab_at(i, widget, r, (lx, ly));
                 self.desks[i].drag = Some(Drag {
                     widget,
-                    grab: Grab::Move,
+                    grab,
                     from: (lx, ly),
                     start: r,
                     moved: false,
@@ -1286,11 +1318,7 @@ impl App {
         }
         if let Some((widget, r)) = under {
             self.focus_widget(Some(widget));
-            let grab = if widgets::grip(r).contains(lx, ly) {
-                Grab::Resize
-            } else {
-                Grab::Move
-            };
+            let grab = self.grab_at(i, widget, r, (lx, ly));
             self.desks[i].drag = Some(Drag {
                 widget,
                 grab,
@@ -1325,7 +1353,7 @@ impl App {
         self.desks[i].dirty = true;
         if let Some(drag) = self.desks[i].drag.take() {
             if drag.moved {
-                // (Picking a colour moves nothing.)
+                // (A colour moves nothing, and a date can go anywhere.)
                 if matches!(drag.grab, Grab::Move | Grab::Resize) {
                     self.settle_widget(i, drag);
                 }
@@ -1475,6 +1503,9 @@ impl App {
         }
         if widget.kind == "clock" {
             entries.push(Entry::Check(5, word("depth").into(), widget.depth));
+            if widget.shows("date") {
+                entries.push(Entry::Check(6, word("date_free").into(), widget.date_free));
+            }
         }
         if !parts.is_empty() {
             entries.push(Entry::SubIcon(
@@ -1613,6 +1644,7 @@ impl App {
             3 => self.perform(Action::CleanDrip(widget.screen)),
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
             5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
+            6 => self.perform(Action::Desk(Desk::ToggleDate(index))),
             n => {
                 let Some(w) = self.config.desktop.widgets.get_mut(index) else {
                     return;
@@ -1907,7 +1939,7 @@ impl App {
                 widget.width = drag.start.w;
                 widget.height = drag.start.h;
             }
-            Grab::Wheel(_) | Grab::Shade(..) => {}
+            _ => {}
         }
         self.desks[i].dirty = true;
     }
@@ -1919,7 +1951,7 @@ impl App {
         let colour = match drag.grab {
             Grab::Wheel(value) => wheel_colour(drag.start, x, y, value),
             Grab::Shade(hue, sat) => shade_colour(drag.start, x, hue, sat),
-            Grab::Move | Grab::Resize => return,
+            _ => return,
         };
         if let Some(w) = self.config.desktop.widgets.get_mut(drag.widget)
             && w.color != colour
@@ -1950,6 +1982,12 @@ impl App {
             }
             // Regions, not orders: see `desk_wheel`.
             Desk::CloseList | Desk::ScrollPanel(_) | Desk::ScrollList(_) => {}
+            Desk::ToggleDate(index) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    w.date_free = !w.date_free;
+                    self.save_desktop();
+                }
+            }
             Desk::ToggleDepth(index) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
                     w.depth = !w.depth;

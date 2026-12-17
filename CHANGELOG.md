@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.1.98]
+
+### English
+
+- **Depth works on every PC**: finding the figure in your wallpaper no longer depends on a part of Windows that some versions and trimmed-down installations lack. And when depth cannot show, the clock's panel says why: the wallpaper moves, it has no clear figure, or the clock is not over it.
+- **Move the date**: a new switch takes the date out of the clock, so you can drag it anywhere and size it from its corner.
+- **A limit on its own use**: if Norbanner goes past about half of one processor core, or half of the graphics card, its animations take fewer frames until it is back under.
+
+### Español
+
+- **La profundidad funciona en cualquier PC**: encontrar la figura de tu fondo ya no depende de una parte de Windows que falta en algunas versiones e instalaciones recortadas. Y si la profundidad no se puede ver, el panel del reloj dice el motivo: el fondo se mueve, no tiene una figura clara o el reloj no está encima.
+- **Mover la fecha**: un interruptor nuevo saca la fecha del reloj, para arrastrarla a donde quieras y cambiar su tamaño desde la esquina.
+- **Tope de consumo**: si Norbanner pasa de cerca de la mitad de un núcleo del procesador, o de la mitad de la tarjeta gráfica, sus animaciones usan menos fotogramas hasta volver a bajar.
+
 ## [0.1.97]
 
 ### English

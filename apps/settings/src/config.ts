@@ -21,7 +21,7 @@ export type DesktopIconSize = typeof DESKTOP_ICON_SIZES[number];
 export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
-  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; depth?: boolean; drip?: string; note?: number;
+  text: string; parts: string[]; font: string; tilt: number; tiltY?: number; depth?: boolean; dateFree?: boolean; dateX?: number; dateY?: number; dateSize?: number; drip?: string; note?: number;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {

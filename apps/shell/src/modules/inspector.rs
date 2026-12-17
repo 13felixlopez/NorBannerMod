@@ -114,9 +114,13 @@ pub fn draw(
         area.right() - WIDTH - 16.0
     };
     let head = PAD + 28.0 + 8.0;
+    let note = widget
+        .in_depth()
+        .then(|| crate::modules::clocks::depth_note(ui, at, bounds))
+        .flatten();
     // Once off screen, to know its height; nothing of it can be pressed.
     let before = ui.hits.len();
-    let content = rows(ui, x + PAD, -10_000.0, index, widget, view).0 + 10_000.0;
+    let content = rows(ui, x + PAD, -10_000.0, index, widget, view, note).0 + 10_000.0;
     ui.hits.truncate(before);
 
     let height = (head + content + PAD).min(area.h);
@@ -137,7 +141,7 @@ pub fn draw(
     }
     let first = ui.hits.len();
     ui.p.clip(window);
-    let (_, open) = rows(ui, x + PAD, window.y - scroll, index, widget, view);
+    let (_, open) = rows(ui, x + PAD, window.y - scroll, index, widget, view, note);
     ui.p.unclip();
     let cut = ui.hits.split_off(first);
     ui.hits
@@ -226,6 +230,7 @@ fn rows(
     index: usize,
     widget: &Widget,
     view: DeskView,
+    note: Option<&str>,
 ) -> (f32, Option<Rect>) {
     let mut open = None;
     let mut select_row = |ui: &mut Ui, y: f32, label: &str, list: DeskList| {
@@ -248,6 +253,20 @@ fn rows(
         let action = Action::Desk(Desk::ToggleDepth(index));
         switch(ui, x, y, word("depth"), widget.depth, action);
         y += STEP;
+        if let Some(note) = note {
+            ui.p.text(
+                word(note),
+                Rect::new(x, y - 5.0, INNER, 32.0),
+                TextStyle::new(11.5).weight(500.0).wrap(),
+                ui.pal.primary,
+            );
+            y += 32.0;
+        }
+        if widget.shows("date") {
+            let action = Action::Desk(Desk::ToggleDate(index));
+            switch(ui, x, y, word("date_free"), widget.date_free, action);
+            y += STEP;
+        }
     }
     y = colour(ui, x, y + 3.0, index, widget) + 10.0;
     // A clock behind the wallpaper's subject stays flat, as the wallpaper.

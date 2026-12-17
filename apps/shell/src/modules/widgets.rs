@@ -196,6 +196,7 @@ pub fn fit_layout(widgets: &[Widget], from: &[(f32, f32)], to: &[(f32, f32)]) ->
         let (mw, mh) = norbanner_config::widget_min_size(&w.kind, &w.style);
         w.width = (w.width * ratio).max(mw).min(tw * 0.9).max(1.0);
         w.height = (w.height * ratio).max(mh).min(th * 0.9).max(1.0);
+        w.date_size *= ratio;
         w.screen = target as u32;
         let bounds = Rect::new(0.0, 0.0, tw, th);
         let want = rect_of(&w, bounds, bounds);
@@ -393,13 +394,20 @@ pub fn draw(
             wallpaper(ui, bounds);
             ui.p.unclip();
         }
-        draw_one(ui, widget, i, r, bounds, view, extras.palettes);
+        let date = draw_one(ui, widget, i, r, bounds, view, extras.palettes);
         if view.editing {
             ui.hits
                 .retain(|h| !matches!(&h.kind, crate::ui::HitKind::Click(Action::OpenPlayer)));
         }
         if view.editing {
             handles(ui, r, view.focus == Some(i));
+        }
+        // A clock's date apart from it is the same widget, elsewhere.
+        if let Some(date) = date {
+            placed.push((i, date));
+            if view.editing {
+                handles(ui, date, view.focus == Some(i));
+            }
         }
     }
     if view.editing {
@@ -416,7 +424,8 @@ pub fn draw(
     placed
 }
 
-/// Draws one widget in `r`, turned in depth if it is.
+/// Draws one widget in `r`, turned in depth if it is. Returns where its
+/// date went when it goes on its own.
 fn draw_one(
     ui: &mut Ui,
     widget: &Widget,
@@ -425,7 +434,7 @@ fn draw_one(
     bounds: Rect,
     view: DeskView,
     palettes: (Palette, Palette, bool),
-) {
+) -> Option<Rect> {
     // Each widget in the palette that reads over what is behind it.
     let palette = palette_for(ui, widget, bounds, r, palettes);
     let mut w_ui = Ui {
@@ -457,7 +466,13 @@ fn draw_one(
     let inner = r.inset(w_ui.t.padding.large);
     match widget.kind.as_str() {
         "clock" => {
-            let covered = clock(&mut w_ui, widget, inner);
+            let covered = if widget.free_date() {
+                let mut dateless = widget.clone();
+                dateless.set_part("date", false);
+                clock(&mut w_ui, &dateless, inner)
+            } else {
+                clock(&mut w_ui, widget, inner)
+            };
             if widget.in_depth() {
                 crate::modules::clocks::subject_over(&mut w_ui, covered.unwrap_or(r), bounds);
             }
@@ -472,6 +487,11 @@ fn draw_one(
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
+    widget.free_date().then(|| {
+        let safe = safe_area(w_ui.config, w_ui.t, bounds);
+        let (ink, _, _) = accent(&w_ui, widget);
+        crate::modules::clocks::draw_free_date(&mut w_ui, widget, r, bounds, safe, ink)
+    })
 }
 
 /// Whether the widget moves all the time while a song plays, within its own

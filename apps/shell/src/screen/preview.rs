@@ -213,7 +213,19 @@ fn depth_clock() -> Result<()> {
     };
     let behind = norbanner_config::Widget {
         depth: true,
+        date_free: true,
+        date_x: 0.1,
+        date_y: 0.6,
+        date_size: 34.0,
         ..outline.clone()
+    };
+    let apart = norbanner_config::Widget {
+        x: 0.01,
+        width: 300.0,
+        height: 150.0,
+        date_x: -1.0,
+        date_size: 22.0,
+        ..behind.clone()
     };
     let editor = widgets::DeskView {
         editing: true,
@@ -234,6 +246,7 @@ fn depth_clock() -> Result<()> {
         ("edit-panel", &outline, editor, (1366, 768)),
         ("edit-list", &clock, list, (1366, 768)),
         ("edit-depth", &behind, editor, (1366, 768)),
+        ("edit-apart", &apart, editor, (1366, 768)),
         ("edit-small", &outline, small, (900, 560)),
     ] {
         let rect = RECT {

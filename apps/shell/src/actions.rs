@@ -208,6 +208,8 @@ pub enum Desk {
     ResetSize(usize),
     /// Puts a clock behind the wallpaper's subject, or back in front.
     ToggleDepth(usize),
+    /// Takes a clock's date out of it, to be moved, or puts it back.
+    ToggleDate(usize),
     /// Opens a list of the inspector, scrolled this far.
     OpenList(DeskList, i32),
     CloseList,

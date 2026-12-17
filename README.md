@@ -217,7 +217,7 @@ Colour science: [material-colors](https://crates.io/crates/material-colors)
 (MIT/Apache 2.0).
 
 Depth clock: [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache 2.0),
-run by Windows' own machine learning engine.
+run on the computer itself.
 
 ## License
 
