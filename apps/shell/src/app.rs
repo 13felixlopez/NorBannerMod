@@ -125,6 +125,10 @@ const TIMER_WAVE: usize = 7;
 pub(crate) const TIMER_DESK_ANIM: usize = 8;
 /// Makes the user's picture in the bar beat like a heart.
 const TIMER_AVATAR: usize = 9;
+/// Milliseconds between its frames while it beats.
+const AVATAR_EVERY: u32 = 40;
+/// How long nothing must have been open before memory is given back.
+const REST_AFTER: Duration = Duration::from_secs(12);
 /// A look at the pointer, a moment after a burst of mouse movement.
 const TIMER_POINTER: usize = 10;
 /// The pointer may have rested long enough on an edge shared with another
@@ -207,7 +211,7 @@ enum Work {
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
     /// The subject of the wallpaper with that number, if it has one.
-    Subject(u32, Option<norbanner_shell::icons::IconImage>),
+    Subject(u32, Option<norbanner_shell::subject::Subject>),
     /// Claude Code's tokens, for the Claude widget.
     Claude(norbanner_shell::claude_usage::Usage),
     /// A picture of a file on the dashboard's shelf.
@@ -1047,6 +1051,11 @@ pub struct App {
     /// Whether the pointer poll and the avatar's beat run now.
     poll_running: bool,
     avatar_running: bool,
+    /// Its timer waits for the next heartbeat.
+    avatar_rests: bool,
+    /// When to give back the memory that opening things took: a while after
+    /// the last of them closed.
+    rest_at: Option<Instant>,
     /// The next wallpaper read must not be skipped as unchanged.
     wallpaper_forced: bool,
     /// The wallpaper the colours and the glass were last made from: its
@@ -1260,6 +1269,8 @@ impl App {
             pointer_timer: false,
             poll_running: false,
             avatar_running: false,
+            avatar_rests: false,
+            rest_at: Some(Instant::now() + REST_AFTER),
             wallpaper_forced: false,
             wallpaper_stamp: wallpaper_stamp(),
             window_desktops: WindowDesktops::new(),
@@ -5499,11 +5510,32 @@ impl App {
             Event::Timer(TIMER_LYRICS) => self.sync_lyrics(),
             Event::Timer(TIMER_DESK_ANIM) => self.desk_anim_tick(),
             Event::Timer(TIMER_AVATAR) => {
-                // Only while it beats: between beats the picture is still.
-                let phase = crate::modules::bar::avatar_time() % crate::modules::bar::HEARTBEAT;
-                if self.state.avatar.is_some() && phase < crate::modules::bar::HEARTBEAT_STILL {
+                use crate::modules::bar::{HEARTBEAT, HEARTBEAT_STILL, avatar_time};
+                // Only while it beats: between beats the picture is still,
+                // and nothing wakes the shell.
+                let phase = avatar_time() % HEARTBEAT;
+                let rests = phase >= HEARTBEAT_STILL;
+                if rests != self.avatar_rests {
+                    self.avatar_rests = rests;
+                    let next = if rests {
+                        ((HEARTBEAT - phase) * 1000.0) as u32 + 1
+                    } else {
+                        AVATAR_EVERY
+                    };
+                    // SAFETY: Retimes our own window's timer.
+                    unsafe { SetTimer(Some(self.control), TIMER_AVATAR, next, None) };
+                }
+                // The music draws the bar again anyway.
+                let follows =
+                    self.spectrum.is_some() && (self.config.appearance.neon() || self.bar_music());
+                if !rests && !follows {
                     for screen in &mut self.screens {
-                        screen.dirty |= screen.bar_state.power.is_some();
+                        if screen.is_fullscreen || screen.bar_state.power.is_none() {
+                            continue;
+                        }
+                        // The control centre shows it too.
+                        screen.dirty |= screen.session.wanted;
+                        screen.beat = true;
                     }
                 }
             }
@@ -5826,6 +5858,7 @@ impl App {
                         self.drop_old_wallpaper();
                     }
                     self.state.wallpaper = Some((next, Arc::new(image)));
+                    self.rest_at = Some(now + REST_AFTER);
                     // The animated one it replaces can go now.
                     self.wall_reading = None;
                     self.sync_live();
@@ -5839,6 +5872,8 @@ impl App {
                     if self.state.wallpaper.as_ref().map(|(n, _)| *n) == Some(number) {
                         self.forget_subject();
                         self.state.subject = Some((number, image.map(Arc::new)));
+                        // Looking for it took a lot of memory.
+                        self.rest_at = Some(now + REST_AFTER);
                         self.mark_desks_dirty();
                     }
                 }
@@ -6113,6 +6148,27 @@ impl App {
         }
     }
 
+    /// A while after the last panel closed, the memory they took goes back
+    /// to Windows: the pictures Direct2D and the graphics driver keep in
+    /// case they are drawn again, and the holes in the heap.
+    fn rest(&mut self) {
+        let now = Instant::now();
+        let open = self.state.overlay.is_some()
+            || self.screens.iter().any(|s| {
+                s.launcher.wanted || s.dashboard.wanted || s.session.wanted || s.animating(now)
+            });
+        if open {
+            self.rest_at = Some(now + REST_AFTER);
+        } else if self.rest_at.is_some_and(|at| now >= at) {
+            self.rest_at = None;
+            // A video needs what it has.
+            if self.live.is_none() {
+                self.gpu.rest();
+            }
+            norbanner_shell::power::release_heap();
+        }
+    }
+
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
         self.timer_tick(Instant::now());
@@ -6153,6 +6209,7 @@ impl App {
             self.launcher.clear();
             self.launcher.refresh(&self.state.apps, &self.config);
         }
+        self.rest();
         self.keep_spectrum();
         // The volume mixer's list, kept fresh (it paces itself).
         self.mixer_tick();
@@ -6734,7 +6791,7 @@ impl App {
         let mut animating = false;
         for screen in &mut self.screens {
             let moving = screen.animating(now);
-            if !(screen.dirty || screen.tick || moving) {
+            if !(screen.dirty || screen.tick || screen.beat || moving) {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);
@@ -6880,12 +6937,15 @@ impl App {
             self.state.avatar.is_some() && self.screens.iter().any(|s| s.bar_state.power.is_some());
         for (timer, want, running, every) in [
             (TIMER_POLL, poll, &mut self.poll_running, 33),
-            (TIMER_AVATAR, avatar, &mut self.avatar_running, 40),
+            (TIMER_AVATAR, avatar, &mut self.avatar_running, AVATAR_EVERY),
         ] {
             if want == *running {
                 continue;
             }
             *running = want;
+            if timer == TIMER_AVATAR {
+                self.avatar_rests = false;
+            }
             // SAFETY: Starts or stops a timer on our own window.
             unsafe {
                 if want {
@@ -6901,7 +6961,7 @@ impl App {
         let now = Instant::now();
         self.screens
             .iter()
-            .any(|s| s.dirty || s.tick || s.animating(now))
+            .any(|s| s.dirty || s.tick || s.beat || s.animating(now))
             || self.desk_wants_frame()
     }
 }

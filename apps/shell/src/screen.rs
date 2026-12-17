@@ -336,6 +336,8 @@ pub struct Screen {
     /// Only what follows the music (the neon frame, the bar) has to be
     /// drawn again.
     pub tick: bool,
+    /// Only the user's picture on the bar, beating, has to.
+    pub beat: bool,
     transparent: bool,
     activatable: bool,
     hidden: bool,
@@ -495,6 +497,7 @@ impl Screen {
             desk_ghost: None,
             dirty: true,
             tick: false,
+            beat: false,
             transparent: true,
             activatable: false,
             hidden: false,
@@ -1119,8 +1122,16 @@ impl Screen {
         };
         self.layout(&ctx, launcher_state, now);
         let fresh = self.dirty;
+        // Nothing but the picture on the bar, with nothing under it that is
+        // drawn with it (glass, the island).
+        let beat = self
+            .bar_state
+            .power
+            .filter(|_| self.beat && !fresh && !self.tick && !config.bar.centered)
+            .filter(|_| crate::ui::glass(config, palette).is_none());
         self.dirty = false;
         self.tick = false;
+        self.beat = false;
         // Files can be let go anywhere on the open dashboard.
         let zone = self.placements.dashboard.clip.scale(self.scale);
         let (left, top) = (self.rect.left, self.rect.top);
@@ -1234,7 +1245,29 @@ impl Screen {
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
-        let parts = self.music_parts(config, state, &blob_scene, now);
+        let mut parts = self.music_parts(config, state, &blob_scene, now);
+        // It and the room around it, where its light and its ripple go, in
+        // whole pixels.
+        let beat = beat.filter(|_| !parts.is_empty()).map(|rect| {
+            let reach = rect
+                .inset(-(self.bar_state.power_room - 1.0).clamp(0.0, 14.0))
+                .scale(s);
+            let (wide, tall) = (self.surface.width as i32, self.surface.height as i32);
+            let part = RECT {
+                left: (reach.x.floor() as i32).clamp(0, wide),
+                top: (reach.y.floor() as i32).clamp(0, tall),
+                right: (reach.right().ceil() as i32).clamp(0, wide),
+                bottom: (reach.bottom().ceil() as i32).clamp(0, tall),
+            };
+            parts = vec![part];
+            let clip = Rect::new(
+                part.left as f32 / s,
+                part.top as f32 / s,
+                (part.right - part.left) as f32 / s,
+                (part.bottom - part.top) as f32 / s,
+            );
+            (rect, clip)
+        });
         let in_parts = self.surface.in_parts(fresh, &parts);
         let placements = self.placements;
         // The main monitor sits at the virtual screen's origin.
@@ -1275,6 +1308,12 @@ impl Screen {
                 now,
                 layer,
             };
+            if let Some((rect, clip)) = beat.filter(|_| in_parts) {
+                ui.p.clip(clip);
+                bar::power_button(&mut ui, rect);
+                ui.p.unclip();
+                return;
+            }
             let (w, h) = placements.size;
             let bar_rect = match config.bar.side {
                 Side::Left => Rect::new(0.0, 0.0, placements.bar_width, h),
@@ -1406,7 +1445,10 @@ impl Screen {
                 crate::modules::overlay::draw(&mut ui, Rect::new(0.0, 0.0, w, h), overlay, now);
             }
         })?;
-        self.hits = hits;
+        // Of the heart alone, the rest is where it was.
+        if beat.is_none() || !in_parts {
+            self.hits = hits;
+        }
         Ok(())
     }
 

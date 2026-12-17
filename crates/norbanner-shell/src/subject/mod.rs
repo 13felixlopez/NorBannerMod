@@ -13,34 +13,100 @@ static MODEL: &[u8] = include_bytes!("../../../../assets/models/u2netp.onnx");
 /// The network sees pictures of this side.
 const SIDE: usize = 320;
 
-/// `image` with everything but its subject see-through (premultiplied).
-/// `None` when nothing stands out, or nearly everything does: there would
-/// be no depth to show.
-#[must_use]
-pub fn cut_out(image: &IconImage) -> Option<IconImage> {
-    let (w, h) = (image.width as usize, image.height as usize);
-    if w < 2 || h < 2 || image.bgra.len() < w * h * 4 {
-        return None;
+/// Where a picture's subject is. Only the network's small mask is kept: the
+/// cut out picture is as large as the screen, and made when it is needed.
+#[derive(Clone, Debug)]
+pub struct Subject {
+    pub width: u32,
+    pub height: u32,
+    /// `SIDE`×`SIDE`: 255 on the subject, 0 off it.
+    mask: Vec<u8>,
+}
+
+impl Subject {
+    /// The subject of `image`. `None` when nothing stands out, or nearly
+    /// everything does: there would be no depth to show.
+    #[must_use]
+    pub fn find(image: &IconImage) -> Option<Self> {
+        let (w, h) = (image.width as usize, image.height as usize);
+        if w < 2 || h < 2 || image.bgra.len() < w * h * 4 {
+            return None;
+        }
+        let Some(mask) = net::run(MODEL, shrink(image), SIDE) else {
+            crate::log::line("could not look for the wallpaper's subject");
+            return None;
+        };
+        Some(Self {
+            width: image.width,
+            height: image.height,
+            mask: stretch(&mask)?
+                .iter()
+                .map(|v| (v * 255.0).round() as u8)
+                .collect(),
+        })
     }
-    let Some(mask) = net::run(MODEL, shrink(image), SIDE) else {
-        crate::log::line("could not look for the wallpaper's subject");
-        return None;
-    };
-    let mask = stretch(&mask)?;
-    let mut bgra = image.bgra[..w * h * 4].to_vec();
-    for (y, row) in bgra.chunks_exact_mut(w * 4).enumerate() {
-        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let a = at(&mask, x, y, w, h);
-            for c in px {
-                *c = (f32::from(*c) * a).round() as u8;
+
+    /// `image`, the one it was found in, with everything but the subject
+    /// see-through (premultiplied).
+    #[must_use]
+    pub fn cut_out(&self, image: &IconImage) -> Option<IconImage> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        if (image.width, image.height) != (self.width, self.height) || image.bgra.len() < w * h * 4
+        {
+            return None;
+        }
+        let columns: Vec<_> = (0..w).map(|x| place(x, w)).collect();
+        let mut bgra = vec![0; w * h * 4];
+        for (y, (to, from)) in bgra
+            .chunks_exact_mut(w * 4)
+            .zip(image.bgra.chunks_exact(w * 4))
+            .enumerate()
+        {
+            let (y0, y1, fy) = place(y, h);
+            let (a, b) = (&self.mask[y0 * SIDE..], &self.mask[y1 * SIDE..]);
+            for ((to, from), &(x0, x1, fx)) in to
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(from.as_chunks::<4>().0)
+                .zip(&columns)
+            {
+                let corners = [a[x0], a[x1], b[x0], b[x1]];
+                if corners == [0; 4] {
+                    continue;
+                }
+                let k = between(corners, fx, fy) / 255.0;
+                for (to, from) in to.iter_mut().zip(from) {
+                    *to = (f32::from(*from) * k).round() as u8;
+                }
             }
         }
+        Some(IconImage {
+            width: self.width,
+            height: self.height,
+            bgra,
+        })
     }
-    Some(IconImage {
-        width: image.width,
-        height: image.height,
-        bgra,
-    })
+
+    /// Whether the subject is at pixel `(x, y)` of the picture.
+    #[must_use]
+    pub fn is_at(&self, x: usize, y: usize) -> bool {
+        let (w, h) = (self.width as usize, self.height as usize);
+        x < w && y < h && at(&self.mask, x, y, w, h) > 96.0
+    }
+
+    /// One from its mask at `(x, y)`, both from 0 to 1 (for tests).
+    #[must_use]
+    pub fn from_shape(width: u32, height: u32, inside: impl Fn(f32, f32) -> bool) -> Self {
+        let along = |n: usize| (n as f32 + 0.5) / SIDE as f32;
+        Self {
+            width,
+            height,
+            mask: (0..SIDE * SIDE)
+                .map(|n| u8::from(inside(along(n % SIDE), along(n / SIDE))) * 255)
+                .collect(),
+        }
+    }
 }
 
 /// The picture at the network's size, as it was taught to see them: each
@@ -104,18 +170,30 @@ fn stretch(mask: &[f32]) -> Option<Vec<f32>> {
     (0.005..0.85).contains(&share).then_some(out)
 }
 
-/// The mask at pixel `(x, y)` of a `w`×`h` picture, smoothly between its
-/// points.
-fn at(mask: &[f32], x: usize, y: usize, w: usize, h: usize) -> f32 {
-    let place = |v: usize, size: usize| {
-        let p = ((v as f32 + 0.5) * SIDE as f32 / size as f32 - 0.5).clamp(0.0, SIDE as f32 - 1.0);
-        let first = p as usize;
-        (first, (first + 1).min(SIDE - 1), p - first as f32)
-    };
+/// Where pixel `v` of `size` falls among the mask's points: the two around
+/// it, and how far it is from the first.
+fn place(v: usize, size: usize) -> (usize, usize, f32) {
+    let p = ((v as f32 + 0.5) * SIDE as f32 / size as f32 - 0.5).clamp(0.0, SIDE as f32 - 1.0);
+    let first = p as usize;
+    (first, (first + 1).min(SIDE - 1), p - first as f32)
+}
+
+/// Smoothly between four points, two above two.
+fn between([a, b, c, d]: [u8; 4], fx: f32, fy: f32) -> f32 {
+    let row = |a: u8, b: u8| f32::from(a) * (1.0 - fx) + f32::from(b) * fx;
+    row(a, b) * (1.0 - fy) + row(c, d) * fy
+}
+
+/// The mask at pixel `(x, y)` of a `w`×`h` picture, from 0 to 255.
+fn at(mask: &[u8], x: usize, y: usize, w: usize, h: usize) -> f32 {
     let (x0, x1, fx) = place(x, w);
     let (y0, y1, fy) = place(y, h);
-    let row = |y: usize| mask[y * SIDE + x0] * (1.0 - fx) + mask[y * SIDE + x1] * fx;
-    row(y0) * (1.0 - fy) + row(y1) * fy
+    let point = |x: usize, y: usize| mask[y * SIDE + x];
+    between(
+        [point(x0, y0), point(x1, y0), point(x0, y1), point(x1, y1)],
+        fx,
+        fy,
+    )
 }
 
 #[cfg(test)]
@@ -137,10 +215,22 @@ mod tests {
         for row in mask.as_chunks_mut::<SIDE>().0 {
             row[SIDE / 2..].fill(1.0);
         }
-        let mask = stretch(&mask).unwrap_or_default();
-        assert_eq!(mask.len(), SIDE * SIDE, "half of it is the subject");
-        assert!(at(&mask, 10, 50, 1000, 100) < 0.01);
-        assert!(at(&mask, 990, 50, 1000, 100) > 0.99);
+        assert!(stretch(&mask).is_some(), "half of it is the subject");
+        let subject = Subject::from_shape(1000, 100, |x, _| x > 0.5);
+        assert!(!subject.is_at(10, 50) && subject.is_at(990, 50));
+        assert!(!subject.is_at(1000, 50), "outside the picture");
+        let white = IconImage {
+            width: 1000,
+            height: 100,
+            bgra: vec![255; 400_000],
+        };
+        let cut = subject.cut_out(&white).map(|i| i.bgra).unwrap_or_default();
+        assert_eq!(cut.len(), 400_000);
+        assert_eq!(cut[50 * 4000 + 40..][..4], [0; 4]);
+        assert_eq!(cut[50 * 4000 + 3960..][..4], [255; 4]);
+        // Another picture than the one it was found in.
+        let other = IconImage { width: 10, ..white };
+        assert!(subject.cut_out(&other).is_none());
     }
 
     /// The network works: a bright disc on black is found where it is.
@@ -160,11 +250,12 @@ mod tests {
             }
         }
         let began = std::time::Instant::now();
-        let cut = cut_out(&IconImage {
+        let image = IconImage {
             width: w,
             height: h,
             bgra,
-        });
+        };
+        let cut = Subject::find(&image).and_then(|s| s.cut_out(&image));
         println!("{:?}", began.elapsed());
         assert!(cut.is_some(), "a subject");
         let Some(cut) = cut else { return };

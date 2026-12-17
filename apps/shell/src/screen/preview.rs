@@ -233,7 +233,7 @@ fn depth_clock() -> Result<()> {
     };
     let (w, h) = (wall.width as i32, wall.height as i32);
     let began = Instant::now();
-    let subject = norbanner_shell::subject::cut_out(&wall);
+    let subject = norbanner_shell::subject::Subject::find(&wall);
     println!("subject: {} in {:?}", subject.is_some(), began.elapsed());
     let state = SystemState {
         clock: Clock::now(),

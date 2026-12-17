@@ -862,18 +862,18 @@ pub fn depth_note(ui: &Ui, r: Rect, bounds: Rect) -> Option<&'static str> {
         return Some("depth_missing");
     };
     match &ui.state.subject {
-        Some((of, Some(image))) if of == number => {
-            (!subject_under(image, r, bounds)).then_some("depth_apart")
+        Some((of, Some(subject))) if of == number => {
+            (!subject_under(subject, r, bounds)).then_some("depth_apart")
         }
         Some((of, None)) if of == number => Some("depth_none"),
         _ => Some("depth_wait"),
     }
 }
 
-/// Whether any of the cut out `image`, laid over `bounds`, falls in `r`.
-fn subject_under(image: &norbanner_shell::icons::IconImage, r: Rect, bounds: Rect) -> bool {
+/// Whether any of `subject`, its picture laid over `bounds`, falls in `r`.
+fn subject_under(subject: &norbanner_shell::subject::Subject, r: Rect, bounds: Rect) -> bool {
     const LOOKS: usize = 24;
-    let (iw, ih) = (image.width as f32, image.height as f32);
+    let (iw, ih) = (subject.width as f32, subject.height as f32);
     let scale = (bounds.w / iw).max(bounds.h / ih);
     let ox = bounds.x + (bounds.w - iw * scale) / 2.0;
     let oy = bounds.y + (bounds.h - ih * scale) / 2.0;
@@ -881,21 +881,24 @@ fn subject_under(image: &norbanner_shell::icons::IconImage, r: Rect, bounds: Rec
         let along = |n: usize| (n as f32 + 0.5) / LOOKS as f32;
         let x = (r.x + r.w * along(n % LOOKS) - ox) / scale;
         let y = (r.y + r.h * along(n / LOOKS) - oy) / scale;
-        if !(0.0..iw).contains(&x) || !(0.0..ih).contains(&y) {
-            return false;
-        }
-        let at = (y as usize * image.width as usize + x as usize) * 4 + 3;
-        image.bgra.get(at).is_some_and(|a| *a > 96)
+        (0.0..iw).contains(&x) && (0.0..ih).contains(&y) && subject.is_at(x as usize, y as usize)
     })
 }
 
 /// The wallpaper's subject again over `r`, exactly where the wallpaper (over
 /// `bounds`) has it: what was drawn there ends up behind it.
 pub fn subject_over(ui: &mut Ui, r: Rect, bounds: Rect) {
-    if let (Some((of, Some(image))), Some((number, _))) = (&ui.state.subject, &ui.state.wallpaper)
+    if let (Some((of, Some(subject))), Some((number, wall))) =
+        (&ui.state.subject, &ui.state.wallpaper)
         && of == number
     {
-        ui.p.image_window(subject_key(*number), image, bounds, r, 0.0);
+        ui.p.image_window_of(
+            subject_key(*number),
+            (subject.width, subject.height),
+            || subject.cut_out(wall),
+            bounds,
+            r,
+        );
     }
 }
 
@@ -906,16 +909,9 @@ mod tests {
     #[test]
     fn the_subject_is_found_where_it_shows() {
         // On the right half of a picture as wide as the screen's half.
-        let mut image = norbanner_shell::icons::IconImage {
-            width: 10,
-            height: 10,
-            bgra: vec![0; 400],
-        };
-        for row in image.bgra.as_chunks_mut::<40>().0 {
-            row[20..].fill(255);
-        }
+        let subject = norbanner_shell::subject::Subject::from_shape(10, 10, |x, _| x > 0.5);
         let bounds = Rect::new(0.0, 0.0, 200.0, 100.0);
-        let under = |x| subject_under(&image, Rect::new(x, 20.0, 60.0, 40.0), bounds);
+        let under = |x| subject_under(&subject, Rect::new(x, 20.0, 60.0, 40.0), bounds);
         assert!(!under(10.0));
         assert!(under(120.0));
     }

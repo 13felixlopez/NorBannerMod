@@ -659,7 +659,7 @@ impl App {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                     let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                 }
-                let subject = norbanner_shell::subject::cut_out(&image);
+                let subject = norbanner_shell::subject::Subject::find(&image);
                 let _ = tx.send(super::Work::Subject(number, subject));
                 super::wake(control);
             });

@@ -24,7 +24,8 @@ use windows::{
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
             D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap1,
-            ID2D1BitmapBrush1, ID2D1Geometry, ID2D1Image, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+            ID2D1BitmapBrush1, ID2D1Geometry, ID2D1GradientStopCollection1, ID2D1Image,
+            ID2D1SolidColorBrush, ID2D1StrokeStyle,
         },
         DirectWrite::{
             DWRITE_FONT_AXIS_VALUE, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -200,6 +201,9 @@ pub struct Cache {
     /// Counts frames, so a picture isn't reused within the frame that
     /// still draws it.
     frame: u64,
+    /// The colours of gradients, the same way: Direct2D makes a picture of
+    /// each, and making them all again every frame filled its memory.
+    ramps: HashMap<u64, (ID2D1GradientStopCollection1, u64)>,
     brush: Option<ID2D1SolidColorBrush>,
     round: Option<ID2D1StrokeStyle>,
 }
@@ -218,6 +222,7 @@ impl Default for Cache {
             image_bytes: 0,
             tilt_pool: Vec::new(),
             frame: 0,
+            ramps: HashMap::new(),
             brush: None,
             round: None,
         }
@@ -230,6 +235,15 @@ impl Cache {
         self.layouts.clear();
         self.outlines.clear();
         self.kept.clear();
+    }
+
+    /// Drops what is made again quickly.
+    pub fn rest(&mut self) {
+        self.layouts.clear();
+        self.outlines.clear();
+        self.kept.clear();
+        self.ramps.clear();
+        self.tilt_pool.clear();
     }
 
     /// A new frame: what has not been drawn for a while goes.
@@ -246,6 +260,9 @@ impl Cache {
         }
         if self.kept.len() > PICTURES_KEPT {
             self.kept.retain(|_, (_, used)| now - *used < 16);
+        }
+        if self.ramps.len() > RAMPS_KEPT {
+            self.ramps.retain(|_, (_, used)| now - *used < 16);
         }
     }
 
@@ -270,6 +287,7 @@ impl Cache {
 const LAYOUTS_KEPT: usize = 600;
 const OUTLINES_KEPT: usize = 24;
 const PICTURES_KEPT: usize = 24;
+const RAMPS_KEPT: usize = 64;
 const LAYOUT_FRAMES: u64 = 120;
 
 fn hashed(value: impl Hash) -> u64 {
@@ -898,17 +916,44 @@ impl<'a> Painter<'a> {
         rect: Rect,
         radius: f32,
     ) {
-        let Some(bitmap) = self.bitmap(key, image) else {
-            return;
-        };
-        let (iw, ih) = (image.width as f32, image.height as f32);
+        if let Some(bitmap) = self.bitmap(key, image) {
+            self.window(&bitmap, (image.width, image.height), full, rect, radius);
+        }
+    }
+
+    /// The same with a picture of `size` made by `make` only when it has to
+    /// be uploaded: nothing else keeps it.
+    pub fn image_window_of(
+        &mut self,
+        key: u64,
+        size: (u32, u32),
+        make: impl FnOnce() -> Option<IconImage>,
+        full: Rect,
+        rect: Rect,
+    ) {
+        let bitmap = with_cache(|cache| cache.images.get(&key).map(|(b, _)| b.clone()))
+            .or_else(|| self.bitmap(key, &make()?));
+        if let Some(bitmap) = bitmap {
+            self.window(&bitmap, size, full, rect, 0.0);
+        }
+    }
+
+    fn window(
+        &mut self,
+        bitmap: &ID2D1Bitmap1,
+        (iw, ih): (u32, u32),
+        full: Rect,
+        rect: Rect,
+        radius: f32,
+    ) {
+        let (iw, ih) = (iw as f32, ih as f32);
         let scale = (full.w / iw).max(full.h / ih);
         let ox = full.x + (full.w - iw * scale) / 2.0;
         let oy = full.y + (full.h - ih * scale) / 2.0;
         // SAFETY: As in `image`.
         unsafe {
             let Ok(brush): windows::core::Result<ID2D1BitmapBrush1> =
-                self.gpu.dc.CreateBitmapBrush(&bitmap, None, None)
+                self.gpu.dc.CreateBitmapBrush(bitmap, None, None)
             else {
                 return;
             };
@@ -1017,6 +1062,45 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The colours from stop to stop, kept for the next frames.
+    fn ramp(&self, stops: &[D2D1_GRADIENT_STOP]) -> Option<ID2D1GradientStopCollection1> {
+        // To a 255th: a smaller difference does not show.
+        let part = |v: f32| (v * 255.0).round() as i32;
+        let key = hashed(
+            stops
+                .iter()
+                .map(|s| {
+                    let c = s.color;
+                    (
+                        (s.position * 1000.0).round() as i32,
+                        [part(c.r), part(c.g), part(c.b), part(c.a)],
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        with_cache(|cache| {
+            let now = cache.frame;
+            if let Some((ramp, used)) = cache.ramps.get_mut(&key) {
+                *used = now;
+                return Some(ramp.clone());
+            }
+            // SAFETY: Creates a resource of this device from a valid slice.
+            let ramp = unsafe {
+                self.gpu.dc.CreateGradientStopCollection(
+                    stops,
+                    D2D1_COLOR_SPACE_SRGB,
+                    D2D1_COLOR_SPACE_SRGB,
+                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                    D2D1_EXTEND_MODE_CLAMP,
+                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+                )
+            }
+            .ok()?;
+            cache.ramps.insert(key, (ramp.clone(), now));
+            Some(ramp)
+        })
+    }
+
     /// A linear gradient brush from `from` at `(x1, y1)` to `to` at `(x2, y2)`.
     fn gradient(
         &self,
@@ -1037,18 +1121,7 @@ impl<'a> Painter<'a> {
         ];
         // SAFETY: Creates brush resources on this device context for one draw.
         unsafe {
-            let collection = self
-                .gpu
-                .dc
-                .CreateGradientStopCollection(
-                    &stops,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                    D2D1_EXTEND_MODE_CLAMP,
-                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                )
-                .ok()?;
+            let collection = self.ramp(&stops)?;
             let brush = self
                 .gpu
                 .dc
@@ -1122,14 +1195,7 @@ impl<'a> Painter<'a> {
         // SAFETY: Creates brush resources on this device context for one
         // draw, between BeginDraw and EndDraw.
         unsafe {
-            let Ok(collection) = self.gpu.dc.CreateGradientStopCollection(
-                &stops,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_COLOR_SPACE_SRGB,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                D2D1_EXTEND_MODE_CLAMP,
-                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-            ) else {
+            let Some(collection) = self.ramp(&stops) else {
                 return;
             };
             let Ok(brush) = self.gpu.dc.CreateRadialGradientBrush(

@@ -6,10 +6,7 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Context;
 use norbanner_shell::wallpaper;
 use norbanner_theme::{Theme, Variant};
-use windows::Win32::{
-    Foundation::FILETIME,
-    System::Threading::{GetCurrentThread, GetThreadTimes},
-};
+use windows::Win32::System::Threading::GetCurrentThread;
 
 use super::*;
 use crate::{
@@ -17,38 +14,48 @@ use crate::{
     state::{ActiveWindow, Clock, LyricsView},
 };
 
-/// Processor time this thread has used, in milliseconds.
-fn thread_ms() -> f64 {
-    let mut t = [FILETIME::default(); 4];
-    let [a, b, kernel, user] = &mut t;
-    // SAFETY: Out-pointers are valid locals.
-    let _ = unsafe { GetThreadTimes(GetCurrentThread(), a, b, kernel, user) };
-    [t[2], t[3]]
-        .iter()
-        .map(|t| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) as f64 / 1e4)
-        .sum()
+/// Processor cycles this thread has used, in millions: its time is only
+/// counted in steps of 15 ms, and depends on the speed it runs at.
+fn mega_cycles() -> f64 {
+    let mut cycles = 0;
+    // SAFETY: The out-pointer is a valid local.
+    let _ = unsafe {
+        windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(
+            GetCurrentThread(),
+            &mut cycles,
+        )
+    };
+    cycles as f64 / 1e6
 }
 
-/// Draws `frame` many times: milliseconds of processor and of graphics
-/// card for each.
+/// Draws `frame` many times: millions of cycles of the processor and
+/// milliseconds of the graphics card for each.
 fn cost(gpu: &Gpu, name: &str, mut frame: impl FnMut(u32)) {
     for i in 0..10 {
         frame(i);
     }
     const FRAMES: u32 = 150;
-    let before = thread_ms();
+    let before = mega_cycles();
     let card: f64 = (0..FRAMES).map(|i| gpu.timed(|| frame(i))).sum();
-    let cpu = thread_ms() - before;
+    let cpu = mega_cycles() - before;
     println!(
-        "{name:<28} cpu {:6.2} ms   gpu {:6.2} ms",
+        "{name:<28} cpu {:6.2} Mcycles   gpu {:6.2} ms",
         cpu / f64::from(FRAMES),
         card / f64::from(FRAMES)
     );
 }
 
-#[test]
-#[ignore = "measures; needs a GPU and the user's settings"]
-fn frame_cost() -> Result<()> {
+/// What a frame needs: the user's settings and wallpaper, and a song.
+struct Stage {
+    config: Config,
+    palette: Palette,
+    launcher: LauncherState,
+    state: SystemState,
+}
+
+const SIZE: (i32, i32) = (1366, 768);
+
+fn stage() -> Result<Stage> {
     // SAFETY: COM for this test thread.
     let _ = unsafe {
         windows::Win32::System::Com::CoInitializeEx(
@@ -57,9 +64,8 @@ fn frame_cost() -> Result<()> {
         )
     };
     register_class()?;
-    let gpu = Gpu::new()?;
     let (config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
-    let (w, h) = (1366, 768);
+    let (w, _) = SIZE;
     let wall = wallpaper::current()
         .and_then(|path| wallpaper::full(&path, w as u32))
         .context("no wallpaper")?;
@@ -109,6 +115,25 @@ fn frame_cost() -> Result<()> {
         ..Default::default()
     };
     state.spectrum.level = 0.5;
+    Ok(Stage {
+        config,
+        palette,
+        launcher,
+        state,
+    })
+}
+
+#[test]
+#[ignore = "measures; needs a GPU and the user's settings"]
+fn frame_cost() -> Result<()> {
+    let gpu = Gpu::new()?;
+    let Stage {
+        config,
+        palette,
+        launcher,
+        mut state,
+    } = stage()?;
+    let (w, h) = SIZE;
     let rect = RECT {
         left: -20_000,
         top: 0,
@@ -139,6 +164,63 @@ fn frame_cost() -> Result<()> {
             );
         });
     }
+    // Looking whether Wallpaper Engine runs, as every few seconds.
+    let before = mega_cycles();
+    for _ in 0..100 {
+        let _ = wallpaper::engine_folder();
+    }
+    println!(
+        "wallpaper engine {:.3} Mcycles",
+        (mega_cycles() - before) / 100.0
+    );
+    // Nothing but the picture on the bar, beating.
+    let picture = norbanner_shell::icons::IconImage {
+        width: 96,
+        height: 96,
+        bgra: vec![200; 96 * 96 * 4],
+    };
+    state.avatar = Some(Arc::new(picture));
+    for (name, whole) in [("the bar's heart, whole", true), ("the bar's heart", false)] {
+        cost(&gpu, name, |_| {
+            screen.dirty = whole;
+            screen.beat = true;
+            let _ = screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            );
+        });
+    }
+    // The heart alone, between two beats.
+    use crate::modules::bar::{HEARTBEAT, HEARTBEAT_STILL, avatar_time};
+    while !(HEARTBEAT_STILL..HEARTBEAT_STILL + 0.5).contains(&(avatar_time() % HEARTBEAT)) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut pictures = Vec::new();
+    for whole in [true, false] {
+        screen.dirty = true;
+        for _ in 0..7 {
+            screen.beat = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            )?;
+            screen.dirty = whole;
+        }
+        pictures.push(screen.surface.pixels(&gpu)?);
+    }
+    println!("the bar's heart: differs by {:?}", apart(&pictures));
     let all = config.desktop.widgets.clone();
     let mut sets = vec![("desktop, no widgets".to_string(), Vec::new())];
     sets.extend(
@@ -301,6 +383,153 @@ fn frame_cost() -> Result<()> {
         )?;
     }
     println!("desktop: differs by {:?}", apart(&pictures));
+    Ok(())
+}
+
+/// Private memory in RAM, what Task Manager shows, and all of it, in MB.
+fn memory() -> (f64, f64) {
+    use windows::Win32::System::{
+        ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+        },
+        Threading::GetCurrentProcess,
+    };
+    let mut m = PROCESS_MEMORY_COUNTERS_EX2::default();
+    let size = size_of_val(&m) as u32;
+    // SAFETY: The structure and its size match.
+    let _ = unsafe {
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&raw mut m).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        )
+    };
+    let mb = |v: usize| v as f64 / 1024.0 / 1024.0;
+    (mb(m.PrivateWorkingSetSize), mb(m.PrivateUsage))
+}
+
+/// What the shell holds in memory as it starts and stays still:
+/// `cargo test --release -p norbanner memory_held -- --ignored --nocapture`.
+#[test]
+#[ignore = "measures; needs a GPU and the user's settings"]
+fn memory_held() -> Result<()> {
+    let say = |what: &str| {
+        let (ram, all) = memory();
+        println!("{what:<28} {ram:6.1} MB in RAM {all:6.1} MB private");
+    };
+    say("nothing");
+    let gpu = Gpu::new()?;
+    say("graphics");
+    let Stage {
+        config,
+        palette,
+        launcher,
+        mut state,
+    } = stage()?;
+    say("wallpaper and apps");
+    let (w, h) = SIZE;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + w,
+        bottom: h,
+    };
+    let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+    let mut desk = Screen::new(&gpu, 1, rect, 1.0)?;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let session = SessionState::default();
+    let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
+    let mut draw = |state: &SystemState, frames: u32| -> Result<()> {
+        for _ in 0..frames {
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                state,
+                &launcher,
+                &session,
+                Instant::now(),
+            )?;
+            let mut hits = Vec::new();
+            gpu.frame_clear(&mut desk.surface, 96.0, |p| {
+                p.glass = crate::ui::glass(&config, &palette);
+                let mut ui = Ui {
+                    p,
+                    pal: &palette,
+                    t: &tokens,
+                    config: &config,
+                    state,
+                    hits: &mut hits,
+                    pointer: None,
+                    pressed: false,
+                    now: Instant::now(),
+                    layer: palette.surface_container,
+                };
+                if let Some((number, wall)) = &state.wallpaper {
+                    let key = crate::state::image_key(&format!("perf-wall:{number}"));
+                    ui.p.image(key, wall, bounds, 0.0);
+                }
+                widgets::draw(
+                    &mut ui,
+                    bounds,
+                    &config.desktop.widgets,
+                    widgets::DeskView::default(),
+                    widgets::DeskExtras {
+                        icons: &[],
+                        fences: &[],
+                        band: None,
+                        dragged: None,
+                        hover: None,
+                        hover_left: None,
+                        slots: &[],
+                        targets: &[],
+                        drop_fence: None,
+                        drop_fade: 0.0,
+                        palettes: (palette, palette, true),
+                    },
+                );
+            })?;
+        }
+        Ok(())
+    };
+    draw(&state, 1)?;
+    say("a frame");
+    draw(&state, 300)?;
+    say("300 frames");
+    if let Some((number, wall)) = state.wallpaper.clone() {
+        let cut = norbanner_shell::subject::Subject::find(&wall);
+        println!("subject: {}", cut.is_some());
+        state.subject = Some((number, cut.map(Arc::new)));
+    }
+    say("subject looked for");
+    draw(&state, 300)?;
+    say("300 frames with it");
+    // The welcome, from its first frame to its last.
+    use crate::modules::overlay::Overlay;
+    let mut welcome = Overlay::star_play();
+    for step in 0..400_u64 {
+        if let Overlay::StarPlay { start, .. } = &mut welcome {
+            let back = Duration::from_millis(step * 30);
+            *start = Instant::now().checked_sub(back).unwrap_or(*start);
+        }
+        state.overlay = Some(welcome);
+        draw(&state, 1)?;
+    }
+    state.overlay = None;
+    draw(&state, 10)?;
+    say("the welcome, gone");
+    gpu.rest();
+    norbanner_shell::power::release_heap();
+    say("after a rest");
+    draw(&state, 20)?;
+    say("20 frames more");
+    if std::env::var_os("NORBANNER_HOLD").is_some() {
+        println!("process {}", std::process::id());
+        std::thread::sleep(Duration::from_secs(45));
+        say("a while later");
+    }
     Ok(())
 }
 

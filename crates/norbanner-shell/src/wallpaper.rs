@@ -2,9 +2,11 @@
 //! Material You source) and changing it from the launcher's switcher.
 
 use std::{
+    collections::HashSet,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use windows::{
@@ -130,11 +132,7 @@ pub fn engine() -> Option<PathBuf> {
 
 /// Wallpaper Engine's folder, from its running program.
 pub fn engine_folder() -> Option<PathBuf> {
-    ["wallpaper64.exe", "wallpaper32.exe"]
-        .into_iter()
-        .find_map(process_path)?
-        .parent()
-        .map(Path::to_path_buf)
+    engine_program()?.parent().map(Path::to_path_buf)
 }
 
 /// Wallpaper Engine's folder while it shows a wallpaper: the visible one is
@@ -207,72 +205,97 @@ fn engine_current(config: &serde_json::Value) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// The full path of the running program `name`, if there is one.
-fn process_path(name: &str) -> Option<PathBuf> {
+/// The path of Wallpaper Engine's running program, if it runs. Looked for
+/// every few seconds: only the programs started since the last look are
+/// asked their name, as asking all of them kept the processor busy.
+fn engine_program() -> Option<PathBuf> {
+    /// The programs that are not it, and the one that is.
+    type Known = (HashSet<u32>, Option<(u32, PathBuf)>);
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let running = processes()?;
+    let mut known = KNOWN.lock().ok()?;
+    let (others, engine) = known.get_or_insert_default();
+    if engine.as_ref().is_some_and(|(id, _)| !running.contains(id)) {
+        *engine = None;
+    }
+    others.retain(|id| running.contains(id));
+    if engine.is_none() {
+        for id in running {
+            if others.contains(&id) {
+                continue;
+            }
+            match process_path(id).filter(|path| is_engine(path)) {
+                Some(path) => {
+                    *engine = Some((id, path));
+                    break;
+                }
+                None => {
+                    others.insert(id);
+                }
+            }
+        }
+    }
+    engine.as_ref().map(|(_, path)| path.clone())
+}
+
+fn is_engine(program: &Path) -> bool {
+    program.file_name().is_some_and(|name| {
+        ["wallpaper64.exe", "wallpaper32.exe"]
+            .iter()
+            .any(|engine| name.eq_ignore_ascii_case(engine))
+    })
+}
+
+/// The number of every running program.
+fn processes() -> Option<HashSet<u32>> {
+    use windows::Win32::System::ProcessStatus::K32EnumProcesses;
+    let mut ids = vec![0_u32; 1024];
+    loop {
+        let size = size_of_val(ids.as_slice()) as u32;
+        let mut filled = 0;
+        // SAFETY: The buffer's size in bytes goes with it.
+        unsafe { K32EnumProcesses(ids.as_mut_ptr(), size, &mut filled) }
+            .ok()
+            .ok()?;
+        if filled < size {
+            ids.truncate(filled as usize / size_of::<u32>());
+            return Some(ids.into_iter().collect());
+        }
+        // There may be more than fit.
+        ids.resize(ids.len() * 2, 0);
+    }
+}
+
+/// The full path of a running program.
+fn process_path(id: u32) -> Option<PathBuf> {
     use windows::{
         Win32::{
             Foundation::CloseHandle,
-            System::{
-                Diagnostics::ToolHelp::{
-                    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-                    TH32CS_SNAPPROCESS,
-                },
-                Threading::{
-                    OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
-                    QueryFullProcessImageNameW,
-                },
+            System::Threading::{
+                OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
             },
         },
         core::PWSTR,
     };
-    // SAFETY: The snapshot and the process handle are closed before returning;
-    // the buffer is sized by the API.
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: The process handle is closed before returning; the buffer's
+    // size goes with it.
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut found = None;
-        if Process32FirstW(snapshot, &mut entry).is_ok() {
-            loop {
-                let end = entry
-                    .szExeFile
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(name) {
-                    if let Ok(process) = OpenProcess(
-                        PROCESS_QUERY_LIMITED_INFORMATION,
-                        false,
-                        entry.th32ProcessID,
-                    ) {
-                        let mut buffer = [0u16; 1024];
-                        let mut len = buffer.len() as u32;
-                        if QueryFullProcessImageNameW(
-                            process,
-                            PROCESS_NAME_FORMAT(0),
-                            PWSTR(buffer.as_mut_ptr()),
-                            &mut len,
-                        )
-                        .is_ok()
-                        {
-                            found = Some(PathBuf::from(String::from_utf16_lossy(
-                                &buffer[..len as usize],
-                            )));
-                        }
-                        let _ = CloseHandle(process);
-                    }
-                    break;
-                }
-                if Process32NextW(snapshot, &mut entry).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snapshot);
-        found
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let asked = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        asked.ok()?;
     }
+    Some(PathBuf::from(String::from_utf16_lossy(
+        &buffer[..len as usize],
+    )))
 }
 
 fn read_limited(path: &Path) -> Option<Vec<u8>> {
@@ -535,6 +558,18 @@ pub fn list(folder: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_programs_are_found_by_name() {
+        let me = std::process::id();
+        assert!(processes().is_some_and(|all| all.contains(&me)));
+        let path = process_path(me);
+        assert_eq!(path, std::env::current_exe().ok());
+        assert!(path.is_some_and(|path| !is_engine(&path)));
+        assert!(is_engine(Path::new(
+            r"C:\Steam\wallpaper_engine\Wallpaper64.exe"
+        )));
+    }
 
     #[test]
     fn files_are_told_apart_by_what_shows_them() {

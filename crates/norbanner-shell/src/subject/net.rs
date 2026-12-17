@@ -45,6 +45,25 @@ pub fn run(model: &[u8], input: Vec<f32>, side: usize) -> Option<Vec<f32>> {
     let mut last = None;
     for node in &nodes {
         let out = node.output?;
+        // What changes each number on its own does so where they are, when
+        // nothing else needs them: no second copy.
+        let name = *node.inputs.first()?;
+        let alone: Option<fn(f32) -> f32> = match node.kind {
+            b"Relu" => Some(|v| v.max(0.0)),
+            b"Sigmoid" => Some(|v| 1.0 / (1.0 + (-v).exp())),
+            b"Pad" => Some(|v| v),
+            _ => None,
+        };
+        if let Some(f) = alone
+            && needed.get(name) == Some(&1)
+        {
+            needed.remove(name);
+            let mut t = tensors.remove(name)?;
+            t.data.iter_mut().for_each(|v| *v = f(*v));
+            tensors.insert(out, t);
+            last = Some(out);
+            continue;
+        }
         let of = |n: usize| node.inputs.get(n).and_then(|name| tensors.get(name));
         let made = match node.kind {
             b"Conv" => {
@@ -54,8 +73,7 @@ pub fn run(model: &[u8], input: Vec<f32>, side: usize) -> Option<Vec<f32>> {
                 let gap = node.numbers(b"dilations").first().copied().unwrap_or(1);
                 convolve(of(0)?, kernel, bias, size, gap)?
             }
-            b"Relu" => map(of(0)?, |v| v.max(0.0)),
-            b"Sigmoid" => map(of(0)?, |v| 1.0 / (1.0 + (-v).exp())),
+            b"Relu" | b"Sigmoid" | b"Pad" => map(of(0)?, alone?),
             b"MaxPool" => halve(of(0)?),
             b"Add" => {
                 let (a, b) = (of(0)?, of(1)?);
@@ -71,9 +89,8 @@ pub fn run(model: &[u8], input: Vec<f32>, side: usize) -> Option<Vec<f32>> {
                     ..**first
                 }
             }
-            // Enlarging is written as these two (see
-            // `scripts/simplify-model.py`): done at once by the second.
-            b"Pad" => map(of(0)?, |v| v),
+            // Enlarging is written as a Pad and this (see
+            // `scripts/simplify-model.py`): done at once here.
             b"ConvTranspose" => enlarge(of(0)?, *node.numbers(b"strides").first()?),
             _ => return None,
         };

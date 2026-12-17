@@ -42,8 +42,8 @@ use windows::{
                 CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT,
                 DXGI_PRESENT_PARAMETERS, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
                 DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISurface,
-                IDXGISwapChain1,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIDevice3, IDXGIFactory2,
+                IDXGISurface, IDXGISwapChain1,
             },
         },
     },
@@ -319,6 +319,24 @@ impl Gpu {
             view: blob::mipped(&self.d3d, &self.ctx, image).ok()?,
             cover: blob::cover(image.width, image.height, w, h),
         })
+    }
+
+    /// Gives back what Direct2D and the driver keep only to be quicker next
+    /// time. The next frame makes again the little it needs.
+    pub fn rest(&self) {
+        paint::with_cache(paint::Cache::rest);
+        // SAFETY: Between frames, on the thread that draws; nothing is bound
+        // after `ClearState`, and every frame binds what it uses.
+        unsafe {
+            if let Ok(device) = self.dc.GetDevice() {
+                device.ClearResources(0);
+            }
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            if let Ok(device) = self.d3d.cast::<IDXGIDevice3>() {
+                device.Trim();
+            }
+        }
     }
 
     /// Width and height `text` takes in `style`, in logical pixels, outside

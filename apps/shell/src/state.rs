@@ -260,9 +260,9 @@ pub struct SystemState {
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
     /// The one it took the place of, while it fades in over it.
     pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
-    /// What stands out in that wallpaper, cut out of it, for the depth
-    /// clock, with the wallpaper's number; no picture when nothing does.
-    pub subject: Option<(u32, Option<Arc<IconImage>>)>,
+    /// What stands out in that wallpaper, for the depth clock, with the
+    /// wallpaper's number; none when nothing does.
+    pub subject: Option<(u32, Option<Arc<norbanner_shell::subject::Subject>>)>,
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,

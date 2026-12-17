@@ -135,6 +135,29 @@ pub fn trim_memory() {
     }
 }
 
+/// Gives the heap's free pages back to the system, after something that took
+/// a lot of memory for a moment.
+pub fn release_heap() {
+    use windows::Win32::System::Memory::{
+        GetProcessHeap, HEAP_FLAGS, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+    };
+    // `HEAP_OPTIMIZE_RESOURCES_INFORMATION`: its version, and no flags.
+    let all = [1_u32, 0];
+    // SAFETY: The structure outlives the call and its size is given; both
+    // calls take the heap's own lock.
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            HeapCompact(heap, HEAP_FLAGS(0));
+        }
+        let _ = HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some((&raw const all).cast::<c_void>()),
+            size_of_val(&all),
+        );
+    }
+}
+
 /// Configures a process that only waits (the watchdog) with EcoQoS, minimum
 /// CPU priority, and low-priority memory that the system can reclaim first.
 pub fn run_as_background_process() {
