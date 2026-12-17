@@ -158,3 +158,100 @@ fn preview() -> Result<()> {
     }
     Ok(())
 }
+
+/// The depth clock over `wall.png`, written as `depth.bgra`.
+#[test]
+#[ignore = "writes a picture; needs a GPU and NORBANNER_PREVIEW"]
+fn depth_clock() -> Result<()> {
+    use crate::modules::widgets;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let Some(wall) = wallpaper::full(&folder.join("wall.png"), 4096) else {
+        anyhow::bail!("wall.png is needed");
+    };
+    let (w, h) = (wall.width as i32, wall.height as i32);
+    let began = Instant::now();
+    let subject = norbanner_shell::subject::cut_out(&wall);
+    println!("subject: {} in {:?}", subject.is_some(), began.elapsed());
+    let state = SystemState {
+        clock: Clock::now(),
+        wallpaper: Some((1, Arc::new(wall))),
+        subject: Some((1, subject.map(Arc::new))),
+        ..Default::default()
+    };
+    let mut config = config;
+    config.desktop.wallpaper = true;
+    let clock = norbanner_config::Widget {
+        kind: "clock".into(),
+        style: "depth".into(),
+        x: 0.25,
+        y: 0.08,
+        width: 680.0,
+        height: 300.0,
+        ..Default::default()
+    };
+    let palette = Theme::from_source(0x00e0_4060, true, Variant::Fidelity).palette;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + w,
+        bottom: h,
+    };
+    let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+    let tokens = Tokens::for_scale(&config, 1.0);
+    let mut hits = Vec::new();
+    gpu.frame_clear(&mut screen.surface, 96.0, |p| {
+        let mut ui = Ui {
+            p,
+            pal: &palette,
+            t: &tokens,
+            config: &config,
+            state: &state,
+            hits: &mut hits,
+            pointer: None,
+            pressed: false,
+            now: Instant::now(),
+            layer: palette.surface_container,
+        };
+        let extras = widgets::DeskExtras {
+            icons: &[],
+            fences: &[],
+            band: None,
+            dragged: None,
+            hover: None,
+            hover_left: None,
+            slots: &[],
+            targets: &[],
+            drop_fence: None,
+            drop_fade: 0.0,
+            palettes: (palette, palette, true),
+        };
+        let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
+        widgets::draw(
+            &mut ui,
+            bounds,
+            &[clock],
+            widgets::DeskView::default(),
+            extras,
+        );
+    })?;
+    // The frame drawn is the other buffer now.
+    gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
+    std::fs::write(
+        folder.join("depth.bgra"),
+        &screen.surface.pixels(&gpu)?.bgra,
+    )?;
+    Ok(())
+}

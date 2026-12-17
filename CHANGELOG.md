@@ -10,10 +10,12 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- **Depth clock**: a new style for the desktop's clock, with the time behind whoever is in your wallpaper. The cut-out is made on your computer, once for each wallpaper. It needs a still wallpaper.
 - **Much lighter while music plays**: the Beautiful lyrics on the desktop took about ten times more processor than they do now. Only what moves is drawn again (the lyrics, the bar, the neon frame), not the whole screen, and it looks the same.
 
 ### Español
 
+- **Reloj con profundidad**: un estilo nuevo para el reloj del escritorio, con la hora detrás de quien aparezca en tu fondo. El recorte se hace en tu equipo, una vez por cada fondo. Necesita un fondo que no sea animado.
 - **Mucho más ligero mientras suena música**: la letra «Beautiful» del escritorio gastaba unas diez veces más procesador que ahora. Solo se vuelve a dibujar lo que se mueve (la letra, la barra, el marco neón), no la pantalla entera, y se ve igual.
 
 ## [0.1.95]

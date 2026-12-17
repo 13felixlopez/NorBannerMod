@@ -26,6 +26,7 @@ pub mod session;
 pub mod shell_link;
 pub mod spectrum;
 pub mod status;
+pub mod subject;
 pub mod sysinfo;
 pub mod system;
 pub mod taskbar;

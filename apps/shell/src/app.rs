@@ -205,6 +205,8 @@ enum Work {
     Pinned(norbanner_shell::pins::Pin),
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
+    /// The subject of the wallpaper with that number, if it has one.
+    Subject(u32, Option<norbanner_shell::icons::IconImage>),
     /// A decoded wallpaper preview for the launcher gallery.
     WallpaperPreview(PathBuf, Option<norbanner_shell::icons::IconImage>),
     /// Claude Code's tokens, for the Claude widget.
@@ -1009,6 +1011,8 @@ pub struct App {
     wallpaper_source: Option<u32>,
     /// Rejects wallpaper results from an older file change.
     wallpaper_generation: u64,
+    /// The wallpaper whose subject is being looked for.
+    subject_wanted: Option<u32>,
     /// Files to drag out of the shelf, once this event is handled.
     pub drag_out: Option<Vec<PathBuf>>,
     state: SystemState,
@@ -1216,6 +1220,7 @@ impl App {
             theme: Theme::default(),
             wallpaper_source: None,
             wallpaper_generation: 0,
+            subject_wanted: None,
             drag_out: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
@@ -5674,6 +5679,14 @@ impl App {
                     self.mark_desks_dirty();
                     if self.config.theme.liquid_glass {
                         self.mark_all_dirty();
+                    }
+                }
+                Work::Subject(number, image) => {
+                    self.subject_wanted = None;
+                    if self.state.wallpaper.as_ref().map(|(n, _)| *n) == Some(number) {
+                        self.forget_subject();
+                        self.state.subject = Some((number, image.map(Arc::new)));
+                        self.mark_desks_dirty();
                     }
                 }
                 Work::WallpaperPreview(path, image) => {

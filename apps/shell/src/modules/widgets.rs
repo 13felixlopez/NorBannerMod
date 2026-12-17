@@ -433,17 +433,24 @@ fn draw_one(
         layer: ui.layer,
     };
     // Turned in depth, while editing too: what is seen is what it is.
-    let tilt = w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y);
+    // The depth clock shows part of the wallpaper: it cannot turn.
+    let depth = widget.kind == "clock" && widget.style == "depth";
+    let tilt = if depth {
+        None
+    } else {
+        w_ui.p.begin_tilt(r, widget.tilt, widget.tilt_y)
+    };
     // Paper notes are their own card.
     let paper = (widget.kind == "notes" && matches!(widget.style.as_str(), "list" | "sticky"))
         // The drip card is its own melting shape.
-        || (widget.kind == "music" && widget.style == "drip");
+        || (widget.kind == "music" && widget.style == "drip")
+        || depth;
     if !paper {
         card(&mut w_ui, widget, r, bounds);
     }
     let inner = r.inset(w_ui.t.padding.large);
     match widget.kind.as_str() {
-        "clock" => clock(&mut w_ui, widget, inner),
+        "clock" => clock(&mut w_ui, widget, inner, bounds),
         "music" => music(&mut w_ui, widget, r, inner),
         "lyrics" => lyrics(&mut w_ui, widget, r, inner),
         "calendar" => month(&mut w_ui, widget, inner),
@@ -1032,12 +1039,12 @@ fn liquid_glass(ui: &mut Ui, r: Rect, radius: f32, bounds: Rect) {
 
 // ---- clock ---------------------------------------------------------------
 
-fn clock(ui: &mut Ui, widget: &Widget, r: Rect) {
+fn clock(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let c = ui.state.clock;
     let twelve = ui.config.services.use_twelve_hour_clock;
     let (main, _, _) = accent(ui, widget);
     let p = *ui.pal;
-    if crate::modules::clocks::draw(ui, widget, r, main) {
+    if crate::modules::clocks::draw(ui, widget, r, main, bounds) {
         return;
     }
     match widget.style.as_str() {

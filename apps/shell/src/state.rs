@@ -247,6 +247,9 @@ pub struct SystemState {
     /// The wallpaper at the screen's size, for Norbanner's own desktop; the
     /// number changes with each new one.
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
+    /// What stands out in that wallpaper, cut out of it, for the depth
+    /// clock, with the wallpaper's number; no picture when nothing does.
+    pub subject: Option<(u32, Option<Arc<IconImage>>)>,
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,

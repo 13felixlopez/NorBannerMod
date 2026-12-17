@@ -637,6 +637,64 @@ impl App {
             .any(|d| (d.dirty || d.tick) && (!d.covered || d.raised()))
     }
 
+    /// Drops the wallpaper's cut out subject, its copy on the card too.
+    pub(super) fn forget_subject(&mut self) {
+        if let Some((number, _)) = self.state.subject.take() {
+            crate::render::paint::forget_image(crate::modules::clocks::subject_key(number));
+        }
+    }
+
+    /// Looks for what stands out in the wallpaper while a depth clock is on
+    /// the desktop, once for each wallpaper, on a worker.
+    fn keep_subject(&mut self) {
+        let wanted = self
+            .config
+            .desktop
+            .widgets
+            .iter()
+            .any(|w| w.kind == "clock" && w.style == "depth")
+            && crate::ui::still_wallpaper(&self.config, &self.state);
+        if !wanted {
+            if self.state.subject.is_some() {
+                self.forget_subject();
+                self.mark_desks_dirty();
+            }
+            return;
+        }
+        let Some((number, image)) = self.state.wallpaper.clone() else {
+            return;
+        };
+        if self.subject_wanted.is_some()
+            || self.state.subject.as_ref().map(|(n, _)| *n) == Some(number)
+        {
+            return;
+        }
+        self.subject_wanted = Some(number);
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let started = std::thread::Builder::new()
+            .name("wallpaper-subject".into())
+            .spawn(move || {
+                // SAFETY: COM and the priority of this worker thread only.
+                unsafe {
+                    use windows::Win32::System::{
+                        Com::{COINIT_MULTITHREADED, CoInitializeEx},
+                        Threading::{
+                            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                        },
+                    };
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                let subject = norbanner_shell::subject::cut_out(&image);
+                let _ = tx.send(super::Work::Subject(number, subject));
+                super::wake(control);
+            });
+        if started.is_err() {
+            self.subject_wanted = None;
+        }
+    }
+
     /// Once a second: what changes with time redraws, the load is sampled
     /// for a system widget, and layers learn whether windows cover them.
     pub(super) fn desk_second(&mut self, clock_minute_changed: bool) {
@@ -647,6 +705,7 @@ impl App {
             desk.check_covered();
         }
         self.sync_live(false);
+        self.keep_subject();
         if self.config.desktop.icons && desktop_items::stamp() != self.desk_items_stamp {
             self.request_desk_items();
         }
