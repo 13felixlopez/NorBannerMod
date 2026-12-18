@@ -53,7 +53,21 @@ pub(crate) fn allow_foreground() {
 }
 
 pub fn open(id: &str) -> Result<(), LaunchError> {
-    shell_execute(w!("open"), id, None)
+    shell_execute(w!("open"), target(id), None)
+}
+
+/// The Settings app's entry in `shell:AppsFolder`.
+const SETTINGS_APP: &str = "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+
+/// What to open for `id`. Windows' Settings opens through its `ms-settings:`
+/// link, as Explorer opens it: activated as a packaged app from another
+/// process, it failed on some machines with "Class not registered" (#37).
+fn target(id: &str) -> &str {
+    if id.eq_ignore_ascii_case(SETTINGS_APP) {
+        "ms-settings:"
+    } else {
+        id
+    }
 }
 
 /// Opens `id` on a thread of its own, as [`open`] does, without waiting: a
@@ -602,11 +616,27 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
     }
 }
 
-/// Requests focus once. A later user action, such as Alt+Tab, must win over
-/// this request; synthetic mouse input must not force it back.
+/// Requests focus, right after the click or key that asked for it. Windows
+/// gives the foreground only to the program behind the last input, and may
+/// refuse it to the dock (which never takes the focus): with a window in
+/// front, often a maximized one, the app then stayed behind it. Refused, the
+/// dock makes an input of its own and asks once more, then switches to it
+/// as Alt+Tab does. Nothing is asked later, so a later user action, such as
+/// Alt+Tab, still wins.
 unsafe fn bring_to_front(hwnd: HWND) -> bool {
     // SAFETY: Calls on another window; they fail without effect if it is gone.
-    unsafe { SetForegroundWindow(hwnd).as_bool() }
+    unsafe {
+        if SetForegroundWindow(hwnd).as_bool() {
+            return true;
+        }
+        claim_input();
+        if SetForegroundWindow(hwnd).as_bool() {
+            return true;
+        }
+        crate::log::line("Windows refused the foreground twice; switching as Alt+Tab does");
+        SwitchToThisWindow(hwnd, true);
+        GetForegroundWindow() == hwnd
+    }
 }
 
 /// Stack peers beneath the confirmed foreground window, never above it.
@@ -677,6 +707,14 @@ mod tests {
         },
         core::BOOL,
     };
+
+    #[test]
+    fn settings_opens_through_its_link() {
+        assert_eq!(target(SETTINGS_APP), "ms-settings:");
+        assert_eq!(target(&SETTINGS_APP.to_uppercase()), "ms-settings:");
+        let other = "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        assert_eq!(target(other), other);
+    }
 
     struct Desktop {
         windows: Vec<HWND>,

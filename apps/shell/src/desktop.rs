@@ -25,11 +25,12 @@ use windows::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, EnumWindows, FindWindowExW, FindWindowW, GA_ROOT,
             GW_HWNDPREV, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetLayeredWindowAttributes,
-            GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_TOP,
-            IsIconic, IsWindowVisible, LWA_ALPHA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+            GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+            HWND_TOP, IsIconic, IsWindowVisible, LWA_ALPHA, RemovePropW, SW_HIDE,
+            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetLayeredWindowAttributes,
+            SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_POPUP, WindowFromPoint,
         },
     },
     core::{BOOL, w},
@@ -579,6 +580,49 @@ fn class_of(hwnd: HWND) -> String {
     // SAFETY: The buffer outlives the call, which returns the length.
     let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
     String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+/// Marks Windows' icon view as hidden by Norbanner, across processes: only
+/// a view hidden here is shown again, never one the user hid.
+const HIDDEN_MARK: windows::core::PCWSTR = w!("Norbanner.HidDesktopIcons");
+
+/// Windows' own desktop icons: its list view, inside the desktop host.
+fn windows_icon_view() -> Option<HWND> {
+    let host = desktop_host()?;
+    // SAFETY: Read-only window searches.
+    unsafe {
+        let view = FindWindowExW(Some(host), None, w!("SHELLDLL_DefView"), None).ok()?;
+        FindWindowExW(Some(view), None, w!("SysListView32"), None).ok()
+    }
+}
+
+/// Hides Windows' own desktop icons while Norbanner's desktop shows its
+/// own (`hidden`), or shows them again: two copies otherwise, Windows' ones
+/// showing through wherever Norbanner's layer is not in front of them.
+/// Windows does not keep this: Explorer shows them again when it restarts.
+pub fn hide_windows_icons(hidden: bool) {
+    let Some(list) = windows_icon_view() else {
+        return;
+    };
+    // SAFETY: Window properties and visibility of Explorer's list view; it
+    // ignores both if it is gone.
+    unsafe {
+        let marked = !GetPropW(list, HIDDEN_MARK).0.is_null();
+        let shown = IsWindowVisible(list).as_bool();
+        if hidden && shown {
+            let _ = SetPropW(
+                list,
+                HIDDEN_MARK,
+                Some(windows::Win32::Foundation::HANDLE(1 as _)),
+            );
+            let _ = ShowWindow(list, SW_HIDE);
+        } else if !hidden && marked {
+            let _ = RemovePropW(list, HIDDEN_MARK);
+            if !shown {
+                let _ = ShowWindow(list, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
 }
 
 /// The top-level window that shows Windows' desktop icons: Progman, or the

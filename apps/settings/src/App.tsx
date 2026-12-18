@@ -591,7 +591,7 @@ export function App() {
               const chosen = config.theme.source === "custom" && config.theme.sourceColor.toLowerCase() === colour;
               return (
                 <button key={colour} type="button" role="radio" aria-checked={chosen} aria-label={colour}
-                  className="colour-choice" style={{ background: colour }}
+                  className="colour-choice" style={{ background: colour, "--c": colour } as CSSProperties}
                   onClick={() => change({ theme: { source: "custom", sourceColor: colour } })} />
               );
             })}

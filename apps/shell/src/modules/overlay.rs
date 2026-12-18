@@ -340,10 +340,11 @@ fn pixel_width(text: &str, cell: f32) -> f32 {
     (n * 6.0 - 1.0).max(0.0) * cell
 }
 
-/// `text` in pixel letters, centred on `cx`, its top at `top`.
-fn pixel_text(p: &mut Painter, text: &str, cx: f32, top: f32, cell: f32, c: Color) {
+/// `text` in pixel letters with no gaps between the pixels, centred on
+/// `cx`, its top at `top`.
+fn solid_text(p: &mut Painter, text: &str, cx: f32, top: f32, cell: f32, c: Color) {
+    let block = cell + 0.5;
     let mut x = cx - pixel_width(text, cell) / 2.0;
-    let block = (cell * 0.88).max(1.0);
     for ch in text.chars() {
         if let Some(rows) = glyph(ch) {
             for (row, bits) in rows.iter().enumerate() {
@@ -363,275 +364,636 @@ fn pixel_text(p: &mut Painter, text: &str, cx: f32, top: f32, cell: f32, c: Colo
 }
 
 // ---- Star Play -------------------------------------------------------------
+//
+// A HUD on pure black: a frame of cut corners, glitch streaks, a grid floor
+// running at you, the countdown in a bevelled box and YES / NO as bevelled
+// buttons. White, with touches of red.
+
+/// The red of the touches.
+const RED: Color = Color::rgba(1.0, 0.16, 0.22, 1.0);
+const WHITE: Color = Color::rgba(1.0, 1.0, 1.0, 1.0);
+const BLACK: Color = Color::rgba(0.0, 0.0, 0.0, 1.0);
+
+/// A star in pixels, nine wide.
+const STAR: [&str; 9] = [
+    "000010000",
+    "000111000",
+    "000111000",
+    "111111111",
+    "011111110",
+    "001111100",
+    "001111100",
+    "011101110",
+    "110000011",
+];
+
+/// `rows` of pixels centred on `cx`, their top at `top`.
+fn pixel_bitmap(p: &mut Painter, rows: &[&str], cx: f32, top: f32, cell: f32, c: Color) {
+    let w = rows.first().map_or(0, |row| row.len()) as f32 * cell;
+    let block = cell + 0.5;
+    for (row, bits) in rows.iter().enumerate() {
+        for (col, bit) in bits.bytes().enumerate() {
+            if bit == b'1' {
+                p.rect(
+                    Rect::new(
+                        cx - w / 2.0 + col as f32 * cell,
+                        top + row as f32 * cell,
+                        block,
+                        block,
+                    ),
+                    0.0,
+                    c,
+                );
+            }
+        }
+    }
+}
+
+/// `r` with its corners cut by `cut`: an octagon, clockwise from the top left.
+fn bevelled(r: Rect, cut: f32) -> [(f32, f32); 8] {
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
+    [
+        (x0 + cut, y0),
+        (x1 - cut, y0),
+        (x1, y0 + cut),
+        (x1, y1 - cut),
+        (x1 - cut, y1),
+        (x0 + cut, y1),
+        (x0, y1 - cut),
+        (x0, y0 + cut),
+    ]
+}
+
+/// A bevelled box: filled with `fill`, rimmed with `rim` (width, colour).
+fn bevelled_box(p: &mut Painter, r: Rect, cut: f32, fill: Color, rim: (f32, Color)) {
+    let points = bevelled(r, cut);
+    p.shape(&points, fill, fill, None);
+    let mut closed = points.to_vec();
+    closed.push(points[0]);
+    p.polyline(&closed, rim.0, rim.1);
+}
+
+/// `n` slanted stripes, `h` tall, the first starting at `x`.
+fn stripes(p: &mut Painter, x: f32, y: f32, h: f32, n: u32, c: Color) {
+    let w = h * 0.5;
+    for k in 0..n {
+        let x = x + k as f32 * h * 1.05;
+        p.shape(
+            &[
+                (x + h * 0.55, y),
+                (x + h * 0.55 + w, y),
+                (x + w, y + h),
+                (x, y + h),
+            ],
+            c,
+            c,
+            None,
+        );
+    }
+}
+
+/// How wide [`stripes`] are.
+fn stripes_width(h: f32, n: u32) -> f32 {
+    (n as f32 - 1.0) * h * 1.05 + h * 1.05
+}
+
+/// A circle's rim.
+fn ring(p: &mut Painter, cx: f32, cy: f32, radius: f32, width: f32, c: Color) {
+    let points: Vec<(f32, f32)> = (0..=36)
+        .map(|k| {
+            let a = k as f32 / 36.0 * TAU;
+            (cx + radius * a.cos(), cy + radius * a.sin())
+        })
+        .collect();
+    p.polyline(&points, width, c);
+}
+
+/// The frame of the screen: corners cut and bracketed, edges faint, red
+/// stripes by the top corners.
+fn hud_frame(p: &mut Painter, r: Rect, s: f32) {
+    let m = s * 0.03;
+    let cut = s * 0.035;
+    let lw = (s * 0.0022).max(1.5);
+    let (x0, y0, x1, y1) = (r.x + m, r.y + m, r.right() - m, r.bottom() - m);
+    let (ax, ay) = (r.w * 0.17, r.h * 0.17);
+    let bright = WHITE.with_alpha(0.8);
+    for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+        let (cx, cy) = (
+            if sx > 0.0 { x0 } else { x1 },
+            if sy > 0.0 { y0 } else { y1 },
+        );
+        p.polyline(
+            &[
+                (cx, cy + sy * ay),
+                (cx, cy + sy * cut),
+                (cx + sx * cut, cy),
+                (cx + sx * ax, cy),
+            ],
+            lw,
+            bright,
+        );
+    }
+    // The faint rest of the edges, with a gap after each bracket.
+    let faint = WHITE.with_alpha(0.22);
+    let gap = s * 0.02;
+    p.line((x0 + ax + gap, y0), (x1 - ax - gap, y0), lw * 0.7, faint);
+    p.line((x0 + ax + gap, y1), (x1 - ax - gap, y1), lw * 0.7, faint);
+    p.line((x0, y0 + ay + gap), (x0, y1 - ay - gap), lw * 0.7, faint);
+    p.line((x1, y0 + ay + gap), (x1, y1 - ay - gap), lw * 0.7, faint);
+    // Stripes: red at the top, white at the bottom.
+    let h = s * 0.016;
+    let n = 6;
+    let inset = cut + s * 0.025;
+    stripes(p, x0 + inset, y0 + s * 0.018, h, n, RED.with_alpha(0.9));
+    stripes(
+        p,
+        x1 - inset - stripes_width(h, n),
+        y0 + s * 0.018,
+        h,
+        n,
+        RED.with_alpha(0.9),
+    );
+    stripes(
+        p,
+        x0 + inset,
+        y1 - s * 0.018 - h,
+        h,
+        4,
+        WHITE.with_alpha(0.5),
+    );
+    stripes(
+        p,
+        x1 - inset - stripes_width(h, 4),
+        y1 - s * 0.018 - h,
+        h,
+        4,
+        WHITE.with_alpha(0.5),
+    );
+}
+
+/// A grid floor from `horizon` down, its lines coming at you.
+fn grid_floor(p: &mut Painter, r: Rect, horizon: f32, t: f32, speed: f32) {
+    let (cx, _) = r.center();
+    let depth = r.bottom() - horizon;
+    if depth <= 0.0 {
+        return;
+    }
+    let lw = (r.h * 0.0012).max(1.0);
+    let rows = 12;
+    let run = (t * speed).fract();
+    for k in 0..rows {
+        let z = (k as f32 + run) / rows as f32;
+        let y = horizon + depth * z * z;
+        p.line(
+            (r.x, y),
+            (r.right(), y),
+            lw,
+            WHITE.with_alpha(0.03 + 0.17 * z),
+        );
+    }
+    for k in -14..=14 {
+        let k = k as f32;
+        p.line(
+            (cx + k * r.w * 0.035, horizon),
+            (cx + k * r.w * 0.11, r.bottom()),
+            lw,
+            WHITE.with_alpha(0.12),
+        );
+    }
+    // The far end fades into black.
+    p.rect_vgradient(
+        Rect::new(r.x, horizon - 1.0, r.w, depth * 0.4),
+        0.0,
+        BLACK,
+        BLACK.with_alpha(0.0),
+    );
+}
+
+/// Short broken streaks across the screen, white and some red, jumping a
+/// few times a second.
+fn glitch_streaks(p: &mut Painter, r: Rect, s: f32, t: f32) {
+    for k in 0..22u32 {
+        let tick = (t * 6.0) as u32 * 31 + k * 7;
+        if rnd(tick, 58) < 0.3 {
+            continue;
+        }
+        let y = r.y + r.h * rnd(k, 51);
+        let len = r.w * (0.02 + 0.16 * rnd(tick, 52));
+        let edge = r.w * 0.38 * rnd(tick, 54);
+        let x = if rnd(k, 53) > 0.5 {
+            r.x + edge
+        } else {
+            r.right() - len - edge
+        };
+        let thick = s * (0.0015 + 0.005 * rnd(tick, 55));
+        let colour = if rnd(k, 56) > 0.75 { RED } else { WHITE };
+        p.rect(
+            Rect::new(x, y, len, thick),
+            0.0,
+            colour.with_alpha(0.06 + 0.3 * rnd(tick, 57)),
+        );
+    }
+}
+
+/// Lines running out from both sides of a centred thing of half-width
+/// `half` at `y`, as speed lines.
+fn side_lines(p: &mut Painter, cx: f32, y: f32, half: f32, s: f32, t: f32) {
+    let lw = (s * 0.0018).max(1.2);
+    for (k, dy) in [-0.012, 0.0, 0.012].into_iter().enumerate() {
+        let k = k as u32;
+        let len = s * (0.12 + 0.08 * rnd(k + (t * 4.0) as u32 * 5, 61));
+        let alpha = [0.45, 0.85, 0.35][k as usize];
+        for side in [-1.0f32, 1.0] {
+            let from = cx + side * (half + s * 0.02);
+            p.line(
+                (from, y + dy * s),
+                (from + side * len, y + dy * s),
+                lw,
+                WHITE.with_alpha(alpha),
+            );
+        }
+    }
+}
 
 fn star_play(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>, no: bool) {
-    let pal = *ui.pal;
+    match entering {
+        Some(e) => tv_off(ui, r, e, |ui| star_play_scene(ui, r, t, Some(e), no)),
+        None => {
+            star_play_scene(ui, r, t, None, no);
+            // Powering on like a tube: a line that opens to the whole screen.
+            power_on(ui, r, out_cubic(t / 0.45));
+        }
+    }
+}
+
+/// Going in, as an old television switched off: the picture squeezed into
+/// a bright line, the line into a dot, the dot gone; then the desktop.
+fn tv_off(ui: &mut Ui, r: Rect, e: f32, picture: impl FnOnce(&mut Ui)) {
     let (cx, cy) = r.center();
     let s = r.w.min(r.h);
-    let white = Color::rgba(1.0, 1.0, 1.0, 1.0);
-    let black = Color::rgba(0.0, 0.0, 0.0, 1.0);
+    let down = ramp(e, 0.04, 0.3);
+    let across = ramp(e, 0.3, 0.5);
+    let dot = ramp(e, 0.48, 0.68);
+    let back = ramp(e, 0.7, 0.86);
+    // Black behind it, until the desktop comes back at once.
+    ui.p.rect(r, 0.0, BLACK.with_alpha(1.0 - back));
+    // Faster and faster, as the tube lets go; brighter as it narrows.
+    let sy = (1.0 - down * down).max(0.005);
+    let sx = (1.0 - across * across).max(0.004);
+    let light = down.powf(0.7);
+    if across < 1.0 {
+        let band = Rect::new(cx - r.w * sx / 2.0, cy - r.h * sy / 2.0, r.w * sx, r.h * sy);
+        // Nothing reaches out of the narrowing picture.
+        ui.p.clip(band);
+        ui.p.push_scale_xy(sx, sy, cx, cy);
+        picture(ui);
+        ui.p.rect(r, 0.0, WHITE.with_alpha(0.92 * light));
+        ui.p.pop_transform();
+        ui.p.unclip();
+        ui.p.glow(band, 0.0, WHITE.with_alpha(light), s * 0.035);
+    }
+    // The dot, glowing, then going out.
+    if across > 0.6 && dot < 1.0 {
+        let left = 1.0 - dot;
+        ui.p.radial(
+            cx,
+            cy,
+            s * 0.06 * left.max(0.25),
+            &[
+                (0.0, WHITE.with_alpha(0.75 * left)),
+                (0.35, Color::rgba(0.85, 0.9, 1.0, 0.25 * left)),
+                (1.0, WHITE.with_alpha(0.0)),
+            ],
+        );
+        ui.p.circle(
+            cx,
+            cy,
+            s * 0.005 * (0.3 + 0.7 * left),
+            WHITE.with_alpha(left),
+        );
+    }
+}
+
+fn star_play_scene(ui: &mut Ui, r: Rect, t: f32, entering: Option<f32>, no: bool) {
+    let (cx, cy) = r.center();
+    let s = r.w.min(r.h);
+    let lw = (s * 0.0022).max(1.5);
     let e = entering.unwrap_or(0.0);
     let going = entering.is_some();
-    // Going in: the scene gives way, broken into pixels.
-    let clear = if going { ramp(e, 0.2, ENTER) } else { 0.0 };
-    let scene = 1.0 - clear;
-    let warp = if going { out_cubic(e / 0.6) } else { 0.0 };
-    // Powering on like a tube: a line that opens to the whole screen.
-    let open = out_cubic(t / 0.45);
+    let scene = 1.0;
+    // Going in: the stars streak as the picture goes.
+    let warp = if going { out_cubic(e / 0.3) * 0.6 } else { 0.0 };
+    let horizon = cy + s * 0.25;
 
     ui.p.faded(scene, |p| {
-        // An arcade screen: pure black, with stars racing at you; faster,
-        // and streaking, going in.
-        p.rect(r, 0.0, black);
+        p.rect(r, 0.0, BLACK);
+        // Stars racing at you behind it all, faint; streaking, going in.
         let speed = 0.12 + warp * 1.6;
         let reach = (r.w * r.w + r.h * r.h).sqrt() * 0.55;
-        for i in 0..160u32 {
+        for i in 0..120u32 {
             let angle = rnd(i, 1) * TAU;
             let z = (rnd(i, 2) + t * speed * (0.6 + rnd(i, 3))).fract();
             let depth = z * z;
             let (dx, dy) = (angle.cos(), angle.sin());
             let far = reach * depth;
             let (x, y) = (cx + dx * far, cy + dy * far);
-            let size = (1.0 + 2.5 * depth) * (s / 1000.0).max(0.7);
-            let alpha = ramp(z, 0.0, 0.25) * (0.35 + 0.5 * rnd(i, 4));
+            let size = (1.0 + 2.0 * depth) * (s / 1000.0).max(0.7);
+            let alpha = ramp(z, 0.0, 0.25) * (0.2 + 0.35 * rnd(i, 4)) * (1.0 + warp);
+            let colour = if rnd(i, 5) > 0.85 { RED } else { WHITE };
             if warp > 0.05 {
                 let tail = reach * 0.25 * warp * depth;
                 p.line(
                     (x - dx * tail, y - dy * tail),
                     (x, y),
                     size,
-                    white.with_alpha(alpha),
+                    colour.with_alpha(alpha),
                 );
             } else {
-                p.rect(Rect::new(x, y, size, size), 0.0, white.with_alpha(alpha));
+                p.rect(Rect::new(x, y, size, size), 0.0, colour.with_alpha(alpha));
             }
         }
+        grid_floor(p, r, horizon, t, 0.5 + warp * 3.0);
+        glitch_streaks(p, r, s, t);
+        hud_frame(p, r, s);
 
-        // Light streaks across the screen, as on a worn tube.
-        for k in 0..7u32 {
-            let y = r.y + r.h * rnd(k, 31);
-            let drift = (t * (0.05 + 0.08 * rnd(k, 32))).fract() * r.h;
-            let y = r.y + (y - r.y + drift) % r.h;
-            let thick = s * (0.002 + 0.006 * rnd(k, 33));
-            let colour = if k % 2 == 0 {
-                pal.primary
-            } else {
-                pal.tertiary
-            };
-            p.rect(
-                Rect::new(r.x, y, r.w, thick),
-                0.0,
-                colour.with_alpha(0.05 + 0.07 * rnd(k, 34)),
-            );
-        }
-
-        // STAR PLAY dropping in, glitching: the theme's two accents split
-        // apart from the white letters, jumping every few frames.
+        // The star and STAR PLAY dropping in, glitching: a red copy split
+        // off to one side, a faint white one to the other.
         let arrive = out_cubic(ramp(t, 0.35, ENTRANCE));
         let lift = (1.0 - arrive) * -s * 0.25 - warp * s * 0.05;
-        let title = "STAR PLAY";
-        let cell = (r.w * 0.82 / (6.0 * title.len() as f32)).min(s * 0.019);
-        let title_top = cy - s * 0.27 + lift;
         let tick = (t * 9.0) as u32;
         let jump = if rnd(tick, 41) > 0.7 {
             1.0 + 2.5 * rnd(tick, 42)
         } else {
             1.0
         };
-        let split = cell * 0.55 * jump;
         let shake = if rnd(tick, 43) > 0.85 {
-            cell * (rnd(tick, 44) - 0.5)
+            s * 0.012 * (rnd(tick, 44) - 0.5)
         } else {
             0.0
         };
+        let title = "STAR PLAY";
+        let cell = (r.w * 0.7 / (6.0 * title.len() as f32)).min(s * 0.017);
+        let title_top = cy - s * 0.29 + lift;
+        let split = cell * 0.35 * jump;
+        let star_cell = s * 0.009;
+        let star_top = title_top - star_cell * 9.0 - s * 0.035;
         p.faded(arrive, |p| {
-            pixel_text(
+            pixel_bitmap(
                 p,
-                title,
-                cx + split + shake,
-                title_top,
-                cell,
-                pal.tertiary.with_alpha(0.9),
+                &STAR,
+                cx - split + shake,
+                star_top,
+                star_cell,
+                RED.with_alpha(0.85),
             );
-            pixel_text(
+            pixel_bitmap(p, &STAR, cx + shake, star_top, star_cell, WHITE);
+            side_lines(
+                p,
+                cx,
+                star_top + star_cell * 4.5,
+                star_cell * 4.5 + s * 0.03,
+                s,
+                t,
+            );
+            solid_text(
                 p,
                 title,
                 cx - split + shake,
                 title_top,
                 cell,
-                pal.primary.with_alpha(0.9),
+                RED.with_alpha(0.8),
             );
-            pixel_text(p, title, cx + shake, title_top, cell, white);
+            solid_text(
+                p,
+                title,
+                cx + split + shake,
+                title_top,
+                cell,
+                WHITE.with_alpha(0.22),
+            );
+            solid_text(p, title, cx + shake, title_top, cell, WHITE);
         });
     });
 
-    // CONTINUE? YES (Norbanner) or NO (plain Windows), the countdown and
-    // its pips: these answer the pointer and the arrows.
+    // CONTINUE?, the countdown in its box, then YES (Norbanner) or NO
+    // (plain Windows): these answer the pointer and the arrows.
     let shown = ramp(t, 0.6, ENTRANCE) * scene;
-    if shown > 0.0 {
-        let cell = s * 0.009;
-        let ask_top = cy - cell * 3.0;
-        ui.p.faded(shown, |p| {
-            pixel_text(
+    if shown <= 0.0 {
+        return;
+    }
+    let small = s * 0.0034;
+    let ask_cell = s * 0.0068;
+    let ask_top = cy - s * 0.135;
+    let ask = word("star_continue");
+    let left = (COUNTDOWN - (t - ENTRANCE).max(0.0)).max(0.0);
+    let seconds = left.ceil() as u32;
+    let box_r = Rect::new(cx - s * 0.13, cy - s * 0.03, s * 0.26, s * 0.095);
+    let box_cut = s * 0.022;
+    ui.p.faded(shown, |p| {
+        solid_text(p, ask, cx, ask_top, ask_cell, WHITE.with_alpha(0.92));
+        // A line to each side of the question.
+        let half = pixel_width(ask, ask_cell) / 2.0 + s * 0.025;
+        let y = ask_top + ask_cell * 3.5;
+        for side in [-1.0f32, 1.0] {
+            p.line(
+                (cx + side * half, y),
+                (cx + side * (half + s * 0.07), y),
+                lw * 0.8,
+                WHITE.with_alpha(0.6),
+            );
+        }
+
+        // The countdown, held on NO.
+        side_lines(p, cx, box_r.y + box_r.h / 2.0, box_r.w / 2.0, s, t);
+        p.glow(box_r, box_cut, WHITE.with_alpha(0.25), s * 0.012);
+        bevelled_box(
+            p,
+            box_r,
+            box_cut,
+            BLACK.with_alpha(0.88),
+            (lw * 1.3, WHITE.with_alpha(0.95)),
+        );
+        let inner = box_r.inset(s * 0.008);
+        let points = bevelled(inner, box_cut * 0.7);
+        p.polyline(
+            &[points[7], points[0], points[1]],
+            lw * 0.7,
+            WHITE.with_alpha(0.3),
+        );
+        let digit_cell = s * 0.0085;
+        let digit_top = box_r.y + (box_r.h - digit_cell * 7.0) / 2.0;
+        if no {
+            solid_text(p, "--", cx, digit_top, digit_cell, WHITE.with_alpha(0.45));
+        } else {
+            let number = seconds.max(if going { 0 } else { 1 }).to_string();
+            let w = pixel_width(&number, digit_cell);
+            solid_text(p, &number, cx - s * 0.012, digit_top, digit_cell, WHITE);
+            solid_text(
                 p,
-                word("star_continue"),
+                "S",
+                cx - s * 0.012 + w / 2.0 + s * 0.022,
+                digit_top + digit_cell * 7.0 - small * 1.2 * 7.0,
+                small * 1.2,
+                WHITE.with_alpha(0.85),
+            );
+            // A red bar running out under the number.
+            let bar_w = (inner.w - box_cut * 2.0) * (left / COUNTDOWN);
+            p.rect(
+                Rect::new(
+                    cx - (inner.w - box_cut * 2.0) / 2.0,
+                    inner.bottom() - s * 0.006,
+                    bar_w,
+                    s * 0.0035,
+                ),
+                0.0,
+                RED,
+            );
+            solid_text(
+                p,
+                word("star_auto"),
                 cx,
-                ask_top,
-                cell,
-                white.with_alpha(0.9),
+                box_r.y - s * 0.038,
+                small,
+                WHITE.with_alpha(0.55),
             );
-        });
-        let choice_cell = s * 0.011;
-        let row_top = ask_top + cell * 12.0;
-        let gap = choice_cell * 14.0;
-        let answers = [
-            (word("star_yes"), "NORBANNER", false, cx - gap),
-            (word("star_no"), "WINDOWS", true, cx + gap),
-        ];
-        let small = s * 0.0042;
-        for (label, detail, is_no, x) in answers {
-            let selected = is_no == no;
-            let w = pixel_width(label, choice_cell);
-            let hit = Rect::new(
-                x - w / 2.0 - choice_cell * 4.0,
-                row_top - choice_cell * 2.0,
-                w + choice_cell * 8.0,
-                choice_cell * 11.0 + small * 12.0,
-            );
-            let hovered = !going && ui.hovered(hit);
-            // Chosen and going in: it flashes.
-            let flash =
-                going && selected && ((entering.unwrap_or(0.0) * 14.0) as u32).is_multiple_of(2);
-            let ink = if selected {
-                if is_no { pal.error } else { pal.primary }
+        }
+    });
+
+    let bw = s * 0.29;
+    let bh = s * 0.09;
+    let top = cy + s * 0.11;
+    let gap = s * 0.035;
+    let answers = [
+        (word("star_yes"), "NORBANNER", false, cx - gap / 2.0 - bw),
+        (word("star_no"), "WINDOWS", true, cx + gap / 2.0),
+    ];
+    let label_cell = s * 0.0072;
+    let cut = s * 0.02;
+    for (label, detail, is_no, x) in answers {
+        let selected = is_no == no;
+        let b = Rect::new(x, top, bw, bh);
+        let hit = Rect::new(b.x, b.y, b.w, b.h + s * 0.04);
+        let hovered = !going && ui.hovered(hit);
+        // Chosen and going in: it flashes.
+        let flash = going && selected && ((e * 14.0) as u32).is_multiple_of(2);
+        let ink = if is_no { RED } else { WHITE };
+        ui.p.faded(shown, |p| {
+            if selected {
+                p.glow(b, cut, ink.with_alpha(0.6), s * 0.02);
+            }
+            let rim = if selected {
+                (lw * 2.0, ink)
             } else if hovered {
-                white
+                (lw, WHITE.with_alpha(0.85))
             } else {
-                white.with_alpha(0.55)
+                (lw, WHITE.with_alpha(0.5))
             };
-            ui.p.faded(shown, |p| {
+            bevelled_box(p, b, cut, BLACK.with_alpha(0.9), rim);
+            // A second, broken line inside the top left, as on a HUD.
+            let inner = bevelled(b.inset(s * 0.007), cut * 0.75);
+            p.polyline(
+                &[
+                    inner[6],
+                    inner[7],
+                    inner[0],
+                    (inner[0].0 + bw * 0.25, inner[0].1),
+                ],
+                lw * 0.7,
+                WHITE.with_alpha(if selected { 0.5 } else { 0.2 }),
+            );
+            let sh = s * 0.011;
+            let n = 4;
+            stripes(
+                p,
+                b.right() - cut - s * 0.012 - stripes_width(sh, n),
+                b.bottom() - s * 0.008 - sh,
+                sh,
+                n,
                 if selected {
-                    p.glow(hit, 0.0, ink.with_alpha(0.35), choice_cell * 3.0);
-                    // The arrow before the chosen answer.
-                    pixel_text(
+                    RED
+                } else {
+                    WHITE.with_alpha(0.25)
+                },
+            );
+            // The icon: a tick or a cross in a ring.
+            let (ix, iy) = (b.x + bh * 0.6, b.y + bh / 2.0);
+            let ir = bh * 0.24;
+            let icon_ink = if selected { ink } else { WHITE.with_alpha(0.6) };
+            ring(p, ix, iy, ir, lw * 1.2, icon_ink);
+            if is_no {
+                let d = ir * 0.42;
+                p.line((ix - d, iy - d), (ix + d, iy + d), lw * 1.3, icon_ink);
+                p.line((ix + d, iy - d), (ix - d, iy + d), lw * 1.3, icon_ink);
+            } else {
+                p.polyline(
+                    &[
+                        (ix - ir * 0.45, iy),
+                        (ix - ir * 0.1, iy + ir * 0.35),
+                        (ix + ir * 0.5, iy - ir * 0.35),
+                    ],
+                    lw * 1.3,
+                    icon_ink,
+                );
+            }
+            if !flash {
+                let lx = b.x + bw * 0.56;
+                let ly = b.y + (bh - label_cell * 7.0) / 2.0;
+                if selected {
+                    solid_text(
                         p,
-                        ">",
-                        x - w / 2.0 - choice_cell * 4.0,
-                        row_top,
-                        choice_cell,
-                        ink,
+                        label,
+                        lx + label_cell * 0.5,
+                        ly,
+                        label_cell,
+                        RED.with_alpha(0.55),
                     );
                 }
-                if !flash {
-                    // The same split as the title, softer.
-                    if selected {
-                        pixel_text(
-                            p,
-                            label,
-                            x + choice_cell * 0.5,
-                            row_top,
-                            choice_cell,
-                            pal.tertiary.with_alpha(0.6),
-                        );
-                    }
-                    pixel_text(p, label, x, row_top, choice_cell, ink);
-                }
-                pixel_text(
+                solid_text(
                     p,
-                    detail,
-                    x,
-                    row_top + choice_cell * 9.0,
-                    small,
-                    white.with_alpha(if selected { 0.8 } else { 0.4 }),
-                );
-            });
-            if !going {
-                ui.click(hit, Action::StarChoose(!is_no));
-            }
-        }
-        // The countdown for YES, and five pips going out; held on NO.
-        let below = row_top + choice_cell * 9.0 + small * 16.0;
-        let left = (COUNTDOWN - (t - ENTRANCE).max(0.0)).max(0.0);
-        let seconds = left.ceil() as u32;
-        if !no {
-            ui.p.faded(shown, |p| {
-                let caption = format!(
-                    "{} {}",
-                    word("star_auto"),
-                    seconds.max(if going { 0 } else { 1 })
-                );
-                pixel_text(p, &caption, cx, below, small, pal.tertiary.mix(white, 0.3));
-                let pip = small * 5.0;
-                let gap = small * 3.0;
-                let row_w = pip * 5.0 + gap * 4.0;
-                let y = below + small * 12.0;
-                for k in 0..5u32 {
-                    let x = cx - row_w / 2.0 + k as f32 * (pip + gap);
-                    let lit = (left - k as f32).clamp(0.0, 1.0);
-                    p.rect(Rect::new(x, y, pip, pip), 0.0, white.with_alpha(0.12));
-                    if lit > 0.0 {
-                        p.rect(
-                            Rect::new(x, y, pip, pip),
-                            0.0,
-                            pal.primary.mix(white, 0.2).with_alpha(lit),
-                        );
-                    }
-                }
-            });
-        }
-    }
-
-    // Going in: a flash, then pixels clearing away to the desktop.
-    if going {
-        let flash = 1.0 - ramp(e, 0.05, 0.35);
-        if flash > 0.0 && e > 0.05 {
-            ui.p.rect(r, 0.0, white.with_alpha(0.55 * flash));
-        }
-        let block = (s / 22.0).max(24.0);
-        let cols = (r.w / block).ceil() as u32;
-        let rows = (r.h / block).ceil() as u32;
-        let colours = [pal.primary, pal.tertiary, pal.secondary, black];
-        for row in 0..rows {
-            for col in 0..cols {
-                let i = row * cols + col;
-                let stays = rnd(i, 77);
-                if stays <= clear {
-                    continue;
-                }
-                let fade = ((stays - clear) * 4.0).min(1.0) * ramp(e, 0.15, 0.3);
-                if fade <= 0.0 {
-                    continue;
-                }
-                let c = colours[(rnd(i, 78) * 4.0) as usize % 4];
-                ui.p.rect(
-                    Rect::new(
-                        r.x + col as f32 * block,
-                        r.y + row as f32 * block,
-                        block,
-                        block,
-                    ),
-                    0.0,
-                    c.with_alpha(0.9 * fade),
+                    label,
+                    lx,
+                    ly,
+                    label_cell,
+                    if selected || hovered {
+                        WHITE
+                    } else {
+                        WHITE.with_alpha(0.6)
+                    },
                 );
             }
+            solid_text(
+                p,
+                detail,
+                b.x + bw / 2.0,
+                b.bottom() + s * 0.016,
+                small,
+                WHITE.with_alpha(if selected { 0.8 } else { 0.4 }),
+            );
+        });
+        if !going {
+            ui.click(hit, Action::StarChoose(!is_no));
         }
     }
+}
 
-    // Powering on: black above and below a line that opens.
-    if open < 1.0 {
-        let half = r.h / 2.0 * open;
-        ui.p.rect(Rect::new(r.x, r.y, r.w, cy - half - r.y), 0.0, black);
-        ui.p.rect(
-            Rect::new(r.x, cy + half, r.w, r.bottom() - cy - half),
-            0.0,
-            black,
-        );
-        ui.p.rect(
-            Rect::new(r.x, cy - 1.5, r.w, 3.0),
-            0.0,
-            Color::rgba(0.8, 0.95, 1.0, 1.0 - open),
-        );
+/// Powering on: black above and below a line that opens.
+fn power_on(ui: &mut Ui, r: Rect, open: f32) {
+    if open >= 1.0 {
+        return;
     }
+    let (_, cy) = r.center();
+    let half = r.h / 2.0 * open;
+    ui.p.rect(Rect::new(r.x, r.y, r.w, cy - half - r.y), 0.0, BLACK);
+    ui.p.rect(
+        Rect::new(r.x, cy + half, r.w, r.bottom() - cy - half),
+        0.0,
+        BLACK,
+    );
+    ui.p.rect(
+        Rect::new(r.x, cy - 1.5, r.w, 3.0),
+        0.0,
+        WHITE.with_alpha(1.0 - open),
+    );
 }
 
 // ---- Game Over ---------------------------------------------------------------

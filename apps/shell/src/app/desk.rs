@@ -77,6 +77,7 @@ impl App {
     /// while the desktop is turned off).
     pub(super) fn sync_desks(&mut self) {
         if !self.config.desktop.enabled {
+            crate::desktop::hide_windows_icons(false);
             self.desks.clear();
             self.desk_editing = false;
             self.desk_note = None;
@@ -114,6 +115,8 @@ impl App {
         if self.state.wallpaper.is_none() {
             self.load_backdrop(self.wallpaper_generation);
         }
+        // Norbanner's icons in place of Windows' ones, never both.
+        crate::desktop::hide_windows_icons(!self.desks.is_empty() && self.config.desktop.icons);
         self.request_desk_items();
     }
 
@@ -674,6 +677,8 @@ impl App {
         if self.desks.is_empty() {
             return;
         }
+        // Explorer, restarted, shows its icons again.
+        crate::desktop::hide_windows_icons(self.config.desktop.icons);
         for desk in &mut self.desks {
             desk.check_covered();
         }

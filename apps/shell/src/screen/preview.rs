@@ -616,3 +616,109 @@ fn desktop() -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Star Play at a few moments: arriving, counting down (YES), with NO
+/// chosen, and going in as a television switched off: written as
+/// `star-*.bgra`, 1920×1080.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn star_play() -> Result<()> {
+    use crate::modules::overlay::{self, Overlay};
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (config, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let palette = Theme::from_source(0x00e0_4060, true, Variant::Fidelity).palette;
+    let state = SystemState::default();
+    let (w, h) = (1920, 1080);
+    let now = Instant::now();
+    let ago = |seconds: f32| {
+        now.checked_sub(Duration::from_secs_f32(seconds))
+            .unwrap_or(now)
+    };
+    let mut shots = vec![
+        (
+            "star-arriving".to_string(),
+            Overlay::StarPlay {
+                start: ago(0.7),
+                pressed: None,
+                no: false,
+            },
+        ),
+        (
+            "star-yes".to_string(),
+            Overlay::StarPlay {
+                start: ago(2.3),
+                pressed: None,
+                no: false,
+            },
+        ),
+        (
+            "star-no".to_string(),
+            Overlay::StarPlay {
+                start: ago(2.3),
+                pressed: None,
+                no: true,
+            },
+        ),
+    ];
+    // Going in, as a television switched off.
+    for e in [0.1f32, 0.2, 0.27, 0.36, 0.45, 0.55, 0.65, 0.78] {
+        shots.push((
+            format!("star-off-{:03}", (e * 1000.0).round() as u32),
+            Overlay::StarPlay {
+                start: ago(3.0),
+                pressed: Some(ago(e)),
+                no: false,
+            },
+        ));
+    }
+    for (name, welcome) in shots {
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
+        };
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        let tokens = Tokens::for_scale(&config, 1.0);
+        let mut hits = Vec::new();
+        gpu.frame_clear(&mut screen.surface, 96.0, |p| {
+            let mut ui = Ui {
+                p,
+                pal: &palette,
+                t: &tokens,
+                config: &config,
+                state: &state,
+                hits: &mut hits,
+                pointer: None,
+                pressed: false,
+                now,
+                layer: palette.surface_container,
+            };
+            overlay::draw(
+                &mut ui,
+                Rect::new(0.0, 0.0, w as f32, h as f32),
+                welcome,
+                now,
+            );
+        })?;
+        // The frame drawn is the other buffer now.
+        gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
+        std::fs::write(
+            folder.join(format!("{name}.bgra")),
+            &screen.surface.pixels(&gpu)?.bgra,
+        )?;
+    }
+    Ok(())
+}

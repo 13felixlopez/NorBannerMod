@@ -225,6 +225,15 @@ float4 liquidGlass(float2 p, float d)
             lerp(liquidFrame.x, liquidFrame.y, lone), ink);
         result = lerp(frame, result, panel);
     }
+    // A see-through frame still hides the square corners of a maximized
+    // window behind its round ones: there the desktop is put back under it.
+    [branch]
+    if (lone < 0.5 && liquidHas.x > 0.5 && inner.z > 0.0 && inner.w > 0.0)
+    {
+        float wedge = saturate(hole + 0.5) * saturate(0.5 - roundedBox(p, inner, 0.0));
+        float3 desk = wallpaper.SampleLevel(linearClamp, p * cover.xy + cover.zw, 0.0).rgb;
+        result += float4(desk, 1.0) * wedge * (1.0 - result.a);
+    }
 
     // A pane without an edge: no light, shade or line around it.
     if (liquidFrame.z * liquidTint.w > 0.5)

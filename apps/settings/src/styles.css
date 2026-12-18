@@ -811,3 +811,144 @@ page::before {
 .app[data-lens] .lens { visibility: visible; }
 .app[data-lens] :is(.nav, .card, .hero, .search-box, .update) { background: none; box-shadow: none; backdrop-filter: none; border-color: transparent; }
 .app[data-lens] .search-box:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--m3-primary) 60%, transparent); }
+
+/* ---- Glow ------------------------------------------------------------- */
+/* Glass panes and controls lit by the accent: the chosen item, the pill of a
+   segmented choice, a switch that is on and the slider's thumb glow in it.
+   Liquid glass and the lens keep their own look (their rules weigh more). */
+.app {
+  --accent: var(--m3-primary);
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 70%, transparent);
+  --pane: color-mix(in srgb, var(--m3-surface-container) 78%, transparent);
+  --pane-edge: color-mix(in srgb, var(--m3-on-surface) 9%, transparent);
+  --pane-light: color-mix(in srgb, #fff 7%, transparent);
+  --well: color-mix(in srgb, var(--m3-surface) 70%, #000 30%);
+  background:
+    radial-gradient(1000px 620px at 85% -18%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 60%),
+    radial-gradient(900px 600px at -10% 115%, color-mix(in srgb, var(--m3-tertiary) 8%, transparent), transparent 62%),
+    linear-gradient(180deg, color-mix(in srgb, var(--m3-surface) 92%, #1b2330), var(--m3-surface));
+}
+.app[data-scheme="light"] { --pane-light: rgba(255, 255, 255, 0.7); --well: color-mix(in srgb, var(--m3-surface-container-highest) 80%, transparent); }
+
+/* Navigation: a pane of its own; the open section lit like a key. */
+.nav {
+  margin: 10px 0 10px 10px; border-radius: 22px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 70%, transparent), var(--pane));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 0 var(--pane-light), 0 24px 50px -30px rgba(0, 0, 0, 0.9);
+}
+.nav-item { border: 1px solid transparent; border-radius: 13px; }
+.nav-item:hover { transform: none; background: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.nav-item[aria-current="page"] {
+  border-radius: 13px;
+  color: var(--m3-on-surface);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 12%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: 0 0 22px -3px var(--accent-glow), inset 0 0 16px -4px var(--accent-glow), inset 0 1px 0 var(--pane-light);
+}
+.nav-item[aria-current="page"] .nav-icon { color: var(--accent); filter: drop-shadow(0 0 5px var(--accent-glow)); }
+.nav-item[aria-current="page"]::after { display: none; }
+
+/* Header: a large, plain title. */
+.header-eyebrow { color: var(--m3-on-surface-variant); opacity: 0.7; letter-spacing: 0.14em; }
+.content-header h1 { font-size: 29px; font-weight: 700; letter-spacing: -0.025em; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35); }
+
+/* Panes. */
+.card, .hero {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--m3-surface-container-high) 62%, transparent), var(--pane));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 0 var(--pane-light), 0 26px 50px -36px rgba(0, 0, 0, 0.95);
+  backdrop-filter: blur(16px);
+}
+.card:hover { border-color: color-mix(in srgb, var(--m3-on-surface) 13%, transparent); }
+.row + .row, .row-sub + .row, .row + .row-sub[data-open="true"] { border-top-color: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.card-title { color: var(--accent); text-shadow: 0 0 12px var(--accent-glow); }
+.card-title::before { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+
+/* Wells: the sunken parts that hold a control. */
+.segmented, .stepper, .select-control, .text-input, .search-box, .shortcut-keys {
+  background: linear-gradient(180deg, var(--well), color-mix(in srgb, var(--well) 80%, transparent));
+  border: 1px solid var(--pane-edge);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 0 var(--pane-light);
+}
+.select-control:hover, .shortcut-keys:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 14px -6px var(--accent-glow); }
+
+/* The lit pill: a segmented choice, a chosen chip. */
+.segmented { padding: 4px; gap: 4px; }
+.segment span { padding: 7px 16px; transition: background-color 220ms, color 220ms, box-shadow 220ms; }
+.segment:hover input:not(:checked) + span { color: var(--m3-on-surface); background: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.segment input:checked + span, .chip[aria-checked="true"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent));
+  color: var(--m3-on-primary);
+  box-shadow: 0 0 20px 0 var(--accent-glow), 0 0 0 1px color-mix(in srgb, var(--accent) 60%, #fff 40%), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.chip {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--well) 70%, transparent);
+  border-color: var(--pane-edge);
+}
+
+/* Switch: on, it glows; its knob is white. */
+.toggle { background: var(--well); border-color: var(--pane-edge); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5); }
+.toggle-knob { background: color-mix(in srgb, var(--m3-on-surface) 55%, transparent); }
+.toggle[aria-checked="true"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent));
+  box-shadow: 0 0 22px 0 var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.toggle[aria-checked="true"] .toggle-knob { background: #fff; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, #fff), 0 2px 5px rgba(0, 0, 0, 0.3); }
+
+/* Slider: a thin lit line and a glowing bead. */
+.slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(to right,
+    var(--accent) var(--filled),
+    color-mix(in srgb, var(--m3-on-surface) 13%, transparent) var(--filled));
+  box-shadow: 0 0 10px -2px var(--accent-glow);
+}
+.slider input[type="range"]::-webkit-slider-thumb {
+  width: 18px; height: 18px; margin-top: -7px;
+  background: radial-gradient(circle at 50% 40%, #fff, color-mix(in srgb, var(--accent) 45%, #fff) 70%);
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 14px var(--accent-glow), 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 160ms;
+}
+.slider input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.12); }
+.slider input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--accent-soft), 0 0 16px var(--accent-glow); }
+
+/* Colours as glowing beads, each in its own colour. */
+.colour-choices { gap: 14px; }
+.colour-choice {
+  --c: var(--m3-primary);
+  width: 36px; height: 36px;
+  background-image: radial-gradient(circle at 36% 30%, rgba(255, 255, 255, 0.55), transparent 42%) !important;
+  border: 2px solid color-mix(in srgb, var(--c) 55%, #fff 45%);
+  box-shadow: 0 0 16px 0 var(--c), inset 0 -3px 6px rgba(0, 0, 0, 0.3);
+}
+.colour-choice:hover { transform: scale(1.08); box-shadow: 0 0 20px 0 var(--c), inset 0 -3px 6px rgba(0, 0, 0, 0.3); }
+.colour-choice[aria-checked="true"] {
+  transform: scale(1.18);
+  border-color: #fff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 45%, transparent), 0 0 30px 4px var(--c), inset 0 -3px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* Buttons and actions. */
+.tonal-button {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 24%, var(--m3-surface-container-high)), color-mix(in srgb, var(--accent) 12%, var(--m3-surface-container)));
+  color: var(--m3-on-surface);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: inset 0 1px 0 var(--pane-light);
+}
+.tonal-button:hover:not(:disabled) { box-shadow: 0 0 18px -4px var(--accent-glow), inset 0 1px 0 var(--pane-light); }
+.stepper-button { color: var(--accent); }
+.quick-action { background: color-mix(in srgb, var(--well) 60%, transparent); border-color: var(--pane-edge); }
+.quick-action[data-active="true"] {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 6%, transparent));
+  box-shadow: 0 0 18px -8px var(--accent-glow), inset 0 1px 0 var(--pane-light);
+}
+.quick-action[data-active="true"] .quick-action-icon { box-shadow: 0 0 16px -2px var(--accent-glow); }
+.search-box.is-open, .search-box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 3px var(--accent-soft), 0 0 18px -6px var(--accent-glow); }
+.visual-choice input:checked + .visual-choice-body { box-shadow: 0 0 22px -8px var(--accent-glow), inset 0 1px 0 var(--pane-light); }
+.wallpaper-choice[aria-pressed="true"] .wallpaper-image, .wallpaper-choice[aria-checked="true"] .wallpaper-image { box-shadow: 0 0 18px -4px var(--accent-glow); }
+.theme-card.mine { box-shadow: 0 0 18px -8px var(--accent-glow); }

@@ -120,6 +120,7 @@ fn main() -> Result<()> {
         Some("--restore") => {
             workarea::restore_all();
             taskbar::give_back();
+            desktop::hide_windows_icons(false);
             return Ok(());
         }
         Some("--recover") => return guard::recover_existing(),
