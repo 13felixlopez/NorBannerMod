@@ -153,6 +153,8 @@ const KEYBOARD_SHOWN: Duration = Duration::from_millis(1600);
 const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 /// How long that is: longer than crossing to the other monitor takes.
 const EDGE_DWELL: Duration = Duration::from_millis(280);
+/// How long the pointer rests at the sliders' edge before they come out.
+const OSD_DWELL: Duration = Duration::from_millis(400);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -389,6 +391,82 @@ pub fn is_known_command(command: &str) -> bool {
 /// looking the song up again. Above those of the desktop widgets' menus.
 const LYRICS_MENU: u32 = 900;
 const LYRICS_AGAIN: u32 = 950;
+
+/// How long an app started with Win+number may take to show a window
+/// before pressing again starts it once more.
+const APP_KEY_STARTING: Duration = Duration::from_secs(5);
+
+/// Whether `app_id` was started by Win+number a moment ago and may still be
+/// on its way: `last` is the last one started and when.
+fn starting(last: Option<&(String, Instant)>, app_id: &str, now: Instant) -> bool {
+    last.is_some_and(|(id, at)| {
+        id == app_id && now.saturating_duration_since(*at) < APP_KEY_STARTING
+    })
+}
+
+/// Whether a mouse button is down (its real state).
+fn mouse_button_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    // SAFETY: Reads key states.
+    [VK_LBUTTON, VK_RBUTTON]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+}
+
+/// Whether the window at `point` (screen pixels) is an app's: not the
+/// shell's, the desktop or the hidden taskbar.
+fn belongs_to_an_app(point: POINT) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetClassNameW, WindowFromPoint,
+    };
+    // SAFETY: Read-only queries into a bounded local buffer.
+    unsafe {
+        let window = GetAncestor(WindowFromPoint(point), GA_ROOT);
+        if window.0.is_null() {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        if pid == std::process::id() {
+            return false;
+        }
+        let mut name = [0u16; 64];
+        let len = GetClassNameW(window, &mut name).max(0) as usize;
+        let class = String::from_utf16_lossy(&name[..len]);
+        !matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        )
+    }
+}
+
+/// Moves the pointer to `point` (screen pixels) and clicks there.
+fn click_at(point: POINT) {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_LEFTUP, MOUSEINPUT, SendInput,
+        },
+        WindowsAndMessaging::SetCursorPos,
+    };
+    let button = |flags: MOUSE_EVENT_FLAGS| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: Moves our own pointer; the array lives for the call.
+    unsafe {
+        let _ = SetCursorPos(point.x, point.y);
+        SendInput(
+            &[button(MOUSEEVENTF_LEFTDOWN), button(MOUSEEVENTF_LEFTUP)],
+            size_of::<INPUT>() as i32,
+        );
+    }
+}
 
 /// What identifies a song for its lyrics; `None` until the player has
 /// reported its length.
@@ -1043,6 +1121,9 @@ pub struct App {
     wave_running: bool,
     /// Timing corrections the user made per song this session, in ms.
     lyrics_offsets: std::collections::HashMap<crate::lyrics::Song, i32>,
+    /// The app Win+number last started and when: while it has no window
+    /// yet, pressing again must not start it once more.
+    app_key_launch: Option<(String, Instant)>,
     desktops_watch: Option<RegistryWatch>,
     /// `Control Panel\Desktop`, where Windows records the wallpaper however
     /// it is changed (Settings, slideshow, Spotlight, another app).
@@ -1261,6 +1342,7 @@ impl App {
             media: media::Watch::start(control, WM_MEDIA),
             lyrics: crate::lyrics::Fetcher::start(control, WM_LYRICS),
             lyrics_offsets: std::collections::HashMap::new(),
+            app_key_launch: None,
             preview_counter: 0,
             wave_running: false,
             desktops_watch: RegistryWatch::new(
@@ -3066,6 +3148,42 @@ impl App {
         self.mark_desks_dirty();
     }
 
+    /// A click on the bare frame goes to the window beside it, as a click
+    /// on the screen's edge does without a frame: the close button of a
+    /// maximized window is in the corner, the browser's tabs at the top.
+    /// `true` when it went on.
+    fn click_through_frame(&mut self, i: usize, lx: f32, ly: f32) -> bool {
+        let screen = &mut self.screens[i];
+        let (w, h) = screen.placements.size;
+        let bar = screen.placements.bar_width;
+        let on_bar = match self.config.bar.side {
+            Side::Left => lx < bar,
+            Side::Right => lx > w - bar,
+            Side::Top => ly < bar,
+            Side::Bottom => ly > h - bar,
+        };
+        if on_bar || screen.is_fullscreen || !screen.scene_bare_frame(lx, ly) {
+            return false;
+        }
+        let (tx, ty) = screen.scene_into_hole(lx, ly);
+        let s = screen.scale;
+        let target = POINT {
+            x: screen.rect.left + (tx * s).round() as i32,
+            y: screen.rect.top + (ty * s).round() as i32,
+        };
+        // The shell lets the mouse through there first: until then the
+        // point is the shell's own.
+        screen.pointer = Some((tx, ty));
+        screen.update_transparency(Some((tx, ty)));
+        if !belongs_to_an_app(target) {
+            screen.pointer = Some((lx, ly));
+            screen.update_transparency(Some((lx, ly)));
+            return false;
+        }
+        click_at(target);
+        true
+    }
+
     /// The right-click menu of the lyrics island.
     fn lyrics_menu(&mut self, i: usize, x: i32, y: i32) {
         let Some(song) = self.state.media.as_ref().and_then(song_of) else {
@@ -4144,16 +4262,12 @@ impl App {
             Action::Launch(id) | Action::LauncherApp(id) => {
                 self.launcher.record(&id);
                 self.close_keyboard_drawers();
-                if let Err(error) = shell_launcher::open(&id) {
-                    norbanner_shell::log::line(&format!("{error}"));
-                }
+                shell_launcher::open_detached(&id);
             }
             Action::LaunchAsAdmin(id) => {
                 self.launcher.record(&id);
                 self.close_keyboard_drawers();
-                if let Err(error) = shell_launcher::open_as_admin(&id) {
-                    norbanner_shell::log::line(&format!("{error}"));
-                }
+                shell_launcher::open_as_admin_detached(&id);
             }
             Action::LauncherRun(index) => match self.launcher.run(index, &self.config) {
                 Some(action) => {
@@ -4256,9 +4370,7 @@ impl App {
             }
             Action::OpenPath(path) => {
                 self.close_keyboard_drawers();
-                if let Err(error) = shell_launcher::open(&path.display().to_string()) {
-                    norbanner_shell::log::line(&format!("{error}"));
-                }
+                shell_launcher::open_detached(&path.display().to_string());
             }
             Action::LauncherSelect(index) => {
                 self.launcher.selected = index.min(self.launcher.items.len().saturating_sub(1));
@@ -4397,9 +4509,7 @@ impl App {
                 match window {
                     Some(hwnd) => self.perform(Action::FocusWindow(hwnd)),
                     None => {
-                        if let Err(error) = shell_launcher::open(&path) {
-                            norbanner_shell::log::line(&format!("could not open {path}: {error}"));
-                        }
+                        shell_launcher::open_detached(&path);
                     }
                 }
                 for screen in &mut self.screens {
@@ -4467,9 +4577,7 @@ impl App {
             }
             Action::OpenDateSettings => open_uri("ms-settings:dateandtime"),
             Action::TaskManager => {
-                if let Err(error) = shell_launcher::open("taskmgr.exe") {
-                    norbanner_shell::log::line(&format!("{error}"));
-                }
+                shell_launcher::open_detached("taskmgr.exe");
             }
             Action::AppVolumeStep(id, delta) => {
                 let step = self.config.services.audio_increment;
@@ -4983,8 +5091,14 @@ impl App {
         // Windows lets only who had the last input bring a window forward,
         // and the hook kept this key from everybody.
         shell_launcher::claim_input();
-        if new || app.windows.is_empty() {
+        if new {
             self.perform(Action::Launch(app.app_id));
+        } else if app.windows.is_empty() {
+            let now = Instant::now();
+            if !starting(self.app_key_launch.as_ref(), &app.app_id, now) {
+                self.app_key_launch = Some((app.app_id.clone(), now));
+                self.perform(Action::Launch(app.app_id));
+            }
         } else {
             self.activate_app(desktop, &app.windows);
         }
@@ -5344,6 +5458,9 @@ impl App {
                     );
                 if battery_outside {
                     self.close_battery();
+                }
+                if pressed.is_none() && released.is_none() && self.click_through_frame(i, lx, ly) {
+                    return;
                 }
                 if let (Some(pressed), Some(released)) = (pressed, released)
                     && pressed == released
@@ -6650,14 +6767,19 @@ impl App {
                     (at_edge && y >= open.y && y <= open.bottom())
                         || (mixing && at_mixer && y >= mix.y - 8.0 && y <= mix.bottom() + 8.0)
                 });
-                // An edge on the way to another monitor: only resting there
-                // counts, not crossing it.
-                if hovered && shared && !screen.osd.wanted {
+                // Only resting at the edge counts, not crossing it to another
+                // monitor or reaching for a window's scroll bar; and never
+                // with a button held, dragging that scroll bar.
+                if hovered && !screen.osd.wanted && mouse_button_held() {
+                    hovered = false;
+                }
+                let dwell = if shared { EDGE_DWELL } else { OSD_DWELL };
+                if hovered && !screen.osd.wanted {
                     let since = *screen.osd_dwell.get_or_insert_with(|| {
                         wanted_dwell = true;
                         now
                     });
-                    hovered = now.duration_since(since) >= EDGE_DWELL;
+                    hovered = now.duration_since(since) >= dwell;
                 } else {
                     screen.osd_dwell = None;
                 }
@@ -7254,6 +7376,20 @@ fn wake(control: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_on_its_way_is_not_started_twice() {
+        let now = Instant::now();
+        let last = ("brave".to_string(), now);
+        assert!(starting(Some(&last), "brave", now + Duration::from_secs(1)));
+        assert!(!starting(
+            Some(&last),
+            "store",
+            now + Duration::from_secs(1)
+        ));
+        assert!(!starting(Some(&last), "brave", now + APP_KEY_STARTING));
+        assert!(!starting(None, "brave", now));
+    }
 
     #[test]
     fn win_arrows_are_left_to_windows() {

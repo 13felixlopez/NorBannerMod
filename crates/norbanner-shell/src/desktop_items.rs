@@ -277,7 +277,8 @@ pub fn open(id: &str) {
     } else {
         id.to_string()
     };
-    let _ = crate::launcher::open(&target);
+    // The desktop's thread must not wait for the app to start.
+    crate::launcher::open_detached(&target);
 }
 
 /// Opens File Explorer with the item selected.

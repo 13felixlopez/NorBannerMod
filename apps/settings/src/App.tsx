@@ -452,6 +452,7 @@ export function App() {
     { section: "sound", label: t.hideDelay, target: "osd", keywords: "hide delay ocultar retraso" },
     { section: "sound", label: t.brightness, target: "osd", keywords: "brightness brillo" },
     { section: "sound", label: t.mixer, hint: t.mixerHint, target: "osd", keywords: "mixer mezclador volumen apps" },
+    { section: "sound", label: t.osdPosition, hint: t.osdPositionHint, target: "osd", keywords: "position posición borde edge arriba abajo top bottom" },
     { section: "panels", label: t.session, hint: t.sessionHint, target: "session", keywords: "session sesion power apagar control centre centro wifi bluetooth temporizador timer bloquear" },
     { section: "desktop", label: t.editDesktop, target: "desktop", keywords: "edit desktop editar escritorio" },
     { section: "desktop", label: t.iconSize, target: "desktop", keywords: "desktop icon size tamaño iconos escritorio" },
@@ -1050,6 +1051,15 @@ export function App() {
         <Row label={t.mixer} hint={t.mixerHint}>
           <Toggle label={t.mixer} checked={config.osd.enableMixer ?? true}
             onChange={(enableMixer) => change({ osd: { enableMixer } })} />
+        </Row>
+        <Row label={t.osdPosition} hint={t.osdPositionHint}>
+          <Segmented<"top" | "center" | "bottom"> label={t.osdPosition} value={config.osd.position ?? "center"}
+            options={[
+              { value: "top", label: t.osdTop },
+              { value: "center", label: t.osdCenter },
+              { value: "bottom", label: t.osdBottom },
+            ]}
+            onChange={(position) => change({ osd: { position } })} />
         </Row>
       </Card>
       <Card id="audio" title={t.audio}>

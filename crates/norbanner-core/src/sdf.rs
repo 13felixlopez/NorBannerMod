@@ -85,6 +85,43 @@ impl Scene {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         self.screen.contains(x, y) && self.distance(x, y) < 0.5
     }
+
+    /// Whether `(x, y)` is on the bare frame: outside the hole and away from
+    /// every drawer (and from where they melt into the frame).
+    #[must_use]
+    pub fn on_bare_frame(&self, x: f32, y: f32) -> bool {
+        self.screen.contains(x, y)
+            && self.inner.w > 0.0
+            && self.inner.h > 0.0
+            && rounded_box(x, y, &self.inner, self.inner_radius) > -0.5
+            && self.blobs.iter().all(|blob| {
+                blob.rect.w <= 0.5
+                    || blob.rect.h <= 0.5
+                    || rounded_box(x, y, &blob.rect, blob.radius) > self.smoothing
+            })
+    }
+
+    /// The point inside the hole nearest to `(x, y)`, `margin` in from its
+    /// edge (its rounded corners included).
+    #[must_use]
+    pub fn into_hole(&self, x: f32, y: f32, margin: f32) -> (f32, f32) {
+        let inner = &self.inner;
+        let mut p = (
+            x.clamp(inner.x + margin, inner.right() - margin),
+            y.clamp(inner.y + margin, inner.bottom() - margin),
+        );
+        // In a rounded corner: towards the middle until inside.
+        let (cx, cy) = inner.center();
+        for _ in 0..200 {
+            if rounded_box(p.0, p.1, inner, self.inner_radius) <= -margin {
+                break;
+            }
+            let (dx, dy) = (cx - p.0, cy - p.1);
+            let len = (dx * dx + dy * dy).sqrt().max(1.0);
+            p = (p.0 + dx / len, p.1 + dy / len);
+        }
+        p
+    }
 }
 
 #[cfg(test)]
@@ -109,6 +146,28 @@ mod tests {
         assert!(!s.contains(500.0, 400.0));
         // The hole's corner is rounded: its very corner belongs to the frame.
         assert!(s.contains(62.0, 12.0));
+    }
+
+    #[test]
+    fn the_bare_frame_leads_into_the_hole() {
+        let mut s = scene();
+        // The frame's corner and the hole's rounded corner, outside it.
+        assert!(s.on_bare_frame(999.0, 0.0));
+        assert!(s.on_bare_frame(988.0, 12.0));
+        assert!(!s.on_bare_frame(500.0, 400.0));
+        let (x, y) = s.into_hole(999.0, 0.0, 2.0);
+        assert!(!s.contains(x, y));
+        assert!(rounded_box(x, y, &s.inner, s.inner_radius) <= -2.0);
+        // Near the top-right corner of the hole, not across the screen.
+        assert!(x > 960.0 && y < 40.0, "({x}, {y})");
+        // A straight edge: straight in.
+        assert_eq!(s.into_hole(500.0, 3.0, 2.0), (500.0, 12.0));
+        // Beside an open drawer it is the drawer's.
+        s.blobs.push(Blob {
+            rect: Rect::new(400.0, 0.0, 200.0, 150.0),
+            radius: 28.0,
+        });
+        assert!(!s.on_bare_frame(500.0, 3.0));
     }
 
     #[test]

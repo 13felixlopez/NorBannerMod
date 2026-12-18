@@ -111,6 +111,8 @@ export interface Config {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
     /** Each app's volume beside the main one. */
     enableMixer?: boolean;
+    /** Where along the edge the sliders come out. */
+    position?: "top" | "center" | "bottom";
   };
   session: { enabled: boolean; dragThreshold: number; hotkey: string };
   services: {

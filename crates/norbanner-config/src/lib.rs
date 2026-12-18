@@ -414,6 +414,9 @@ section!(
         enable_microphone: bool = false,
         /// Each app's volume beside the main one, as Windows' mixer.
         enable_mixer: bool = true,
+        /// Where along the edge they come out, and so where resting the
+        /// pointer opens them: `top`, `center` or `bottom`.
+        position: String = "center".into(),
     }
 );
 
@@ -1034,6 +1037,9 @@ impl Config {
             "beautiful" | "sweep" | "word" | "line" | "fade"
         ) {
             self.dashboard.lyrics_animation = "sweep".into();
+        }
+        if !matches!(self.osd.position.as_str(), "top" | "center" | "bottom") {
+            self.osd.position = "center".into();
         }
         if !matches!(self.dashboard.media_style.as_str(), "front" | "classic") {
             self.dashboard.media_style = "front".into();

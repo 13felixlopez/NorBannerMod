@@ -600,6 +600,19 @@ impl Screen {
             || self.bar_state.animating(now)
     }
 
+    /// Whether logical `(x, y)` is on the bare frame (see
+    /// [`norbanner_core::sdf::Scene::on_bare_frame`]).
+    pub fn scene_bare_frame(&self, x: f32, y: f32) -> bool {
+        !self.covered
+            && self.scene.on_bare_frame(x, y)
+            && !self.hits.iter().any(|h| h.rect.contains(x, y))
+    }
+
+    /// The point just inside the frame's hole nearest to logical `(x, y)`.
+    pub fn scene_into_hole(&self, x: f32, y: f32) -> (f32, f32) {
+        self.scene.into_hole(x, y, 3.0)
+    }
+
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
     pub fn owns(&self, x: f32, y: f32) -> bool {
         // The intro or the Game Over covers the whole screen.
@@ -775,10 +788,16 @@ impl Screen {
             inner.h,
         );
         // The OSD, then the mixer out of its side toward the middle.
+        // Where along the edge the sliders come out (the mixer beside them).
+        let osd_y = match config.osd.position.as_str() {
+            "top" => (inner.y + inner.h * 0.06 + oh / 2.0).min(center_y),
+            "bottom" => (inner.bottom() - inner.h * 0.06 - oh / 2.0).max(center_y),
+            _ => center_y,
+        };
         let osd_place = place(
             osd_inner,
             side_edge,
-            center_y,
+            osd_y,
             ow,
             oh,
             self.osd.progress(now),
@@ -804,7 +823,7 @@ impl Screen {
         let mixer_place = place(
             mixer_inner,
             side_edge,
-            center_y,
+            osd_y,
             mw,
             mh,
             self.mixer.progress(now),
@@ -1056,7 +1075,7 @@ impl Screen {
             },
             osd_open: Rect::new(
                 if on_left { inner.x } else { inner.right() - ow },
-                center_y - oh / 2.0,
+                osd_y - oh / 2.0,
                 ow,
                 oh,
             ),
@@ -1066,7 +1085,7 @@ impl Screen {
                 } else {
                     inner.right() - ow - mw
                 },
-                center_y - mh / 2.0,
+                (osd_y - mh / 2.0).clamp(inner.y, (inner.bottom() - mh).max(inner.y)),
                 mw,
                 mh,
             ),

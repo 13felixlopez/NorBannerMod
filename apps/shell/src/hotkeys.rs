@@ -2,9 +2,11 @@
 //!
 //! Tapping the Windows key on its own toggles the launcher, as tapping
 //! Super does on Caelestia. A low-level keyboard hook sees the key go down
-//! and up with nothing in between; it then sends an unassigned key before
-//! the release reaches Explorer, so Explorer sees "Windows + something" and
-//! does not open Start. Every other Windows shortcut keeps working.
+//! and up with nothing in between; it then holds the release back and sends
+//! an unassigned key and only then the release, so Explorer sees "Windows +
+//! something" and does not open Start. Sent after the real release, the
+//! unassigned key came too late in some apps: Start showed for a moment.
+//! Every other Windows shortcut keeps working.
 //!
 //! Other shortcuts (`alt+space`, `ctrl+alt+end` …) use `RegisterHotKey`.
 //!
@@ -40,10 +42,11 @@ use windows::Win32::{
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
-            KEYBDINPUT, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-            RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL,
-            VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT,
-            VK_SPACE, VK_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+            MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
+            VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_LEFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RETURN,
+            VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE,
+            VK_VOLUME_UP,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
@@ -155,6 +158,40 @@ fn send_mask() {
     unsafe {
         SendInput(&inputs, size_of::<INPUT>() as i32);
     }
+}
+
+/// Ends a Windows key press without opening Start: the unassigned key, then
+/// the release (`vk`, `scan`) held back from Explorer, in that order.
+/// `false` when that cannot be done and the real release must go on: input
+/// sent to a program running as administrator is dropped (UIPI), and the
+/// Windows key would stay down.
+fn release_masked(vk: VIRTUAL_KEY, scan: u32) -> bool {
+    static ELEVATED: OnceLock<bool> = OnceLock::new();
+    let elevated = *ELEVATED
+        .get_or_init(|| norbanner_shell::launcher::process_is_elevated(std::process::id()));
+    if !elevated && norbanner_shell::launcher::foreground_is_elevated() {
+        send_mask();
+        return false;
+    }
+    let key = |vk: VIRTUAL_KEY, scan: u32, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan as u16,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let inputs = [
+        key(MASK_KEY, 0, KEYBD_EVENT_FLAGS(0)),
+        key(MASK_KEY, 0, KEYEVENTF_KEYUP),
+        key(vk, scan, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY),
+    ];
+    // SAFETY: The array lives for the duration of the call.
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent == inputs.len() as u32
 }
 
 /// Whether the window in front is Windows' (hidden) taskbar.
@@ -379,17 +416,22 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                 WIN_DOWN.store(false, Ordering::Relaxed);
                 events::push(Event::WinKey(false));
                 let workspace = PENDING_WORKSPACE.swap(0, Ordering::Relaxed);
-                if workspace > 0 {
-                    // Mask the release so Explorer does not open Start.
-                    send_mask();
+                let masked = if workspace > 0 {
                     events::push(Event::Workspace(workspace - 1));
+                    true
                 } else if WIN_ALONE.swap(false, Ordering::Relaxed)
                     && SUPER_TAP.load(Ordering::Relaxed)
                 {
-                    send_mask();
                     if !NUMBERS_SHOWN.load(Ordering::Relaxed) {
                         events::push(Event::SuperTap);
                     }
+                    true
+                } else {
+                    false
+                };
+                // Masked so Explorer does not open Start (see the top).
+                if masked && release_masked(vk, info.scanCode) {
+                    return (LRESULT(1), true);
                 }
             } else if down {
                 WIN_ALONE.store(false, Ordering::Relaxed);
