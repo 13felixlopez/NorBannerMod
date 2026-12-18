@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.7]
+
+### English
+
+- **Windows follow the frame's rounded corners**: a maximized window's square corners, and the red of its close button, no longer show past the curve of Norbanner's frame with liquid glass. It holds with the bar on any side.
+
+### Español
+
+- **Las ventanas siguen las esquinas redondeadas del marco**: las esquinas cuadradas de una ventana maximizada, y el rojo de su botón de cerrar, ya no se asoman por fuera de la curva del marco de Norbanner con el cristal líquido. Funciona con la barra en cualquier lado.
+
 ## [0.2.6]
 
 ### English
