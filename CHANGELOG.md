@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.5]
+
+### English
+
+- **The control centre closes when the pointer leaves**: resting on your picture or its bubble opens it, and moving away closes it at once, however the pointer leaves. Only a click on your picture keeps it open, and another click on the picture hides it again (it doesn't reopen while the pointer is still there).
+
+### Español
+
+- **El centro de control se cierra al quitar el ratón**: al dejar el ratón sobre tu foto o su burbuja se abre, y al quitarlo se cierra enseguida, salga como salga. Solo un clic en tu foto lo deja abierto, y otro clic en la foto lo vuelve a ocultar (no se reabre mientras el ratón siga ahí).
+
 ## [0.2.4]
 
 ### English
