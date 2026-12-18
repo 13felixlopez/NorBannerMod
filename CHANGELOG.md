@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.6]
+
+### English
+
+- **A settings panel with glow**: Settings is now made of dark glass panes. The accent colour glows on the selected page, the switches, the sliders, the chosen options and the colour orbs.
+- **A new Star Play**: the start screen keeps its black, now with red and white touches, a frame like a game's HUD, a countdown in its own box and clearer YES and NO buttons. When it goes, it switches off like an old TV: the picture shrinks to a line and then to a dot.
+- **Windows Settings opens again**: on some PCs, opening Windows Settings from Norbanner said "Class not registered". It now opens the way Windows itself does (#37).
+- **No more doubled desktop icons**: while Norbanner shows its own icons on the desktop, Windows' icons are hidden. They come back when Norbanner closes, even if it closes unexpectedly.
+- **Switching windows insists**: if Windows refuses to bring an app to the front, for example over another maximized window, Norbanner asks again and then switches as Alt+Tab does.
+- **Round corners with liquid glass**: with liquid glass and a see-through frame, the square corners of a maximized window no longer show inside the frame's round ones.
+
+### Español
+
+- **Un panel de configuración con brillo**: Configuración está hecha ahora de paneles de vidrio oscuro. El color de acento brilla en la página elegida, los interruptores, los deslizadores, las opciones marcadas y las esferas de color.
+- **Un Star Play nuevo**: la pantalla de inicio conserva su negro, ahora con toques rojos y blancos, un marco como el HUD de un juego, la cuenta atrás en su propia caja y botones SÍ y NO más claros. Al irse, se apaga como un televisor antiguo: la imagen se encoge a una línea y luego a un punto.
+- **Configuración de Windows vuelve a abrir**: en algunos equipos, al abrir Configuración de Windows desde Norbanner salía «Clase no registrada». Ahora se abre como lo hace el propio Windows (#37).
+- **Se acabaron los iconos dobles en el escritorio**: mientras Norbanner muestra sus propios iconos en el escritorio, los de Windows se ocultan. Vuelven al cerrar Norbanner, aunque se cierre de golpe.
+- **El cambio de ventana insiste**: si Windows se niega a traer una app al frente, por ejemplo sobre otra ventana maximizada, Norbanner lo pide otra vez y luego cambia como lo hace Alt+Tab.
+- **Esquinas redondas con vidrio líquido**: con vidrio líquido y el marco transparente, las esquinas cuadradas de una ventana maximizada ya no asoman dentro de las redondas del marco.
+
 ## [0.2.5]
 
 ### English
