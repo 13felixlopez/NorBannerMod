@@ -50,6 +50,34 @@ float roundedBox(float2 p, float4 r, float radius)
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rr;
 }
 
+// 1 between the hole's rounded corners and the square ones around them:
+// a maximized window is square and fills that square, so its corners are
+// there, under the frame. Whatever the frame is made of, they must not show
+// through it, or the window pokes out of the hole's curve.
+float squareCorner(float2 p)
+{
+    if (inner.z <= 0.0 || inner.w <= 0.0)
+        return 0.0;
+    float square = roundedBox(p, inner, 0.0);
+    float hole = roundedBox(p, inner, params.x);
+    return saturate(0.5 - square) * smoothstep(-0.5, 0.5, hole);
+}
+
+// `c` (premultiplied) over something opaque where `corner` says, so nothing
+// behind the shell shows there: the wallpaper, or the surface's colour
+// without one.
+float4 backed(float4 c, float2 p, float corner, bool hasWallpaper)
+{
+    float gap = (1.0 - c.a) * corner;
+    if (gap <= 0.0)
+        return c;
+    float3 tint = surfaceColor.a > 0.0 ? surfaceColor.rgb / surfaceColor.a : surfaceColor.rgb;
+    float3 under = hasWallpaper
+        ? wallpaper.SampleLevel(linearClamp, p * cover.xy + cover.zw, 0.0).rgb
+        : tint;
+    return float4(c.rgb + under * gap, c.a + gap);
+}
+
 float smoothMin(float a, float b, float k)
 {
     if (k <= 0.0)
@@ -180,7 +208,9 @@ float4 liquidGlass(float2 p, float d)
     float within = smoothstep(3.0, -3.0, hole);
     // 1 on a drawer, 0 on the frame, between them where they meet.
     float panel = max(within, carried(p, hole) * liquidHas.y);
-    float window = liquidHas.y * max(panel, 1.0 - liquidHas.x);
+    // Never the picture of the windows where a window's square corner is.
+    float corner = squareCorner(p);
+    float window = liquidHas.y * max(panel, 1.0 - liquidHas.x) * (1.0 - corner);
     float blur = liquid.w * lerp(0.3, 1.0, x) * lerp(0.4, 1.0, liquidHas.y * panel);
     // Each colour bends a little differently: a hint of a prism at the rim.
     float3 seen;
@@ -200,6 +230,9 @@ float4 liquidGlass(float2 p, float d)
     seen = saturate(lerp(float3(grey, grey, grey), seen, 1.18));
     // A live middle where there is no picture of the windows.
     float live = liquidHas.x * (1.0 - smoothstep(0.5, 1.0, x));
+    // Not a live hole either where a window's square corner is: the
+    // wallpaper's picture covers it.
+    live = lerp(live, liquidHas.x, corner);
     // What is behind, close to the ink's brightness or not.
     float3 wide = window > 0.5
         ? behind.SampleLevel(linearClamp, unframed(p, 32.0) * behindCover.xy + behindCover.zw, 5.0).rgb
@@ -211,7 +244,7 @@ float4 liquidGlass(float2 p, float d)
     float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
     // A clear frame is no glass at all but for its edge.
     float clear = liquidHas.w * (1.0 - liquidTint.w);
-    float bare = clear * (1.0 - panel);
+    float bare = clear * (1.0 - panel) * (1.0 - corner);
     // Each kind of glass whole, then one over into the other: mixing their
     // parts instead leaves a pale line where they meet.
     float lone = liquidTint.w;
@@ -281,6 +314,7 @@ float4 ps(VsOut i) : SV_Target
             float3 lit = lerp(neonColor.rgb, float3(1.0, 1.0, 1.0), tube * 0.35);
             glassy = float4(lit * n, n) + glassy * (1.0 - n);
         }
+        glassy = backed(glassy, p, squareCorner(p) * inside, liquidHas.x > 0.5);
         return glassy * liquidTint.z;
     }
     float4 surface = surfaceColor;
@@ -308,5 +342,5 @@ float4 ps(VsOut i) : SV_Target
         float3 lit = lerp(neonColor.rgb, float3(1.0, 1.0, 1.0), tube * 0.35);
         result = float4(lit * n, n) + result * (1.0 - n);
     }
-    return result;
+    return backed(result, p, squareCorner(p) * inside, glass.x > 0.5);
 }
