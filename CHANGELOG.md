@@ -6,6 +6,22 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.4]
+
+### English
+
+- **No more freezes with Win+1…9**: apps, files and Task Manager now open without making the shell wait, so pressing several numbers quickly no longer leaves Norbanner "not responding". An app that is still opening is not started a second time.
+- **The corner closes windows**: clicking the very top-right corner of the screen now presses the close button of a maximized window, and clicks on the frame's edge reach the window beside it (the browser's tabs at the top, for example).
+- **Edge sliders that don't get in the way**: the volume and brightness sliders on the right edge open after a short rest, and never while a mouse button is held, such as when dragging a browser's scrollbar. In Settings → Sound & brightness you can place them at the top, center or bottom.
+- **The Windows key no longer flashes Start**: tapping it opens only Norbanner's launcher, in Microsoft apps too. Apps running as administrator may still show Start for a moment.
+
+### Español
+
+- **Se acabaron los cuelgues con Win+1…9**: las apps, los archivos y el Administrador de tareas se abren ahora sin hacer esperar al shell, así que pulsar varios números seguidos rápido ya no deja a Norbanner «sin responder». Una app que aún se está abriendo no se vuelve a abrir.
+- **La esquina cierra ventanas**: un clic justo en la esquina superior derecha de la pantalla pulsa ahora el botón de cerrar de una ventana maximizada, y los clics en el borde del marco llegan a la ventana de al lado (las pestañas del navegador arriba, por ejemplo).
+- **Controles del borde que no estorban**: los controles de volumen y brillo del borde derecho se abren tras un breve reposo, y nunca con un botón del ratón pulsado, como al arrastrar la barra de desplazamiento del navegador. En Configuración → Sonido y brillo puedes ponerlos arriba, en el centro o abajo.
+- **La tecla Windows ya no muestra el Inicio**: al tocarla se abre solo el lanzador de Norbanner, también en las apps de Microsoft. En las apps abiertas como administrador el Inicio puede asomarse un instante.
+
 ## [0.2.3]
 
 ### English
