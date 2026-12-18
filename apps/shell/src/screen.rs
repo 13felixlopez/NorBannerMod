@@ -296,6 +296,9 @@ pub struct Screen {
     /// The session bubble was opened by a click or a shortcut: it stays
     /// when the pointer leaves it.
     pub session_pinned: bool,
+    /// The control centre was just closed by a click on its button: the
+    /// pointer still over it does not open it again until it has left.
+    pub session_dismissed: bool,
     /// The intro or the Game Over covers the screen last frame.
     pub covered: bool,
     pub bar_state: BarState,
@@ -471,6 +474,7 @@ impl Screen {
             window_app: None,
             dashboard_pinned: false,
             session_pinned: false,
+            session_dismissed: false,
             covered: false,
             bar_state: BarState::default(),
             dash_state: DashState::default(),

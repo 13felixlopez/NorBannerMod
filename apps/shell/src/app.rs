@@ -3982,6 +3982,9 @@ impl App {
             .any(|s| s.session.wanted && s.session_pinned);
         if pinned {
             self.close_keyboard_drawers();
+            for screen in &mut self.screens {
+                screen.session_dismissed = true;
+            }
         } else if let Some(i) = self.pointer_screen() {
             self.open_keyboard_drawer(i, false);
             self.control_centre_opened();
@@ -5507,7 +5510,8 @@ impl App {
                     _ => {}
                 }
             }
-            Event::MouseLeave { .. } => {}
+            // The pointer gone off the shell: what follows it closes at once.
+            Event::MouseLeave { .. } => self.poll_pointer(),
             Event::Key {
                 vk,
                 ctrl,
@@ -6641,6 +6645,12 @@ impl App {
                 && point.y >= s.rect.top
                 && point.y < s.rect.bottom;
             let logical = inside.then(|| s.to_logical(point.x - s.rect.left, point.y - s.rect.top));
+            // A slider let go where its release never reached us (the
+            // capture taken by another window) is not held any more: it
+            // would keep the control centre open.
+            if self.screens[i].drag.is_some() && !mouse_button_held() {
+                self.screens[i].drag = None;
+            }
             self.pointer_moved(i, logical);
         }
     }
@@ -6895,7 +6905,12 @@ impl App {
                     || screen.launcher.wanted;
                 // Held by one of its sliders, wherever the pointer goes.
                 let held = screen.session.wanted && screen.drag.is_some();
-                let want = !busy && (over_button || over_bubble || held);
+                // Closed by a click: not again until the pointer has left.
+                if !over_button {
+                    screen.session_dismissed = false;
+                }
+                let want =
+                    !busy && !screen.session_dismissed && (over_button || over_bubble || held);
                 if want != screen.session.wanted {
                     wanted_session |= want;
                     screen.session.set(want, scale, now);
@@ -7238,6 +7253,12 @@ impl App {
             || self.state.bt_panel.searching
             || self.state.bt_panel.busy.is_some()
             || launcher
+            // The control centre that the pointer opened: it closes as soon
+            // as the pointer leaves, however it leaves.
+            || self
+                .screens
+                .iter()
+                .any(|s| s.session.wanted && !s.session_pinned)
             || self
                 .screens
                 .iter()
