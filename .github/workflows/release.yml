@@ -324,5 +324,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem upload).FullName `
-            --latest --notes-file notes.md --title "Norbanner $env:GITHUB_REF_NAME"
+          $files = (Get-ChildItem upload).FullName
+          gh release view $env:GITHUB_REF_NAME 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $files --clobber
+            if ($LASTEXITCODE) { throw 'gh release upload failed' }
+            gh release edit $env:GITHUB_REF_NAME --latest --notes-file notes.md --title "Norbanner $env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE) { throw 'gh release edit failed' }
+          } else {
+            gh release create $env:GITHUB_REF_NAME $files `
+              --latest --notes-file notes.md --title "Norbanner $env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE) { throw 'gh release create failed' }
+          }
