@@ -1,17 +1,29 @@
 <div align="center">
 
-<img src="assets/brand/norbanner-readme.png" alt="Logo de Norbanner" width="128">
+<img src="assets/brand/norbanner-mod-readme.png" alt="Logo de NorBannerMod" width="128">
 
-### Norbanner — una shell de escritorio estilo Caelestia para Windows
+### NorBannerMod — fork personalizado de Norbanner para Windows
 
-  Un marco alrededor de la pantalla, una barra vertical y paneles que salen de
-  sus bordes, coloreados con Material You a partir de tu fondo de pantalla.
+  Una shell de escritorio estilo Caelestia para Windows con isla de letras
+  fijable, arrastrable, controles integrados y actualizaciones propias del fork.
 
   [English](README.md) · [Español](README.es.md) · [Français](README.fr.md)
 
 </div>
 
 ![Norbanner en Windows: la barra a la izquierda y, en su propio escritorio, un reloj, la letra en vivo y un widget de música](assets/screenshots/norbanner-desktop.jpg)
+
+**NorBannerMod** es un fork personalizado de **[Norbanner](https://github.com/NobodyNot543/Norbanner)**,
+creado originalmente por **[NobodyNot543](https://github.com/NobodyNot543)** bajo la licencia MIT.
+Un agradecimiento especial a su creador original y a todos los colaboradores por diseñar y compartir esta increíble shell en Rust para Windows.
+
+## Mejoras en NorBannerMod
+
+- **Isla de letras fija (*Fijar isla de letras*).** Nueva opción en *Configuración → Paneles → Música y letra* (traducida en los 8 idiomas) que mantiene la isla de letras sincronizadas por encima de las ventanas normales y se oculta automáticamente al entrar en pantalla completa.
+- **Arrastrable a cualquier posición.** Incluye un indicador sutil de agarre (seis puntos) para mover libremente la isla flotante a cualquier punto de la pantalla y recordar su ubicación.
+- **Controles multimedia integrados.** Botones de canción anterior, reproducir/pausar y siguiente integrados directamente en la cabecera de la isla con alto contraste sobre cualquier fondo.
+- **Modo compacto / colapsable.** Botón para contraer la isla a una píldora compacta (con la onda animada y los controles de reproducción) y expandirla de nuevo con un clic.
+- **Actualizador propio del fork.** Las actualizaciones y firmas criptográficas apuntan exclusivamente a [`13felixlopez/NorBannerMod`](https://github.com/13felixlopez/NorBannerMod) con su propia llave, evitando que versiones externas sobrescriban estas mejoras.
 
 Norbanner lleva el aspecto y el comportamiento de
 [Caelestia](https://github.com/caelestia-dots/shell), la shell de Quickshell
@@ -137,7 +149,7 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
 
 ## Instalar
 
-**[Descargar Norbanner-Setup.exe](https://github.com/NobodyNot543/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
+**[Descargar Norbanner-Setup.exe (NorBannerMod)](https://github.com/13felixlopez/NorBannerMod/releases/latest/download/Norbanner-Setup.exe)**
 (Windows 10 versión 1903 o posterior, o Windows 11; 64 bits). Se instala solo
 para tu usuario, sin permisos de administrador. SmartScreen puede no
 reconocerlo aún: elige **Más información → Ejecutar de todas formas**.
@@ -185,9 +197,13 @@ de red, todas opcionales:
   panel (que muestra el resumen del tiempo) o el elemento del tiempo de la
   barra (apagado por defecto) están activos.
 
-## Créditos
+## Créditos y agradecimientos
 
-Norbanner se construyó a partir de dos proyectos de código abierto:
+Un agradecimiento especial a **[NobodyNot543](https://github.com/NobodyNot543)** y a
+todos los colaboradores del proyecto original **[Norbanner](https://github.com/NobodyNot543/Norbanner)**
+(licencia MIT), base sobre la que se construye este fork.
+
+A su vez, Norbanner se construyó a partir de dos proyectos de código abierto:
 
 - **[Muelle](https://github.com/crafter-station/Muelle)** de Crafter Station
   y colaboradores (MIT): la base de código para Windows de la que partió

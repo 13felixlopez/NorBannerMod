@@ -1,17 +1,29 @@
 <div align="center">
 
-<img src="assets/brand/norbanner-readme.png" alt="Norbanner logo" width="128">
+<img src="assets/brand/norbanner-mod-readme.png" alt="NorBannerMod logo" width="128">
 
-### Norbanner — a Caelestia-style desktop shell for Windows
+### NorBannerMod — a custom fork of Norbanner for Windows
 
-  A frame around the screen, a vertical bar and drawers that grow out of its
-  edges, coloured with Material You from your wallpaper.
+  A Caelestia-style desktop shell for Windows with an enhanced, pinned,
+  draggable lyrics island and independent fork updates.
 
   [English](README.md) · [Español](README.es.md) · [Français](README.fr.md)
 
 </div>
 
 ![Norbanner on Windows: the bar on the left, and on its own desktop a clock, live lyrics and a music widget](assets/screenshots/norbanner-desktop.jpg)
+
+**NorBannerMod** is a personal fork of **[Norbanner](https://github.com/NobodyNot543/Norbanner)**
+(originally created by **[NobodyNot543](https://github.com/NobodyNot543)** under the MIT License).
+Special thanks to the original creator and contributors for building such a clean, fast Rust shell for Windows.
+
+## What's new in NorBannerMod
+
+- **Pinned lyrics island (*Pin lyrics island*).** New option in *Settings → Panels → Music & lyrics* (available in all 8 languages) that keeps the synced lyrics island visible above regular windows and automatically hides it whenever a full-screen app is active.
+- **Draggable anywhere.** A subtle six-dot drag grip lets you move the floating lyrics island freely anywhere on screen, remembering its position across sessions.
+- **Built-in playback controls.** Previous, play/pause, and next buttons directly in the lyrics island header with clear high-contrast fills so they remain easy to spot over any background.
+- **Collapsible compact mode.** One-click button to collapse the lyrics island into a compact pill (with the animated wave and playback controls) and expand it back anytime.
+- **Independent fork updater.** Automatic update checks and signed releases point exclusively to [`13felixlopez/NorBannerMod`](https://github.com/13felixlopez/NorBannerMod) with its own signing key, so custom improvements are never overwritten.
 
 Norbanner brings the look and feel of [Caelestia](https://github.com/caelestia-dots/shell),
 the Quickshell shell for Hyprland, to Windows 10 and 11. It is written in Rust on
@@ -131,7 +143,7 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
 
 ## Install
 
-**[Download Norbanner-Setup.exe](https://github.com/NobodyNot543/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
+**[Download Norbanner-Setup.exe (NorBannerMod)](https://github.com/13felixlopez/NorBannerMod/releases/latest/download/Norbanner-Setup.exe)**
 (Windows 10 version 1903 or later, or Windows 11; 64-bit). It installs for
 your user only, without administrator rights. SmartScreen may not recognise
 it yet: choose **More info → Run anyway**.
@@ -202,9 +214,13 @@ network request paths:
   dashboard (which shows the weather summary) or the bar's weather item (off
   by default) is open.
 
-## Credits
+## Credits & Acknowledgments
 
-Norbanner was built from two open-source projects:
+A huge thank-you to **[NobodyNot543](https://github.com/NobodyNot543)** and all
+contributors of the original **[Norbanner](https://github.com/NobodyNot543/Norbanner)**
+project (MIT License), which makes this fork possible.
+
+Norbanner itself was built from two open-source projects:
 
 - **[Muelle](https://github.com/crafter-station/Muelle)** by Crafter Station
   and contributors (MIT): the Windows code base Norbanner started from.
