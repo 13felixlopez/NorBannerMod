@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.8]
+
+### English
+
+- **Pinned lyrics island**: added the pinned lyrics mode and improvements in the music panel and Settings so lyrics stay visible as configured.
+- **Custom fork updater**: updates now point exclusively to `13felixlopez/NorBannerMod` with its own signing key so custom improvements are preserved across releases.
+
+### Español
+
+- **Isla de letras fija**: se añadió el modo de letras fijas y mejoras en el panel de música y en Configuración para mantener las letras visibles según tu preferencia.
+- **Actualizador propio del fork**: las actualizaciones ahora apuntan exclusivamente a `13felixlopez/NorBannerMod` con su propia llave de firma para conservar siempre nuestras mejoras entre versiones.
+
 ## [0.2.7]
 
 ### English

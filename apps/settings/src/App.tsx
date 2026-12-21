@@ -999,6 +999,10 @@ export function App() {
           <Toggle label={t.lyricsIsland} checked={config.dashboard.lyrics ?? false}
             onChange={(lyrics) => change({ dashboard: { lyrics } })} />
         </Row>
+        <SubRow open={config.dashboard.lyrics ?? false} label={t.lyricsPinned} hint={t.lyricsPinnedHint}>
+          <Toggle label={t.lyricsPinned} checked={config.dashboard.lyricsPinned ?? true}
+            onChange={(lyricsPinned) => change({ dashboard: { lyricsPinned } })} />
+        </SubRow>
         <SubRow open={config.dashboard.lyrics ?? false} label={t.lyricsAnimation}>
           <Select label={t.lyricsAnimation} value={config.dashboard.lyricsAnimation ?? "sweep"}
             options={LYRICS_ANIMATIONS.map((value) => ({ value, label: lyricsAnimationLabel(t, value) }))}

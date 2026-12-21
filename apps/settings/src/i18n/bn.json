@@ -110,6 +110,8 @@
   "dashboardSize": "আকার",
   "lyricsIsland": "লিরিক্স আইল্যান্ড",
   "lyricsIslandHint": "ডেস্কটপে উপরে চলমান গানের সিঙ্ক করা লিরিক্স দেখায়। গানটি lrclib.net / Better Lyrics-এ খোঁজে।",
+  "lyricsPinned": "গানের কথা পিন করুন",
+  "lyricsPinnedHint": "সাধারণ উইন্ডোর ওপরে গানের কথা থাকে, পূর্ণ পর্দায় লুকিয়ে যায়।",
   "lyricsAnimation": "লিরিক্স অ্যানিমেশন",
   "mediaStyle": "গানের ধরন",
   "musicTitle": "সঙ্গীত ও কথা",

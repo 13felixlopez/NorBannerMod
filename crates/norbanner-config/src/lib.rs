@@ -364,6 +364,13 @@ section!(
         /// Off by default: it looks the song up on lrclib.net and on
         /// Better Lyrics (Unison and its API).
         lyrics: bool = false,
+        /// Keep the island visible over windowed apps, but not fullscreen apps.
+        lyrics_pinned: bool = true,
+        /// Whether the lyrics island is collapsed to a compact show button.
+        lyrics_collapsed: bool = false,
+        /// Normalized free position (`0.0..=1.0` inside the inner frame) when
+        /// the user moved the lyrics island; `None` docks it at the top centre.
+        lyrics_position: Option<[f32; 2]> = None,
         /// How the lyrics move: `sweep` (colour fills word by word), `word`
         /// (the word being sung stands out), `line` (whole lines slide in)
         /// or `fade` (lines fade into each other).
@@ -377,6 +384,24 @@ section!(
         scale: f32 = 1.0,
     }
 );
+
+impl Dashboard {
+    #[must_use]
+    pub fn shows_lyrics_island(
+        &self,
+        has_media: bool,
+        on_desktop: bool,
+        panel_open: bool,
+        fullscreen: bool,
+    ) -> bool {
+        let blocked_by_panel = panel_open && self.lyrics_position.is_none();
+        self.lyrics
+            && has_media
+            && (on_desktop || self.lyrics_pinned)
+            && !blocked_by_panel
+            && !fullscreen
+    }
+}
 
 section!(
     /// The app launcher at the bottom.
@@ -935,6 +960,13 @@ impl Config {
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
+        if let Some([x, y]) = self.dashboard.lyrics_position {
+            if x.is_finite() && y.is_finite() {
+                self.dashboard.lyrics_position = Some([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)]);
+            } else {
+                self.dashboard.lyrics_position = None;
+            }
+        }
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         if !self.bar.entries.iter().any(|e| e.id == "weather") {
@@ -1236,6 +1268,32 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lyrics_island_can_stay_visible_over_windowed_apps() -> Result<(), serde_json::Error> {
+        let legacy: super::Dashboard = serde_json::from_str(r#"{"lyrics":true}"#)?;
+        assert!(legacy.lyrics_pinned);
+        assert!(legacy.shows_lyrics_island(true, true, false, false));
+        assert!(legacy.shows_lyrics_island(true, false, false, false));
+        let desktop_only: super::Dashboard =
+            serde_json::from_str(r#"{"lyrics":true,"lyricsPinned":false}"#)?;
+        assert!(desktop_only.shows_lyrics_island(true, true, false, false));
+        assert!(!desktop_only.shows_lyrics_island(true, false, false, false));
+        let pinned: super::Dashboard =
+            serde_json::from_str(r#"{"lyrics":true,"lyricsPinned":true}"#)?;
+        assert!(pinned.shows_lyrics_island(true, false, false, false));
+        assert!(!pinned.shows_lyrics_island(true, false, false, true));
+        assert!(!pinned.shows_lyrics_island(true, false, true, false));
+        assert!(!pinned.shows_lyrics_island(false, false, false, false));
+        let moved: super::Dashboard = serde_json::from_str(
+            r#"{"lyrics":true,"lyricsPinned":true,"lyricsPosition":[0.2,0.8]}"#,
+        )?;
+        assert!(moved.shows_lyrics_island(true, false, true, false));
+        let disabled: super::Dashboard = serde_json::from_str(r#"{"lyricsPinned":true}"#)?;
+        assert!(!disabled.shows_lyrics_island(true, true, false, false));
+        assert_eq!(serde_json::to_value(&pinned)?["lyricsPinned"], true);
+        Ok(())
+    }
+
     #[test]
     fn shortcuts_are_tidied_and_empty_ones_dropped() {
         let mut config = Config::default();

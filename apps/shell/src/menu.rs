@@ -184,11 +184,7 @@ pub fn show_shell(
     // menu object live until the end of this function.
     unsafe {
         let shell: Option<IContextMenu> = match target {
-            ShellTarget::Item(id) => {
-                SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(*id), None)
-                    .and_then(|item| item.BindToHandler(None, &BHID_SFUIObject))
-                    .ok()
-            }
+            ShellTarget::Item(id) => item_context_menu(id),
             ShellTarget::Items(ids) => several(ids),
             ShellTarget::Background => SHGetDesktopFolder()
                 .and_then(|folder| folder.CreateViewObject(owner))
@@ -242,6 +238,36 @@ pub fn show_shell(
         }
         result
     }
+}
+
+/// Resolves Windows' own context menu for a single shell parsing name or
+/// file path. When a pinned app id wraps a local path inside
+/// `shell:AppsFolder\...`, the real file path is tried first so Explorer's
+/// full file menu is returned.
+unsafe fn item_context_menu(id: &str) -> Option<IContextMenu> {
+    for candidate in shell_item_candidates(id) {
+        // SAFETY: Documented shell parsing call; returns a COM interface owned by caller.
+        let found = unsafe {
+            SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(candidate), None)
+                .and_then(|item| item.BindToHandler(None, &BHID_SFUIObject))
+                .ok()
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+fn shell_item_candidates(id: &str) -> Vec<&str> {
+    const PREFIX: &str = "shell:AppsFolder\\";
+    if id.len() > PREFIX.len() && id[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
+        let rest = &id[PREFIX.len()..];
+        if rest.contains(":\\") {
+            return vec![rest, id];
+        }
+    }
+    vec![id]
 }
 
 /// The shell's menu for several items together.
@@ -387,5 +413,20 @@ mod tests {
         assert_eq!(clean("&Abrir"), "Abrir");
         assert_eq!(clean("Copiar\tCtrl+C"), "Copiar");
         assert_eq!(clean("Tom && Jerry"), "Tom & Jerry");
+    }
+
+    #[test]
+    fn shell_item_candidates_unwraps_file_paths_inside_apps_folder() {
+        assert_eq!(
+            shell_item_candidates(r"shell:AppsFolder\C:\Program Files\App\app.exe"),
+            vec![
+                r"C:\Program Files\App\app.exe",
+                r"shell:AppsFolder\C:\Program Files\App\app.exe"
+            ]
+        );
+        assert_eq!(
+            shell_item_candidates(r"shell:AppsFolder\Microsoft.Windows.Explorer"),
+            vec![r"shell:AppsFolder\Microsoft.Windows.Explorer"]
+        );
     }
 }

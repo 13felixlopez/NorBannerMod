@@ -110,6 +110,8 @@
   "dashboardSize": "Tamanho",
   "lyricsIsland": "Ilha de letras",
   "lyricsIslandHint": "Mostra no topo a letra sincronizada da música que toca, na área de trabalho. Procura a música no lrclib.net e no Better Lyrics.",
+  "lyricsPinned": "Fixar ilha de letras",
+  "lyricsPinnedHint": "Mantém as letras sobre janelas normais. Oculta em tela cheia.",
   "lyricsAnimation": "Animação da letra",
   "mediaStyle": "Estilo da música",
   "musicTitle": "Música e letra",

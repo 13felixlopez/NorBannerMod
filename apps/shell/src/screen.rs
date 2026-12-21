@@ -252,6 +252,17 @@ pub struct PinDrag {
     pub moving: bool,
 }
 
+/// The lyrics island being dragged to a new place on the screen.
+#[derive(Clone, Copy, Debug)]
+pub struct LyricsDrag {
+    /// Where the press started, in logical pixels.
+    pub from: (f32, f32),
+    /// Offset from the island's top-left corner to the pointer.
+    pub grab: (f32, f32),
+    /// Past the drag threshold: moving the island rather than clicking.
+    pub moving: bool,
+}
+
 pub struct Screen {
     pub hwnd: HWND,
     pub monitor: isize,
@@ -327,6 +338,7 @@ pub struct Screen {
     pub pressed: Option<crate::actions::Action>,
     pub drag: Option<Drag>,
     pub pin_drag: Option<PinDrag>,
+    pub lyrics_drag: Option<LyricsDrag>,
     pub launch_drag: Option<LaunchDrag>,
     /// A file pressed on the shelf.
     pub shelf_drag: Option<ShelfDrag>,
@@ -495,6 +507,7 @@ impl Screen {
             pressed: None,
             drag: None,
             pin_drag: None,
+            lyrics_drag: None,
             launch_drag: None,
             shelf_drag: None,
             bar_drop: None,
@@ -617,6 +630,11 @@ impl Screen {
         self.scene.into_hole(x, y, 3.0)
     }
 
+    /// The hole inside the frame, in logical pixels.
+    pub fn inner_rect(&self) -> Rect {
+        self.scene.inner
+    }
+
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
     pub fn owns(&self, x: f32, y: f32) -> bool {
         // The intro or the Game Over covers the whole screen.
@@ -626,6 +644,7 @@ impl Screen {
     /// Lets the mouse through everywhere except where the shell is.
     pub fn update_transparency(&mut self, cursor: Option<(f32, f32)>) {
         let owned = self.drag.is_some()
+            || self.lyrics_drag.is_some()
             || self.pressed.is_some()
             || cursor.is_some_and(|(x, y)| self.owns(x, y));
         let transparent = !owned;
@@ -994,16 +1013,20 @@ impl Screen {
                     k,
                 )
             },
-            lyrics: place(
-                inner,
-                Edge::Top,
-                center_x,
-                yw.min(inner.w * 0.6),
-                yh,
-                self.lyrics.progress(now),
-                yh / 2.0,
-                k,
-            ),
+            lyrics: {
+                let width = yw.min(inner.w * 0.7);
+                let progress = self.lyrics.progress(now);
+                let radius = (yh / 2.0).min(24.0);
+                if let Some([nx, ny]) = config.dashboard.lyrics_position {
+                    let max_x = (inner.w - width).max(0.0);
+                    let max_y = (inner.h - yh).max(0.0);
+                    let x = inner.x + nx.clamp(0.0, 1.0) * max_x;
+                    let y = inner.y + ny.clamp(0.0, 1.0) * max_y;
+                    crate::modules::place_floating(inner, x, y, width, yh, progress, radius)
+                } else {
+                    place(inner, Edge::Top, center_x, width, yh, progress, radius, k)
+                }
+            },
             windows: {
                 let app = self.window_app.as_ref().map(|(_, app)| app);
                 let (ww, wh) = window_list::size(ctx, app);

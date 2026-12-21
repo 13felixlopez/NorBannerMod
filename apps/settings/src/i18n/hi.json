@@ -110,6 +110,8 @@
   "dashboardSize": "आकार",
   "lyricsIsland": "लिरिक्स आइलैंड",
   "lyricsIslandHint": "डेस्कटॉप पर ऊपर चल रहे गाने के सिंक किए गए बोल दिखाता है। गाना lrclib.net / Better Lyrics पर खोजता है।",
+  "lyricsPinned": "गीत के बोल पिन करें",
+  "lyricsPinnedHint": "बोल सामान्य विंडो के ऊपर दिखते हैं और पूर्ण स्क्रीन में छिप जाते हैं।",
   "lyricsAnimation": "लिरिक्स एनिमेशन",
   "mediaStyle": "संगीत की शैली",
   "musicTitle": "संगीत और बोल",

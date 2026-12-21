@@ -110,6 +110,8 @@
   "dashboardSize": "الحجم",
   "lyricsIsland": "جزيرة الكلمات",
   "lyricsIslandHint": "تعرض في الأعلى كلمات الأغنية المتزامنة على سطح المكتب. تبحث عن الأغنية في lrclib.net / Better Lyrics.",
+  "lyricsPinned": "تثبيت جزيرة الكلمات",
+  "lyricsPinnedHint": "تبقى الكلمات فوق النوافذ العادية وتختفي في وضع ملء الشاشة.",
   "lyricsAnimation": "حركة الكلمات",
   "mediaStyle": "نمط الموسيقى",
   "musicTitle": "الموسيقى والكلمات",

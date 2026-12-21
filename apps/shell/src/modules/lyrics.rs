@@ -16,6 +16,7 @@ use norbanner_core::{anim::Curve, geom::Rect};
 use crate::{
     actions::Action,
     icons,
+    media::Control,
     render::paint::TextStyle,
     state::LyricsView,
     ui::{Ctx, Ui},
@@ -62,15 +63,146 @@ impl Mode {
     }
 }
 
-/// The song's title and artist, small, above the line.
+/// The song's title, artist and controls row, above the line.
 fn header_height(t: &crate::tokens::Tokens) -> f32 {
-    t.font.small * 1.5
+    (t.font.small * 1.5).max(26.0)
+}
+
+fn button_size(t: &crate::tokens::Tokens) -> f32 {
+    header_height(t).clamp(24.0, 30.0)
 }
 
 pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
-    let h = t.padding.medium * 2.0 + header_height(t) + t.font.normal * 1.6;
-    (t.dash_media_width * 2.6, h)
+    if ctx.config.dashboard.lyrics_collapsed {
+        return collapsed_size(ctx);
+    }
+    let h = t.padding.medium * 2.0
+        + header_height(t)
+        + t.spacing.small * 0.5
+        + t.font.normal * 1.6;
+    ((t.dash_media_width * 2.6).max(380.0), h)
+}
+
+pub fn collapsed_size(ctx: &Ctx) -> (f32, f32) {
+    let t = ctx.t;
+    let btn = button_size(t);
+    let gap = t.spacing.small * 0.75;
+    let wave_w = (btn * 0.55 * 0.16).max(2.0) * 8.2;
+    let grip_w = 10.0;
+    let w = t.padding.medium * 2.0 + grip_w + wave_w + btn * 4.0 + gap * 6.0 + 6.0;
+    let h = t.padding.small * 2.0 + btn + 4.0;
+    (w.max(190.0), h.max(38.0))
+}
+
+/// Subtle six-dot grip signalling that the island can be dragged anywhere.
+fn grip(ui: &mut Ui, x: f32, cy: f32) -> f32 {
+    let color = ui.pal.on_surface_variant.with_alpha(0.65);
+    let dot = 2.4;
+    let step = 4.5;
+    for col in 0..2 {
+        for row in -1..=1 {
+            let dx = x + col as f32 * step;
+            let dy = cy + row as f32 * step - dot / 2.0;
+            ui.p.rect(Rect::new(dx, dy, dot, dot), dot / 2.0, color);
+        }
+    }
+    step + dot
+}
+
+/// Player controls (previous, play/pause, next) plus the hide/show toggle,
+/// styled with clear fills so they stay noticeable over any background.
+fn controls_row(ui: &mut Ui, right_x: f32, cy: f32, collapsed: bool) -> f32 {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let btn = button_size(&t);
+    let gap = t.spacing.small * 0.7;
+    let sep_gap = gap + 4.0;
+    let total_w = btn * 4.0 + gap * 2.0 + sep_gap;
+    let mut bx = right_x - total_w;
+    let y = cy - btn / 2.0;
+    let icon_sz = (btn * 0.66).max(16.0);
+    let track = ui.state.media.as_ref();
+    let playing = track.is_some_and(|m| m.playing);
+
+    let secondary_bg = pal.surface_container_highest.with_alpha(0.92);
+    let disabled_bg = pal.surface_container_high.with_alpha(0.5);
+    let controls = [
+        (
+            icons::SKIP_PREVIOUS,
+            Control::Previous,
+            track.is_some_and(|m| m.previous),
+        ),
+        (
+            if playing {
+                icons::PAUSE
+            } else {
+                icons::PLAY_ARROW
+            },
+            Control::PlayPause,
+            track.is_some_and(|m| m.toggle),
+        ),
+        (
+            icons::SKIP_NEXT,
+            Control::Next,
+            track.is_some_and(|m| m.next),
+        ),
+    ];
+
+    for (glyph, control, enabled) in controls {
+        let b = Rect::new(bx, y, btn, btn);
+        let is_play = control == Control::PlayPause;
+        if enabled {
+            let (bg, fg) = if is_play {
+                (Some(pal.primary), pal.on_primary)
+            } else {
+                (Some(secondary_bg), pal.on_surface)
+            };
+            ui.icon_button(b, glyph, icon_sz, 1.0, bg, fg, Action::Media(control));
+        } else {
+            let radius = btn / 2.0;
+            ui.p.rect(b, radius, disabled_bg);
+            let (bcx, bcy) = b.center();
+            ui.p.icon(glyph, bcx, bcy, icon_sz, 1.0, pal.outline);
+        }
+        bx += btn + gap;
+    }
+
+    // Visual divider between playback controls and the hide/show toggle.
+    let sep_x = bx - gap / 2.0 + 1.0;
+    let sep_h = btn * 0.58;
+    ui.p.rect(
+        Rect::new(sep_x, cy - sep_h / 2.0, 1.5, sep_h),
+        0.75,
+        pal.outline.with_alpha(0.5),
+    );
+    bx += sep_gap - gap;
+
+    let toggle_rect = Rect::new(bx, y, btn, btn);
+    let (toggle_glyph, toggle_bg, toggle_fg) = if collapsed {
+        (
+            icons::MUSIC_NOTE,
+            Some(pal.primary_container),
+            pal.on_primary_container,
+        )
+    } else {
+        (
+            icons::EXPAND_LESS,
+            Some(pal.secondary_container),
+            pal.on_secondary_container,
+        )
+    };
+    ui.icon_button(
+        toggle_rect,
+        toggle_glyph,
+        icon_sz,
+        1.0,
+        toggle_bg,
+        toggle_fg,
+        Action::ToggleLyricsCollapsed,
+    );
+
+    total_w
 }
 
 /// The little wave beside the title: bars that rise and fall while the
@@ -93,36 +225,54 @@ fn wave(ui: &mut Ui, x: f32, cy: f32, height: f32, playing: bool, time: f32) -> 
     BARS.len() as f32 * (bar + gap) - gap
 }
 
-/// The title row: the wave, then "title · artist", centred together.
+/// The title row: drag grip, wave + "title · artist", and playback + hide controls.
 fn header(ui: &mut Ui, row: Rect) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let (_, cy) = row.center();
+    let controls_w = controls_row(ui, row.right(), cy, false);
+    let grip_w = grip(ui, row.x, cy);
+    let gap = t.spacing.small;
+    let left_start = row.x + grip_w + gap;
+    let avail = (row.w - grip_w - controls_w - gap * 2.5).max(0.0);
+
     let Some(track) = ui.state.media.clone() else {
         return;
     };
-    let t = *ui.t;
-    let pal = *ui.pal;
     let label = if track.artist.is_empty() {
         track.title.clone()
     } else {
         format!("{} · {}", track.title, track.artist)
     };
     let style = TextStyle::new(t.font.small).weight(500.0);
-    let wave_h = row.h * 0.62;
-    // Five bars and four gaps of 0.8 bar (see `wave`).
-    let wave_w = (wave_h * 0.16).max(2.0) * 8.2;
-    let gap = t.spacing.small;
-    let (text_w, _) = ui.p.measure(&label, style);
-    let text_w = text_w.min(row.w - wave_w - gap);
-    let x = row.x + (row.w - (wave_w + gap + text_w)) / 2.0;
-    let (_, cy) = row.center();
+    let wave_h = (row.h * 0.56).min(16.0);
     let started = ui.state.started.unwrap_or(ui.now);
     let time = ui.now.saturating_duration_since(started).as_secs_f32();
-    let drawn = wave(ui, x, cy, wave_h, track.playing, time);
-    ui.p.text(
-        &label,
-        Rect::new(x + drawn + gap, row.y, text_w + 4.0, row.h),
-        style,
-        pal.on_surface_variant,
-    );
+    let drawn = wave(ui, left_start, cy, wave_h, track.playing, time);
+    let text_w = (avail - drawn - gap).max(0.0);
+    if text_w > 8.0 {
+        ui.p.text(
+            &label,
+            Rect::new(left_start + drawn + gap, row.y, text_w, row.h),
+            style,
+            pal.on_surface,
+        );
+    }
+}
+
+fn draw_collapsed(ui: &mut Ui, rect: Rect) {
+    let t = *ui.t;
+    let (_, cy) = rect.center();
+    let pad = t.padding.medium;
+    let x = rect.x + pad;
+    let grip_w = grip(ui, x, cy);
+    let gap = t.spacing.small * 0.75;
+    let wave_h = (button_size(&t) * 0.55).min(16.0);
+    let playing = ui.state.media.as_ref().is_some_and(|m| m.playing);
+    let started = ui.state.started.unwrap_or(ui.now);
+    let time = ui.now.saturating_duration_since(started).as_secs_f32();
+    let _ = wave(ui, x + grip_w + gap, cy, wave_h, playing, time);
+    let _ = controls_row(ui, rect.right() - pad, cy, true);
 }
 
 fn progress(since: Instant, length: Duration, anim_scale: f32, now: Instant) -> f32 {
@@ -157,6 +307,10 @@ pub fn moving(view: &LyricsView, anim_scale: f32, now: Instant) -> bool {
 }
 
 pub fn draw(ui: &mut Ui, rect: Rect) {
+    if ui.config.dashboard.lyrics_collapsed {
+        draw_collapsed(ui, rect);
+        return;
+    }
     let t = *ui.t;
     let pal = *ui.pal;
     let content = Rect::new(
@@ -167,11 +321,12 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     );
     let header_h = header_height(&t);
     header(ui, Rect::new(content.x, content.y, content.w, header_h));
+    let gap = t.spacing.small * 0.5;
     let inner = Rect::new(
         content.x,
-        content.y + header_h,
+        content.y + header_h + gap,
         content.w,
-        content.h - header_h,
+        (content.h - header_h - gap).max(1.0),
     );
     let Some(view) = ui.state.lyrics.clone() else {
         // No synced lyrics for this song (or still looking): a note.

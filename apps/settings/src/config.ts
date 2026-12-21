@@ -89,7 +89,7 @@ export interface Config {
     /** The screen edge the dashboard opens from. */
     side: "left" | "right" | "top" | "bottom";
     /** The lyrics island, how its lyrics move, and the dashboard's size (1 = normal). */
-    lyrics: boolean; lyricsAnimation: LyricsAnimation; scale: number;
+    lyrics: boolean; lyricsPinned?: boolean; lyricsCollapsed?: boolean; lyricsPosition?: [number, number] | null; lyricsAnimation: LyricsAnimation; scale: number;
     /** How the playing song looks: the cover filling the card, or round. */
     mediaStyle?: "front" | "classic";
     /** Arrangement of the Performance page gauges. */

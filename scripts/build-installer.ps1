@@ -59,7 +59,11 @@ try {
 
     Push-Location (Join-Path $root 'apps/settings')
     try {
-        pnpm tauri build @targetArgs @configs
+        if (Get-Command pnpm -ErrorAction SilentlyContinue) {
+            pnpm tauri build @targetArgs @configs
+        } else {
+            npx tauri build @targetArgs @configs
+        }
         if ($LASTEXITCODE) { throw 'tauri build failed' }
     } finally { Pop-Location }
 

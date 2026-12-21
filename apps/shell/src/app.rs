@@ -2367,6 +2367,9 @@ impl App {
         match norbanner_config::update(&self.config_path, |mut saved| {
             saved.theme = config.theme.clone();
             saved.dashboard.lyrics = config.dashboard.lyrics;
+            saved.dashboard.lyrics_pinned = config.dashboard.lyrics_pinned;
+            saved.dashboard.lyrics_collapsed = config.dashboard.lyrics_collapsed;
+            saved.dashboard.lyrics_position = config.dashboard.lyrics_position;
             saved.bar.pins.clone_from(&config.bar.pins);
             saved.bar.folders.clone_from(&config.bar.folders);
             // The bar's menu swaps the app icons and the app's name.
@@ -2423,6 +2426,9 @@ impl App {
                 self.config.desktop.icon_cells = saved.desktop.icon_cells;
                 self.config.theme = saved.theme;
                 self.config.dashboard.lyrics = saved.dashboard.lyrics;
+                self.config.dashboard.lyrics_pinned = saved.dashboard.lyrics_pinned;
+                self.config.dashboard.lyrics_collapsed = saved.dashboard.lyrics_collapsed;
+                self.config.dashboard.lyrics_position = saved.dashboard.lyrics_position;
                 self.config.bar.pins = saved.bar.pins;
                 self.config.bar.folders = saved.bar.folders;
                 self.config.bar.entries = saved.bar.entries;
@@ -2434,6 +2440,9 @@ impl App {
                 norbanner_shell::log::line(&format!("could not save the configuration: {error}"));
                 self.config.theme = config.theme;
                 self.config.dashboard.lyrics = config.dashboard.lyrics;
+                self.config.dashboard.lyrics_pinned = config.dashboard.lyrics_pinned;
+                self.config.dashboard.lyrics_collapsed = config.dashboard.lyrics_collapsed;
+                self.config.dashboard.lyrics_position = config.dashboard.lyrics_position;
                 self.config.bar.pins = config.bar.pins;
                 self.config.bar.folders = config.bar.folders;
                 self.config.bar.entries = config.bar.entries;
@@ -2821,11 +2830,13 @@ impl App {
             .iter()
             .find(|(rect, _)| rect.contains(lx, ly))
             .map(|(_, app)| (app.app_id.clone(), app.windows.clone()));
-        let on_lyrics = screen
-            .hit_at(lx, ly, |k| {
-                matches!(k, HitKind::Scroll(Action::LyricsOffset(_)))
-            })
-            .is_some();
+        let on_lyrics = screen.lyrics.wanted
+            && (screen.placements.lyrics.clip.contains(lx, ly)
+                || screen
+                    .hit_at(lx, ly, |k| {
+                        matches!(k, HitKind::Scroll(Action::LyricsOffset(_)))
+                    })
+                    .is_some());
         if tile.is_none() && on_lyrics {
             return self.lyrics_menu(i, x, y);
         }
@@ -2920,11 +2931,11 @@ impl App {
             .iter()
             .any(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id));
         let s = strings::text();
+        use crate::menu::{Entry, ShellChoice, ShellTarget};
+        const RUN_AS_ADMIN: u32 = 4;
         if from_launcher {
             // The Start menu's menu: Windows' own commands for the app,
             // with ours above them (run as administrator, pin).
-            use crate::menu::{Entry, ShellChoice, ShellTarget};
-            const RUN_AS_ADMIN: u32 = 4;
             let mut ours = vec![Entry::Item(
                 PIN,
                 if pinned {
@@ -2962,46 +2973,60 @@ impl App {
             self.mark_all_dirty();
             return;
         }
-        let mut items: Vec<crate::menu::Item> = vec![Some((
+        let mut ours: Vec<Entry> = vec![Entry::Item(
             PIN,
             if pinned {
-                s.unpin_from_bar
+                s.unpin_from_bar.to_string()
             } else {
-                s.pin_to_bar
+                s.pin_to_bar.to_string()
             },
-        ))];
+        )];
         if !windows.is_empty() {
-            items.push(Some((NEW, s.new_window)));
-            items.push(None);
-            items.push(Some((
+            ours.push(Entry::Item(NEW, s.new_window.to_string()));
+        }
+        if can_run_as_admin(&app_id) {
+            ours.push(Entry::Item(RUN_AS_ADMIN, s.run_as_admin.to_string()));
+        }
+        if !windows.is_empty() {
+            ours.push(Entry::Separator);
+            ours.push(Entry::Item(
                 CLOSE,
                 if windows.len() > 1 {
-                    s.close_windows
+                    s.close_windows.to_string()
                 } else {
-                    s.close_window
+                    s.close_window.to_string()
                 },
-            )));
-            items.push(Some((END, strings::word("end_task"))));
+            ));
+            ours.push(Entry::Item(END, strings::word("end_task").to_string()));
         }
         let folder_entries = self.folder_entries(&app_id);
         if !folder_entries.is_empty() {
-            items.push(None);
-            items.extend(
+            ours.push(Entry::Separator);
+            ours.extend(
                 folder_entries
-                    .iter()
-                    .map(|(id, label)| Some((*id, label.as_str()))),
+                    .into_iter()
+                    .map(|(id, label)| Entry::Item(id, label)),
             );
         }
         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
-        let chosen = crate::menu::show(self.menu_ctx(), owner, left + x, top + y, &items);
+        let chosen = crate::menu::show_shell(
+            self.menu_ctx(),
+            owner,
+            left + x,
+            top + y,
+            &ShellTarget::Item(&app_id),
+            &ours,
+            false,
+        );
         match chosen {
-            Some(PIN) => self.perform(Action::TogglePin(app_id)),
-            Some(n) if n >= FOLDER_ITEMS => {
+            ShellChoice::Ours(PIN) => self.perform(Action::TogglePin(app_id)),
+            ShellChoice::Ours(RUN_AS_ADMIN) => self.perform(Action::LaunchAsAdmin(app_id)),
+            ShellChoice::Ours(n) if n >= FOLDER_ITEMS => {
                 self.toggle_in_folder((n - FOLDER_ITEMS) as usize, &app_id);
             }
-            Some(NEW) => self.perform(Action::Launch(app_id)),
-            Some(CLOSE) => shell_launcher::close(&windows),
-            Some(END) => self.end_task(&app_id, &windows),
+            ShellChoice::Ours(NEW) => self.perform(Action::Launch(app_id)),
+            ShellChoice::Ours(CLOSE) => shell_launcher::close(&windows),
+            ShellChoice::Ours(END) => self.end_task(&app_id, &windows),
             _ => {}
         }
         self.mark_all_dirty();
@@ -3186,12 +3211,38 @@ impl App {
 
     /// The right-click menu of the lyrics island.
     fn lyrics_menu(&mut self, i: usize, x: i32, y: i32) {
-        let Some(song) = self.state.media.as_ref().and_then(song_of) else {
-            return;
+        use crate::menu::Entry;
+        const TOGGLE_COLLAPSE: u32 = 900;
+        const RESET_POS: u32 = 901;
+        let song = self.state.media.as_ref().and_then(song_of);
+        let mut entries = song
+            .as_ref()
+            .and_then(|s| self.lyrics_entries(s))
+            .unwrap_or_default();
+        if !entries.is_empty() {
+            entries.push(Entry::Separator);
+        }
+        let collapse_label = if self.config.dashboard.lyrics_collapsed {
+            "Mostrar letras"
+        } else {
+            "Ocultar letras"
         };
-        let Some(entries) = self.lyrics_entries(&song) else {
-            return;
-        };
+        entries.push(Entry::Icon(
+            TOGGLE_COLLAPSE,
+            collapse_label.to_string(),
+            if self.config.dashboard.lyrics_collapsed {
+                crate::icons::MUSIC_NOTE
+            } else {
+                crate::icons::EXPAND_LESS
+            },
+        ));
+        if self.config.dashboard.lyrics_position.is_some() {
+            entries.push(Entry::Icon(
+                RESET_POS,
+                "Restablecer posición".to_string(),
+                crate::icons::RESTART_ALT,
+            ));
+        }
         let screen = &self.screens[i];
         let chosen = crate::menu::show_entries(
             self.menu_ctx(),
@@ -3200,9 +3251,49 @@ impl App {
             screen.rect.top + y,
             &entries,
         );
-        if let Some(id) = chosen {
-            self.lyrics_chosen(&song, id);
+        match chosen {
+            Some(TOGGLE_COLLAPSE) => self.perform(Action::ToggleLyricsCollapsed),
+            Some(RESET_POS) => self.perform(Action::ResetLyricsPosition),
+            Some(id) => {
+                if let Some(song) = song {
+                    self.lyrics_chosen(&song, id);
+                }
+            }
+            None => {}
         }
+    }
+
+    /// Moves the lyrics island freely inside the screen while it is dragged.
+    fn drag_lyrics(&mut self, i: usize, lx: f32, ly: f32) {
+        let Some(drag) = self.screens[i].lyrics_drag.as_mut() else {
+            return;
+        };
+        if !drag.moving {
+            let dx = lx - drag.from.0;
+            let dy = ly - drag.from.1;
+            if dx * dx + dy * dy < 16.0 {
+                return;
+            }
+            drag.moving = true;
+        }
+        let grab = drag.grab;
+        let screen = &self.screens[i];
+        let inner = screen.inner_rect();
+        let size = screen.placements.lyrics.content;
+        let max_x = (inner.w - size.w).max(0.0);
+        let max_y = (inner.h - size.h).max(0.0);
+        let nx = if max_x > 0.5 {
+            ((lx - grab.0 - inner.x) / max_x).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let ny = if max_y > 0.5 {
+            ((ly - grab.1 - inner.y) / max_y).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.config.dashboard.lyrics_position = Some([nx, ny]);
+        self.mark_all_dirty();
     }
 
     /// Brings the lyrics island up to date with the playing song: looks the
@@ -4444,6 +4535,14 @@ impl App {
                 self.sync_lyrics();
                 self.mark_all_dirty();
             }
+            Action::ToggleLyricsCollapsed => {
+                self.save_config(|c| c.dashboard.lyrics_collapsed = !c.dashboard.lyrics_collapsed);
+                self.mark_all_dirty();
+            }
+            Action::ResetLyricsPosition => {
+                self.save_config(|c| c.dashboard.lyrics_position = None);
+                self.mark_all_dirty();
+            }
             Action::LyricsOffset(step) => {
                 if let Some(track) = &self.state.media {
                     let Some(song) = song_of(track) else {
@@ -5314,6 +5413,7 @@ impl App {
                         self.slide(drag, lx, ly);
                     }
                     self.drag_pin(i, lx, ly);
+                    self.drag_lyrics(i, lx, ly);
                     self.drag_to_bar(i, lx, ly);
                     self.drag_from_shelf(i, lx, ly);
                     self.pointer_moved(i, Some((lx, ly)));
@@ -5349,6 +5449,20 @@ impl App {
                         from: (lx, ly),
                         moving: false,
                     });
+                // The lyrics island can be dragged to any spot on the screen.
+                screen.lyrics_drag = if hit.is_none()
+                    && screen.lyrics.wanted
+                    && screen.placements.lyrics.clip.contains(lx, ly)
+                {
+                    let r = screen.placements.lyrics.content;
+                    Some(crate::screen::LyricsDrag {
+                        from: (lx, ly),
+                        grab: (lx - r.x, ly - r.y),
+                        moving: false,
+                    })
+                } else {
+                    None
+                };
                 // A file on the shelf may be dragged out of Norbanner.
                 screen.shelf_drag = match hit.as_ref().map(|h| &h.kind) {
                     Some(HitKind::Click(Action::OpenPath(path)))
@@ -5437,6 +5551,12 @@ impl App {
                     return;
                 }
                 let screen = &mut self.screens[i];
+                // The lyrics island dropped in its new spot: keep it across restarts.
+                if screen.lyrics_drag.take().is_some_and(|d| d.moving) {
+                    let pos = self.config.dashboard.lyrics_position;
+                    self.save_config(|c| c.dashboard.lyrics_position = pos);
+                    return;
+                }
                 // A pinned app dropped in its new place: the order is kept.
                 if screen.pin_drag.take().is_some_and(|d| d.moving) {
                     let pins = self.pins.clone();
@@ -7090,9 +7210,8 @@ impl App {
                 media.show_progress(progress);
             }
         }
-        // The island shows on the bare desktop only (no app in front, so it
-        // never sits over work), and gives way to the dashboard, which
-        // opens over the same spot.
+        // The island can be pinned over windowed apps. It still gives way to
+        // the dashboard, which opens over the same spot, and fullscreen.
         let anim_scale = self.config.appearance.anim();
         let on_desktop = self.state.active.is_none();
         let line_moving = self
@@ -7101,7 +7220,12 @@ impl App {
             .as_ref()
             .is_some_and(|view| crate::modules::lyrics::moving(view, anim_scale, now));
         for screen in &mut self.screens {
-            let want = lyrics_on && on_desktop && !screen.dashboard.wanted && !screen.is_fullscreen;
+            let want = self.config.dashboard.shows_lyrics_island(
+                self.state.media.is_some(),
+                on_desktop,
+                screen.dashboard.wanted,
+                screen.is_fullscreen,
+            );
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
                 screen.dirty = true;

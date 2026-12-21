@@ -110,6 +110,8 @@
   "dashboardSize": "Tamaño",
   "lyricsIsland": "Isla de letras",
   "lyricsIslandHint": "Muestra arriba la letra sincronizada de la canción que suena, en el escritorio. Funciona con cualquier reproductor, como Spotify o YouTube. Busca la canción en lrclib.net y Better Lyrics.",
+  "lyricsPinned": "Fijar isla de letras",
+  "lyricsPinnedHint": "Mantiene las letras sobre las ventanas normales. Se oculta en pantalla completa.",
   "lyricsAnimation": "Animación de la letra",
   "mediaStyle": "Estilo de la música",
   "musicTitle": "Música y letra",

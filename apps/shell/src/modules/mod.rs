@@ -124,6 +124,39 @@ pub struct Placement {
     pub blob: Option<Blob>,
 }
 
+/// Places a floating island of size `w`×`h` anywhere inside `inner` at
+/// `(x, y)` (clamped inside `inner`), scaling gently with `progress`.
+pub fn place_floating(
+    inner: Rect,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    progress: f32,
+    radius: f32,
+) -> Placement {
+    if progress <= 0.001 {
+        return Placement::default();
+    }
+    let p = progress.clamp(0.0, 1.0);
+    let x = x.clamp(inner.x, (inner.right() - w).max(inner.x));
+    let y = y.clamp(inner.y, (inner.bottom() - h).max(inner.y));
+    let content = Rect::new(x, y, w, h);
+    let cw = (w * p).max(1.0);
+    let ch = (h * p).max(1.0);
+    let cx = x + (w - cw) / 2.0;
+    let cy = y + (h - ch) / 2.0;
+    let clip = Rect::new(cx, cy, cw, ch);
+    Placement {
+        content,
+        clip,
+        blob: Some(Blob {
+            rect: clip,
+            radius: radius.min(cw / 2.0).min(ch / 2.0),
+        }),
+    }
+}
+
 /// Places a drawer of natural size `w`×`h` on `edge` of the hole `inner`,
 /// centred at `along` (an x for top/bottom, a y for right), open by
 /// `progress`. The shape reaches through the frame to the screen edge so it
@@ -289,5 +322,15 @@ mod tests {
         let inner = Rect::new(60.0, 10.0, 400.0, 800.0);
         let p = place(inner, Edge::Bottom, 70.0, 300.0, 200.0, 1.0, 28.0, 20.0);
         assert_eq!(p.content.x, 60.0);
+    }
+
+    #[test]
+    fn floating_island_clamps_inside_inner_frame() {
+        let inner = Rect::new(60.0, 10.0, 1000.0, 800.0);
+        let p = place_floating(inner, 2000.0, 2000.0, 380.0, 72.0, 1.0, 24.0);
+        assert_eq!(p.content.x, inner.right() - 380.0);
+        assert_eq!(p.content.y, inner.bottom() - 72.0);
+        assert!(p.blob.is_some());
+        assert!(place_floating(inner, 100.0, 100.0, 380.0, 72.0, 0.0, 24.0).blob.is_none());
     }
 }

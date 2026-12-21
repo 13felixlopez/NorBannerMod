@@ -110,6 +110,8 @@
   "dashboardSize": "Taille",
   "lyricsIsland": "Îlot des paroles",
   "lyricsIslandHint": "Affiche en haut les paroles synchronisées du morceau en cours, sur le bureau. Cherche le morceau sur lrclib.net et Better Lyrics.",
+  "lyricsPinned": "Épingler l’îlot des paroles",
+  "lyricsPinnedHint": "Affiche les paroles au-dessus des fenêtres normales. Se masque en plein écran.",
   "lyricsAnimation": "Animation des paroles",
   "mediaStyle": "Style de la musique",
   "musicTitle": "Musique et paroles",

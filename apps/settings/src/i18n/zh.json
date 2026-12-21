@@ -110,6 +110,8 @@
   "dashboardSize": "大小",
   "lyricsIsland": "歌词岛",
   "lyricsIslandHint": "在桌面顶部显示正在播放歌曲的同步歌词。会在 lrclib.net / Better Lyrics 上查找歌曲。",
+  "lyricsPinned": "固定歌词岛",
+  "lyricsPinnedHint": "在普通窗口上方显示歌词，全屏时隐藏。",
   "lyricsAnimation": "歌词动画",
   "mediaStyle": "音乐样式",
   "musicTitle": "音乐与歌词",

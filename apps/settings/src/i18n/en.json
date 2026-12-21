@@ -110,6 +110,8 @@
   "dashboardSize": "Size",
   "lyricsIsland": "Lyrics island",
   "lyricsIslandHint": "Shows the playing song's synced lyrics at the top, on the desktop. Works with any player, such as Spotify or YouTube. Looks the song up on lrclib.net and Better Lyrics.",
+  "lyricsPinned": "Pin lyrics island",
+  "lyricsPinnedHint": "Keep lyrics above normal windows. Hides in full screen.",
   "lyricsAnimation": "Lyrics animation",
   "mediaStyle": "Music style",
   "musicTitle": "Music & lyrics",

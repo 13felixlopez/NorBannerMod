@@ -67,6 +67,10 @@ pub enum Action {
     Media(Control),
     /// Shows or hides the lyrics island.
     ToggleLyrics,
+    /// Collapses the lyrics island to a compact restore pill, or expands it.
+    ToggleLyricsCollapsed,
+    /// Returns the lyrics island to its default top-centre spot.
+    ResetLyricsPosition,
     /// Moves the lyrics earlier (+) or later (−) by steps of a quarter second.
     LyricsOffset(i32),
     ToggleMute,
