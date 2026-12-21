@@ -9,6 +9,9 @@
 
   [English](README.md) · [Español](README.es.md) · [Français](README.fr.md)
 
+  <a href="README.es.md"><img src="https://img.shields.io/badge/🇪🇸_Leer_en_Español-README.es.md-D01018?style=for-the-badge" alt="Leer en Español"></a>
+  <a href="https://github.com/13felixlopez/NorBannerMod/releases/latest"><img src="https://img.shields.io/badge/Descargar_última_versión-Releases-1C1C1E?style=for-the-badge" alt="Latest Release"></a>
+
 </div>
 
 ![Norbanner on Windows: the bar on the left, and on its own desktop a clock, live lyrics and a music widget](assets/screenshots/norbanner-desktop.jpg)

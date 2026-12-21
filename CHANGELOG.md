@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.9]
+
+### English
+
+- **NorBannerMod branding**: applied the new `MOD` badge logo across the bar, Settings app, Windows executable icons, installer icon, and repository READMEs.
+- **README language button**: added prominent buttons to switch between English and Spanish documentation.
+
+### Español
+
+- **Identidad visual NorBannerMod**: se aplicó el nuevo logo con la insignia `MOD` en la barra, la app de Configuración, los iconos de Windows, el instalador y los README del repositorio.
+- **Botón de idioma en el README**: se añadieron botones destacados para cambiar entre la versión en español e inglés.
+
 ## [0.2.8]
 
 ### English
