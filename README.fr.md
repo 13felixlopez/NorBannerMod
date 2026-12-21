@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/brand/norbanner-readme.png" alt="Logo de Norbanner" width="128">
+<img src="assets/brand/norbanner-mod-readme.png" alt="Logo de NorBannerMod" width="128">
 
 ### Norbanner — un shell de bureau façon Caelestia pour Windows
 
