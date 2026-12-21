@@ -331,6 +331,10 @@ mod tests {
         assert_eq!(p.content.x, inner.right() - 380.0);
         assert_eq!(p.content.y, inner.bottom() - 72.0);
         assert!(p.blob.is_some());
-        assert!(place_floating(inner, 100.0, 100.0, 380.0, 72.0, 0.0, 24.0).blob.is_none());
+        assert!(
+            place_floating(inner, 100.0, 100.0, 380.0, 72.0, 0.0, 24.0)
+                .blob
+                .is_none()
+        );
     }
 }

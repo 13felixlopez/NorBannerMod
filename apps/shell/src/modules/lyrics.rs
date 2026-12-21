@@ -77,10 +77,7 @@ pub fn size(ctx: &Ctx) -> (f32, f32) {
     if ctx.config.dashboard.lyrics_collapsed {
         return collapsed_size(ctx);
     }
-    let h = t.padding.medium * 2.0
-        + header_height(t)
-        + t.spacing.small * 0.5
-        + t.font.normal * 1.6;
+    let h = t.padding.medium * 2.0 + header_height(t) + t.spacing.small * 0.5 + t.font.normal * 1.6;
     ((t.dash_media_width * 2.6).max(380.0), h)
 }
 
