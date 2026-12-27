@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.12]
+
+### English
+
+- **Stable taskbar icon count across app switches**: reserving a constant minimum slot for the active app's name (with gentle font scaling and clean ellipsis when tight) ensures focusing apps with longer names like Google Chrome or Visual Studio never shrinks the visible app icons in the bar.
+
+### Español
+
+- **Número de iconos estable en la barra al cambiar de app**: se reservó un espacio mínimo constante para el nombre de la app activa (con ajuste suave de fuente y truncado limpio cuando falta espacio) para que enfocar apps con nombres largos como Google Chrome o Visual Studio nunca reduzca los iconos visibles en la barra.
+
 ## [0.2.11]
 
 ### English

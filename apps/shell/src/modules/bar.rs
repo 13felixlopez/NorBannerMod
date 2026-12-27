@@ -265,13 +265,11 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
             .collect()
     };
     let fixed_for = |heights: &[Option<f32>]| layout::needed(&items_for(heights, 0.0), spacing);
-    // The app's name counts when choosing what to leave out (up to a
-    // reasonable length), so it is not the first thing squeezed.
-    let wanted_name = if has_active {
-        active_natural.min(t.bar_inner * 4.0) + spacing
-    } else {
-        0.0
-    };
+    // Reserve a constant minimum for the active app's name regardless of how
+    // long the focused app's title is (e.g. "Google Chrome"), so switching
+    // windows never shrinks the number of visible app icons in the bar. Any
+    // leftover space still lets the full name expand naturally below.
+    let wanted_name = active_name_reservation(has_active, t.bar_inner, spacing);
     // The roomiest layout that fits.
     let available = along.span(bar).1 - v_padding * 2.0;
     let levels = Fit::levels(ui.config.bar.workspaces.max_window_icons as usize);
@@ -1150,19 +1148,50 @@ fn active_label(ui: &Ui) -> String {
 
 const DESKTOP_LABEL: &str = "Norbanner";
 
+/// Constant space reserved for the active app's name when picking a [`Fit`]
+/// level. Keeping this independent of the current window's title length ensures
+/// switching to an app with a long name never reduces the visible app icons.
+fn active_name_reservation(has_active: bool, bar_inner: f32, spacing: f32) -> f32 {
+    if has_active {
+        bar_inner * 1.6 + spacing
+    } else {
+        0.0
+    }
+}
+
+/// Scales the active-window label font gently down (at most 16%) when the
+/// focused app's name is slightly wider than its slot, before DirectWrite
+/// ellipsizes the remainder.
+fn active_window_font_size(base: f32, natural_w: f32, slot_len: f32) -> f32 {
+    if natural_w <= slot_len || natural_w <= 0.0 {
+        base
+    } else {
+        let ratio = (slot_len / natural_w).clamp(0.84, 1.0);
+        base * ratio
+    }
+}
+
 fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
     let active = ui.state.active.clone();
     let t = *ui.t;
     let (a, b) = accents(ui);
     // Just the app's name, reading along the bar in the accent gradient.
     let label = active_label(ui);
-    let style = TextStyle::new(t.font.normal).weight(600.0);
-    let (text_w, _) = ui.p.measure(&label, style);
-    let shown = (text_w + 6.0).min(along.span(rect).1);
+    let slot_len = along.span(rect).1;
+    let base_style = TextStyle::new(t.font.normal).weight(600.0);
+    let (base_w, _) = ui.p.measure(&label, base_style);
+    let font_size = active_window_font_size(t.font.normal, base_w + 6.0, slot_len);
+    let style = TextStyle::new(font_size).weight(600.0);
+    let (text_w, _) = if (font_size - t.font.normal).abs() < 0.05 {
+        (base_w, 0.0)
+    } else {
+        ui.p.measure(&label, style)
+    };
+    let shown = (text_w + 6.0).min(slot_len);
     if shown < 20.0 {
         return;
     }
-    let line = t.font.normal * 1.5;
+    let line = font_size * 1.5;
     match along {
         Along::Vertical => {
             let (cx, _) = rect.center();
@@ -1796,5 +1825,15 @@ mod tests {
         assert_eq!(clamp_app_scroll(9, 12, 8), 4);
         assert_eq!(clamp_app_scroll(5, 6, 8), 0);
         assert_eq!(clamp_app_scroll(2, 0, 0), 0);
+    }
+
+    #[test]
+    fn active_name_reservation_stays_constant_and_font_scales_gently() {
+        assert_eq!(active_name_reservation(false, 40.0, 8.0), 0.0);
+        assert_eq!(active_name_reservation(true, 40.0, 8.0), 72.0);
+        // Fits comfortably: unchanged font size.
+        assert_eq!(active_window_font_size(14.0, 60.0, 100.0), 14.0);
+        // Very long name: clamps gently at 84% before ellipsizing.
+        assert!((active_window_font_size(14.0, 200.0, 72.0) - 14.0 * 0.84).abs() < 0.001);
     }
 }
