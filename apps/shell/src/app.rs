@@ -33,7 +33,7 @@ use norbanner_shell::{
 use norbanner_theme::{Theme, Variant};
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
         System::{
             Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx},
@@ -41,14 +41,18 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::CF_UNICODETEXT,
-            Threading::{AttachThreadInput, GetCurrentThreadId},
+            Threading::{
+                AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            },
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
                 GetKeyState, SetFocus, VK_BACK, VK_CAPITAL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-                VK_LEFT, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
+                VK_LEFT, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+                VK_UP,
             },
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
@@ -64,7 +68,7 @@ use windows::{
             },
         },
     },
-    core::{HSTRING, PCWSTR, w},
+    core::{HSTRING, PCWSTR, PWSTR, w},
 };
 
 use crate::{
@@ -176,13 +180,16 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 /// Results from background workers.
 enum Work {
     Theme(u64, u32),
-    /// Every app, the ids of those pinned to Windows' taskbar, and how
-    /// much Windows has seen each used.
+    /// Every app, the ids of those pinned to Windows' taskbar, how much
+    /// Windows has seen each used, and each app's last-run timestamp.
     Apps(
         Vec<norbanner_shell::apps::App>,
         Vec<norbanner_shell::pins::Pin>,
         std::collections::HashMap<String, u32>,
+        std::collections::HashMap<String, u64>,
     ),
+    /// Recently opened files from Windows' Recent folder, for the launcher.
+    RecentFiles(Vec<norbanner_shell::recent_files::RecentFile>),
     Avatar(IconImage),
     Logo(IconImage),
     Backdrop(u64, IconImage),
@@ -192,10 +199,11 @@ enum Work {
     Tray(Vec<norbanner_shell::tray_apps::TrayApp>),
     /// The apps with sound, for the volume mixer.
     Mixer(Vec<norbanner_shell::mixer::AppVolume>),
-    /// The speakers and the microphones, for the volume mixer.
+    /// The speakers, microphones and default mic volume, for the volume mixer.
     AudioDevices(
         Vec<norbanner_shell::audio_devices::Device>,
         Vec<norbanner_shell::audio_devices::Device>,
+        Option<(f32, bool)>,
     ),
     /// A Wi-Fi scan.
     Wifi(norbanner_shell::wifi::Report),
@@ -240,6 +248,10 @@ enum MixerJob {
     SetLevel(String, f32),
     /// Mute or unmute an app.
     SetMute(String, bool),
+    /// Set the default microphone's scalar volume (0–1).
+    SetMicLevel(f32),
+    /// Mute or unmute the default microphone.
+    SetMicMute(bool),
 }
 
 unsafe extern "system" fn control_proc(
@@ -961,6 +973,34 @@ fn can_run_as_admin(id: &str) -> bool {
     id.contains(":\\")
 }
 
+/// The full Win32 executable path of the process owning `hwnd`, if readable.
+fn window_exe_path(hwnd: isize) -> Option<String> {
+    if hwnd == 0 {
+        return None;
+    }
+    let mut pid = 0u32;
+    // SAFETY: Read-only window process lookup, limited-info process handle
+    // closed before returning, buffer length passed matches array size.
+    unsafe {
+        GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&raw mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; 1024];
+        let mut len = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &raw mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(process);
+        ok.then(|| String::from_utf16_lossy(&buffer[..len as usize]))
+    }
+}
+
 /// Whether the bar's app `app_id` (a lowercase program path, or
 /// `shell:AppsFolder\<id>`) is the player Windows names `source` ("Spotify.exe",
 /// "Chrome", a Store app's id).
@@ -1424,6 +1464,7 @@ impl App {
         };
         app.state.started = Some(Instant::now());
         app.state.user_name = norbanner_shell::user::display_name();
+        app.refresh_quick_toggles();
         app.state.icons.start(control);
         app.install_win_events();
         app.configure_hotkeys();
@@ -1534,7 +1575,8 @@ impl App {
                     None => norbanner_shell::pins::taskbar(&apps),
                 };
                 let used = norbanner_shell::userassist::scores(&apps);
-                let _ = tx.send(Work::Apps(apps, pins, used));
+                let last_used = norbanner_shell::userassist::last_used(&apps);
+                let _ = tx.send(Work::Apps(apps, pins, used, last_used));
                 notify();
             });
         // Brightness over DDC/CI is slow: one worker owns it.
@@ -1597,6 +1639,8 @@ impl App {
                 }
                 let mut levels: HashMap<String, f32> = HashMap::new();
                 let mut mutes: HashMap<String, bool> = HashMap::new();
+                let mut mic_level: Option<f32> = None;
+                let mut mic_mute: Option<bool> = None;
                 let mut refresh = false;
                 for job in batch {
                     match job {
@@ -1606,6 +1650,12 @@ impl App {
                         }
                         MixerJob::SetMute(path, muted) => {
                             mutes.insert(path, muted);
+                        }
+                        MixerJob::SetMicLevel(level) => {
+                            mic_level = Some(level);
+                        }
+                        MixerJob::SetMicMute(muted) => {
+                            mic_mute = Some(muted);
                         }
                     }
                 }
@@ -1617,10 +1667,20 @@ impl App {
                 for (path, muted) in &mutes {
                     mixer.set_mute(path, *muted);
                 }
+                if let Some(level) = mic_level {
+                    let _ = norbanner_shell::audio_devices::set_mic_volume(level);
+                }
+                if let Some(muted) = mic_mute {
+                    let _ = norbanner_shell::audio_devices::set_mic_mute(muted);
+                }
                 if refresh {
-                    use norbanner_shell::audio_devices::{Flow, list};
+                    use norbanner_shell::audio_devices::{Flow, list, mic_volume};
                     let _ = tx.send(Work::Mixer(mixer.apps()));
-                    let _ = tx.send(Work::AudioDevices(list(Flow::Output), list(Flow::Input)));
+                    let _ = tx.send(Work::AudioDevices(
+                        list(Flow::Output),
+                        list(Flow::Input),
+                        mic_volume(),
+                    ));
                     // SAFETY: Posting to a possibly destroyed window is harmless.
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -1935,7 +1995,16 @@ impl App {
         self.state.desktops = desktops::read();
         let count = self.state.desktops.list.len();
         let mut apps: Vec<Vec<DesktopApp>> = vec![Vec::new(); count];
+        let mut open_windows: Vec<ActiveWindow> = Vec::new();
         for window in self.tracker.list_with_workspaces(true) {
+            let title = tracker::title(window.hwnd);
+            if !title.trim().is_empty() {
+                open_windows.push(ActiveWindow {
+                    hwnd: window.hwnd,
+                    title,
+                    app_id: window.app_id.clone(),
+                });
+            }
             let index = self
                 .window_desktops
                 .as_ref()
@@ -2015,6 +2084,7 @@ impl App {
             }
         }
         self.state.desktop_apps = apps;
+        self.state.windows = open_windows;
         self.sync_window_panels();
         self.mark_all_dirty();
     }
@@ -2089,11 +2159,13 @@ impl App {
     /// mixer is open, every two and a half while its slider shows, and every
     /// six seconds otherwise (so the list is ready when it opens).
     fn mixer_tick(&mut self) {
-        if !self.config.osd.enabled || !self.config.osd.enable_mixer || self.mixer_pending {
+        let open = self.screens.iter().any(|s| s.mixer.wanted);
+        if (!open && (!self.config.osd.enabled || !self.config.osd.enable_mixer))
+            || self.mixer_pending
+        {
             return;
         }
         let now = Instant::now();
-        let open = self.screens.iter().any(|s| s.mixer.wanted);
         let shown = self.screens.iter().any(|s| s.osd.wanted);
         let every = Duration::from_millis(if open {
             1000
@@ -2114,7 +2186,8 @@ impl App {
     /// Sends one refresh of the mixer's apps and sound devices. The worker
     /// coalesces it with whatever else is already waiting.
     fn request_mixer_refresh(&mut self, now: Instant) {
-        if !self.config.osd.enabled || !self.config.osd.enable_mixer {
+        let open = self.screens.iter().any(|s| s.mixer.wanted);
+        if !open && (!self.config.osd.enabled || !self.config.osd.enable_mixer) {
             return;
         }
         let Some(tx) = &self.mixer_tx else {
@@ -2283,7 +2356,7 @@ impl App {
         if theme_changed {
             self.recompute_theme();
         }
-        self.launcher.refresh(&self.state.apps, &self.config);
+        self.launcher.refresh_from_state(&self.state, &self.config);
         self.reserve_space();
         self.mark_all_dirty();
     }
@@ -2356,9 +2429,23 @@ impl App {
                 None => norbanner_shell::pins::taskbar(&apps),
             };
             let used = norbanner_shell::userassist::scores(&apps);
-            let _ = tx.send(Work::Apps(apps, pins, used));
+            let last_used = norbanner_shell::userassist::last_used(&apps);
+            let _ = tx.send(Work::Apps(apps, pins, used, last_used));
             wake(control);
         });
+    }
+
+    /// Loads recently opened Windows files off the UI thread for the launcher.
+    fn load_recent_files(&self) {
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("recent-files".into())
+            .spawn(move || {
+                let files = norbanner_shell::recent_files::list(6);
+                let _ = tx.send(Work::RecentFiles(files));
+                wake(control);
+            });
     }
 
     fn save_config(&mut self, edit: impl FnOnce(&mut Config)) {
@@ -2467,7 +2554,7 @@ impl App {
         self.launcher.taskbar = pins.iter().map(|p| p.id.clone()).collect();
         self.pins = pins;
         self.refresh_desktops();
-        self.launcher.refresh(&self.state.apps, &self.config);
+        self.launcher.refresh_from_state(&self.state, &self.config);
         self.mark_all_dirty();
     }
 
@@ -2840,6 +2927,15 @@ impl App {
         if tile.is_none() && on_lyrics {
             return self.lyrics_menu(i, x, y);
         }
+        if tile.is_none()
+            && screen
+                .bar_state
+                .audio
+                .is_some_and(|rect| rect.contains(lx, ly))
+        {
+            self.perform(Action::ToggleMute);
+            return;
+        }
         let mut from_launcher = false;
         let (app_id, windows) = match tile {
             Some(found) => found,
@@ -2856,6 +2952,12 @@ impl App {
                     }
                     Some(Action::OpenFolder(k)) => {
                         return self.folder_menu(i, k, x, y);
+                    }
+                    Some(Action::OpenPath(path))
+                        if screen.launcher.wanted
+                            && self.state.recent_files.iter().any(|f| f.path == path) =>
+                    {
+                        return self.recent_file_menu(i, &path, x, y);
                     }
                     Some(Action::Launch(id)) => (id, Vec::new()),
                     Some(Action::LauncherApp(id)) => {
@@ -2973,14 +3075,79 @@ impl App {
             self.mark_all_dirty();
             return;
         }
-        let mut ours: Vec<Entry> = vec![Entry::Item(
+        const JUMPLIST_ITEMS: u32 = 1000;
+        const MAX_RECENT_JUMPLIST: usize = 6;
+
+        let mut jl = norbanner_shell::jumplist::for_app(&app_id);
+        let jl_empty = |list: &norbanner_shell::jumplist::JumpList| {
+            list.pinned.is_empty() && list.recent.is_empty() && list.tasks.is_empty()
+        };
+        if jl_empty(&jl)
+            && let Some(exe) = windows.first().and_then(|&hwnd| window_exe_path(hwnd))
+            && !exe.eq_ignore_ascii_case(&app_id)
+        {
+            jl = norbanner_shell::jumplist::for_app(&exe);
+        }
+        if jl_empty(&jl)
+            && let Some(pin) = self
+                .pins
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id))
+            && !pin.id.eq_ignore_ascii_case(&app_id)
+        {
+            jl = norbanner_shell::jumplist::for_app(&pin.id);
+        }
+
+        let mut ours: Vec<Entry> = Vec::new();
+        let mut jl_items: Vec<norbanner_shell::jumplist::JumpItem> = Vec::new();
+        let mut push_jl_section = |heading: &str,
+                                   icon: char,
+                                   items: &[norbanner_shell::jumplist::JumpItem],
+                                   limit: Option<usize>| {
+            let count = limit.map_or(items.len(), |n| items.len().min(n));
+            if count == 0 {
+                return;
+            }
+            if !ours.is_empty() {
+                ours.push(Entry::Separator);
+            }
+            ours.push(Entry::Header(heading.to_string()));
+            for item in &items[..count] {
+                let id = JUMPLIST_ITEMS + jl_items.len() as u32;
+                ours.push(Entry::Icon(id, item.title.clone(), icon));
+                jl_items.push(item.clone());
+            }
+        };
+        push_jl_section(
+            strings::word("jl_pinned"),
+            crate::icons::OPEN_IN_NEW,
+            &jl.pinned,
+            None,
+        );
+        push_jl_section(
+            strings::word("jl_recent"),
+            crate::icons::SCHEDULE,
+            &jl.recent,
+            Some(MAX_RECENT_JUMPLIST),
+        );
+        push_jl_section(
+            strings::word("jl_tasks"),
+            crate::icons::PLAY_ARROW,
+            &jl.tasks,
+            None,
+        );
+        if !jl_items.is_empty() {
+            ours.push(Entry::Separator);
+        }
+
+        ours.push(Entry::Item(
             PIN,
             if pinned {
                 s.unpin_from_bar.to_string()
             } else {
                 s.pin_to_bar.to_string()
             },
-        )];
+        ));
         if !windows.is_empty() {
             ours.push(Entry::Item(NEW, s.new_window.to_string()));
         }
@@ -3009,16 +3176,34 @@ impl App {
             );
         }
         let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
-        let chosen = crate::menu::show_shell(
-            self.menu_ctx(),
-            owner,
-            left + x,
-            top + y,
-            &ShellTarget::Item(&app_id),
-            &ours,
-            false,
-        );
+        let chosen = if jl_items.is_empty() {
+            crate::menu::show_shell(
+                self.menu_ctx(),
+                owner,
+                left + x,
+                top + y,
+                &ShellTarget::Item(&app_id),
+                &ours,
+                false,
+            )
+        } else {
+            crate::menu::show_shell_with_submenu(
+                self.menu_ctx(),
+                owner,
+                left + x,
+                top + y,
+                &ShellTarget::Item(&app_id),
+                &ours,
+                false,
+                strings::word("more_windows_options"),
+            )
+        };
         match chosen {
+            ShellChoice::Ours(n) if n >= JUMPLIST_ITEMS => {
+                if let Some(item) = jl_items.get((n - JUMPLIST_ITEMS) as usize) {
+                    let _ = norbanner_shell::jumplist::launch(item);
+                }
+            }
             ShellChoice::Ours(PIN) => self.perform(Action::TogglePin(app_id)),
             ShellChoice::Ours(RUN_AS_ADMIN) => self.perform(Action::LaunchAsAdmin(app_id)),
             ShellChoice::Ours(n) if n >= FOLDER_ITEMS => {
@@ -3051,10 +3236,25 @@ impl App {
         }
     }
 
-    /// The menu of an app in the background apps bubble: bring it forward,
-    /// show its program in its folder, or close it.
+    /// The menu of an app in the background apps bubble: triggers the app's
+    /// native tray context menu when captured by `TrayHost` (unless Shift is
+    /// held), otherwise shows Norbanner's fallback menu (open, app menu,
+    /// reveal in folder, close).
     fn tray_menu(&mut self, i: usize, path: &str, x: i32, y: i32) {
         use crate::menu::Entry;
+        // SAFETY: Read-only query of Shift modifier state.
+        let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 };
+        let (owner, sx, sy) = {
+            let screen = &self.screens[i];
+            (screen.hwnd, screen.rect.left + x, screen.rect.top + y)
+        };
+        if !shift
+            && crate::tray_host::has_icon(path)
+            && crate::tray_host::click_at(path, crate::tray_host::Click::Menu, Some((sx, sy)))
+        {
+            self.mark_all_dirty();
+            return;
+        }
         let word = crate::strings::word;
         let mut entries = vec![Entry::Icon(1, word("open").into(), crate::icons::APPS)];
         // The app's own tray menu, when its icon reached the shell.
@@ -3070,15 +3270,37 @@ impl App {
             Entry::Separator,
             Entry::Icon(3, strings::text().tray_close.into(), crate::icons::CLOSE),
         ]);
-        let screen = &self.screens[i];
-        let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
-        let chosen = crate::menu::show_entries(self.menu_ctx(), owner, left + x, top + y, &entries);
+        self.screens[i].tray_menu_open = true;
+        let chosen = crate::menu::show_entries(self.menu_ctx(), owner, sx, sy, &entries);
+        self.screens[i].tray_menu_open = false;
         match chosen {
             Some(1) => self.perform(Action::OpenTrayApp(path.to_string())),
             Some(2) => norbanner_shell::desktop_items::reveal(std::path::Path::new(path)),
             Some(3) => self.perform(Action::CloseTrayApp(path.to_string())),
             Some(4) => {
-                crate::tray_host::click(path, crate::tray_host::Click::Menu);
+                crate::tray_host::click_at(path, crate::tray_host::Click::Menu, Some((sx, sy)));
+            }
+            _ => {}
+        }
+        self.mark_all_dirty();
+    }
+
+    /// Context menu for a recent file in the launcher: Open or Show in folder.
+    fn recent_file_menu(&mut self, i: usize, path: &std::path::Path, x: i32, y: i32) {
+        use crate::menu::Entry;
+        let (owner, sx, sy) = {
+            let screen = &self.screens[i];
+            (screen.hwnd, screen.rect.left + x, screen.rect.top + y)
+        };
+        let entries = [
+            Entry::Icon(1, strings::word("open").into(), crate::icons::OPEN_IN_NEW),
+            Entry::Icon(2, strings::word("reveal").into(), crate::icons::FOLDER),
+        ];
+        match crate::menu::show_entries(self.menu_ctx(), owner, sx, sy, &entries) {
+            Some(1) => self.perform(Action::OpenPath(path.to_path_buf())),
+            Some(2) => {
+                self.close_keyboard_drawers();
+                norbanner_shell::desktop_items::reveal(path);
             }
             _ => {}
         }
@@ -3459,6 +3681,9 @@ impl App {
                 screen.set_activatable(false);
             }
         }
+        if launcher {
+            self.poll_clipboard();
+        }
         let screen = &mut self.screens[index];
         if launcher {
             screen.session.set(false, scale, now);
@@ -3471,8 +3696,8 @@ impl App {
             screen.dashboard.set(false, scale, now);
             screen.dashboard_pinned = false;
             screen.launcher.set(true, scale, now);
-            self.launcher.clear();
-            self.launcher.refresh(&self.state.apps, &self.config);
+            self.launcher.clear_for(&self.config);
+            self.launcher.refresh_from_state(&self.state, &self.config);
             for item in
                 self.launcher.items.iter().take(
                     crate::modules::launcher::GRID_COLUMNS * crate::modules::launcher::GRID_ROWS,
@@ -3497,6 +3722,10 @@ impl App {
         screen.dirty = true;
         let hwnd = screen.hwnd;
         let id = screen.id();
+        if launcher {
+            self.load_recent_files();
+            self.request_visible_icons();
+        }
         let front = tracker::foreground_window();
         if !self.screens.iter().any(|s| s.id() == front) {
             self.previous_front = front;
@@ -3522,6 +3751,9 @@ impl App {
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
             screen.battery.set(false, scale, now);
+            if screen.mixer_from_bar {
+                screen.mixer.set(false, scale, now);
+            }
             screen
                 .dash_state
                 .select(crate::modules::dashboard::Page::Dashboard, now);
@@ -3648,6 +3880,7 @@ impl App {
             let busy = screen.wifi.wanted
                 || screen.bluetooth.wanted
                 || screen.battery.wanted
+                || (screen.mixer.wanted && screen.mixer_from_bar)
                 || screen.session_pinned;
             let show = n == i && !screen.is_fullscreen && !busy;
             screen.keyboard.set(show, scale, now);
@@ -3798,6 +4031,7 @@ impl App {
         // It opens where the control centre was: never both, not even while
         // one closes.
         let before = self.leave_control_centre(i);
+        self.state.power_plan = norbanner_shell::power::active_plan();
         let (scale, now) = (self.config.appearance.anim(), Instant::now());
         let screen = &mut self.screens[i];
         screen.battery.set(true, scale, now);
@@ -4017,9 +4251,10 @@ impl App {
         }
     }
 
-    /// What the control centre shows of the Wi-Fi, looked at as it opens
-    /// unless it is recent.
+    /// What the control centre shows of the Wi-Fi and quick toggles, looked at
+    /// as it opens unless the Wi-Fi scan is recent.
     fn control_centre_opened(&mut self) {
+        self.refresh_quick_toggles();
         if !self.state.wifi.scanning
             && self.state.wifi.joining.is_none()
             && self
@@ -4028,6 +4263,121 @@ impl App {
         {
             self.wifi_work(|| None);
         }
+    }
+
+    fn refresh_quick_toggles(&mut self) {
+        self.state.caffeine = norbanner_shell::quick_toggles::caffeine_enabled();
+        self.state.night_light = norbanner_shell::quick_toggles::night_light_enabled();
+        self.state.dnd = norbanner_shell::quick_toggles::dnd_enabled();
+        self.state.airplane_mode = norbanner_shell::quick_toggles::airplane_mode_enabled();
+    }
+
+    fn poll_clipboard(&mut self) {
+        if let Some(text) = norbanner_shell::clipboard::read_text() {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            self.state.clipboard_history.push(text, now_ms);
+        }
+    }
+
+    fn poll_privacy(&mut self) {
+        let privacy = norbanner_shell::privacy::active();
+        if privacy != self.state.privacy {
+            self.state.privacy = privacy;
+            self.mark_all_dirty();
+        }
+    }
+
+    fn apply_space(&mut self, mode: crate::actions::SpaceMode) {
+        use crate::actions::SpaceMode;
+        use norbanner_shell::{power::PowerPlan, quick_toggles};
+
+        let (dnd, caffeine, night_light, power_plan, variant, name_key, desc_key) = match mode {
+            SpaceMode::Focus => (
+                true,
+                true,
+                Some(false),
+                None,
+                Some("tonalSpot"),
+                "space_focus",
+                "space_focus_desc",
+            ),
+            SpaceMode::Gaming => (
+                true,
+                true,
+                None,
+                Some(PowerPlan::HighPerformance),
+                Some("vibrant"),
+                "space_gaming",
+                "space_gaming_desc",
+            ),
+            SpaceMode::Study => (
+                true,
+                true,
+                Some(true),
+                None,
+                Some("tonalSpot"),
+                "space_study",
+                "space_study_desc",
+            ),
+            SpaceMode::Chill => (
+                false,
+                false,
+                Some(true),
+                Some(PowerPlan::Balanced),
+                Some("expressive"),
+                "space_chill",
+                "space_chill_desc",
+            ),
+            SpaceMode::Normal => (
+                false,
+                false,
+                Some(false),
+                Some(PowerPlan::Balanced),
+                None,
+                "space_normal",
+                "space_normal_desc",
+            ),
+        };
+
+        if quick_toggles::set_dnd(dnd) {
+            self.state.dnd = dnd;
+        } else {
+            self.state.dnd = quick_toggles::dnd_enabled();
+        }
+        if quick_toggles::set_caffeine(caffeine) {
+            self.state.caffeine = caffeine;
+        } else {
+            self.state.caffeine = quick_toggles::caffeine_enabled();
+        }
+        if let Some(nl) = night_light {
+            if quick_toggles::set_night_light(nl) {
+                self.state.night_light = Some(nl);
+            } else {
+                self.state.night_light = quick_toggles::night_light_enabled();
+            }
+        }
+        if let Some(plan) = power_plan {
+            if norbanner_shell::power::set_active_plan(plan) {
+                self.state.power_plan = Some(plan);
+            } else {
+                self.state.power_plan = norbanner_shell::power::active_plan();
+            }
+        }
+        if let Some(variant) = variant {
+            self.save_config(|c| c.theme.variant = variant.to_string());
+            self.recompute_theme();
+        }
+        self.state.active_space = (mode != SpaceMode::Normal).then_some(mode);
+        let title = strings::word("space_active_title").replace("{}", strings::word(name_key));
+        self.tell(
+            crate::modules::notice::Kind::Done,
+            &title,
+            strings::word(desc_key),
+        );
+        self.mark_all_dirty();
     }
 
     /// Closes every panel, for another to open on screen `index`. One asked
@@ -4051,7 +4401,7 @@ impl App {
                 self.mark_all_dirty();
             }
             for screen in &mut self.screens {
-                screen.dirty |= screen.session.wanted;
+                screen.dirty |= screen.session.wanted || screen.lyrics.wanted;
             }
         }
         if let Some((at, _)) = self.state.timer_done
@@ -4379,7 +4729,12 @@ impl App {
                             | Action::StopLiveWallpaper
                             | Action::SetWallpaper(_)
                     );
-                    if !stays && !matches!(action, Action::CopyText(_) | Action::Launch(_)) {
+                    if !stays
+                        && !matches!(
+                            action,
+                            Action::CopyText(_) | Action::CopyClipboardEntry(_) | Action::Launch(_)
+                        )
+                    {
                         self.close_keyboard_drawers();
                         // The window that was in front is the one that
                         // changes language.
@@ -4396,7 +4751,7 @@ impl App {
                 None => self.refresh_launcher(),
             },
             Action::LauncherListScroll(delta) => {
-                self.launcher.scroll_list(delta * 3);
+                self.launcher.scroll_list(delta);
                 self.request_visible_icons();
                 self.mark_all_dirty();
             }
@@ -4556,7 +4911,11 @@ impl App {
             Action::ToggleMute => {
                 if let Some(audio) = &mut self.audio {
                     let _ = audio.toggle_mute();
+                    if let Some(vol) = &mut self.state.volume {
+                        vol.muted = !vol.muted;
+                    }
                 }
+                self.mark_mixer_dirty();
             }
             Action::VolumeStep(delta) => {
                 if let Some(audio) = &mut self.audio
@@ -4654,6 +5013,7 @@ impl App {
                     s.wifi.wanted
                         || s.bluetooth.wanted
                         || s.battery.wanted
+                        || (s.mixer.wanted && s.mixer_from_bar)
                         || s.launcher.wanted
                         || s.session.wanted
                 }) {
@@ -4693,7 +5053,9 @@ impl App {
                 if let Some(job) = job {
                     self.mixer_job(job);
                 }
-                self.show_osd();
+                if self.screens.iter().any(|s| s.osd.wanted) {
+                    self.show_osd();
+                }
                 self.mark_mixer_dirty();
             }
             Action::SetAudioDevice(id) => {
@@ -4721,7 +5083,9 @@ impl App {
                 // Fresh lists and levels for the new device.
                 self.mixer_asked = None;
                 self.request_mixer_refresh(Instant::now());
-                self.show_osd();
+                if self.screens.iter().any(|s| s.osd.wanted) {
+                    self.show_osd();
+                }
                 self.mark_mixer_dirty();
             }
             Action::ToggleMicTest => {
@@ -4730,7 +5094,17 @@ impl App {
                     None => Some(norbanner_shell::audio_devices::MicTest::start()),
                 };
                 self.state.mic_level = self.mic_test.as_ref().map(|_| 0.0);
-                self.show_osd();
+                if self.screens.iter().any(|s| s.osd.wanted) {
+                    self.show_osd();
+                }
+                self.mark_mixer_dirty();
+            }
+            Action::ToggleMicMute => {
+                let muted = self.state.mic_volume.is_none_or(|(_, m)| !m);
+                if let Some((_, m)) = &mut self.state.mic_volume {
+                    *m = muted;
+                }
+                self.mixer_job(MixerJob::SetMicMute(muted));
                 self.mark_mixer_dirty();
             }
             Action::OpenSpatialSound => {
@@ -4746,7 +5120,9 @@ impl App {
                 if let Some(job) = job {
                     self.mixer_job(job);
                 }
-                self.show_osd();
+                if self.screens.iter().any(|s| s.osd.wanted) {
+                    self.show_osd();
+                }
                 self.mark_mixer_dirty();
             }
             Action::ToggleWifi => self.toggle_wifi(),
@@ -4825,6 +5201,14 @@ impl App {
             }
             Action::ToggleBluetooth => self.toggle_bluetooth(),
             Action::ToggleBattery => self.toggle_battery(),
+            Action::SetPowerPlan(plan) => {
+                if norbanner_shell::power::set_active_plan(plan) {
+                    self.state.power_plan = Some(plan);
+                } else {
+                    self.state.power_plan = norbanner_shell::power::active_plan();
+                }
+                self.mark_all_dirty();
+            }
             Action::ToggleKeyboard => self.toggle_keyboard(),
             Action::SetKeyboard(layout) => {
                 self.set_keyboard(layout);
@@ -4918,17 +5302,45 @@ impl App {
                 let (scale, now) = (self.config.appearance.anim(), Instant::now());
                 let mut opened = false;
                 if let Some(i) = self.pointer_screen() {
-                    let screen = &mut self.screens[i];
-                    let open = !screen.mixer.wanted;
-                    screen.mixer.set(open, scale, now);
-                    screen.dirty = true;
-                    opened = open;
+                    if self.screens[i].mixer.wanted {
+                        let from_bar = self.screens[i].mixer_from_bar;
+                        self.screens[i].mixer.set(false, scale, now);
+                        self.screens[i].dirty = true;
+                        if from_bar {
+                            self.screens[i].set_activatable(false);
+                            if self.keyboard == Some(self.screens[i].id()) {
+                                self.keyboard = None;
+                            }
+                        }
+                    } else if self.screens[i].osd.wanted {
+                        let screen = &mut self.screens[i];
+                        screen.mixer_from_bar = false;
+                        screen.mixer.set(true, scale, now);
+                        screen.dirty = true;
+                        opened = true;
+                    } else {
+                        let before = self.leave_control_centre(i);
+                        let screen = &mut self.screens[i];
+                        screen.mixer_from_bar = true;
+                        screen.mixer.set(true, scale, now);
+                        screen.mixer.open_from(before, scale, now);
+                        screen.set_activatable(true);
+                        screen.dirty = true;
+                        let (hwnd, id) = (screen.hwnd, screen.id());
+                        let front = tracker::foreground_window();
+                        if !self.screens.iter().any(|s| s.id() == front) {
+                            self.previous_front = front;
+                        }
+                        self.keyboard = Some(id);
+                        take_focus(hwnd);
+                        opened = true;
+                    }
                 }
                 // Fresh levels as it opens; its worker rebuilds the session
                 // cache when the default sound device has changed.
                 self.mixer_asked = None;
                 if opened {
-                    self.request_mixer_refresh(Instant::now());
+                    self.request_mixer_refresh(now);
                 }
             }
             Action::OpenSettings => {
@@ -5084,7 +5496,7 @@ impl App {
             Action::SetVariant(variant) => {
                 self.save_config(|c| c.theme.variant = variant);
                 self.recompute_theme();
-                self.launcher.refresh(&self.state.apps, &self.config);
+                self.launcher.refresh_from_state(&self.state, &self.config);
                 self.launcher
                     .set_status(crate::modules::launcher::Status::Done(
                         strings::word("cmd_done").into(),
@@ -5129,6 +5541,54 @@ impl App {
                     .set_status(crate::modules::launcher::Status::Done(
                         strings::word(if on { "neon_on" } else { "neon_off" }).into(),
                     ));
+            }
+            Action::ToggleCaffeine => {
+                let next = !self.state.caffeine;
+                if norbanner_shell::quick_toggles::set_caffeine(next) {
+                    self.state.caffeine = next;
+                } else {
+                    self.state.caffeine = norbanner_shell::quick_toggles::caffeine_enabled();
+                }
+                self.mark_all_dirty();
+            }
+            Action::ToggleNightLight => {
+                let next = !self.state.night_light.unwrap_or(false);
+                if norbanner_shell::quick_toggles::set_night_light(next) {
+                    self.state.night_light = Some(next);
+                } else {
+                    self.state.night_light = norbanner_shell::quick_toggles::night_light_enabled();
+                }
+                self.mark_all_dirty();
+            }
+            Action::ToggleDnd => {
+                let next = !self.state.dnd;
+                if norbanner_shell::quick_toggles::set_dnd(next) {
+                    self.state.dnd = next;
+                } else {
+                    self.state.dnd = norbanner_shell::quick_toggles::dnd_enabled();
+                }
+                self.mark_all_dirty();
+            }
+            Action::ToggleAirplane => {
+                norbanner_shell::quick_toggles::open_airplane_settings();
+                self.state.airplane_mode = norbanner_shell::quick_toggles::airplane_mode_enabled();
+                self.mark_all_dirty();
+            }
+            Action::SetSpace(mode) => self.apply_space(mode),
+            Action::CopyClipboardEntry(text) => {
+                if norbanner_shell::clipboard::write_text(&text) {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                    self.state.clipboard_history.push(text, now_ms);
+                    self.tell(
+                        crate::modules::notice::Kind::Done,
+                        strings::word("clip_copied"),
+                        "",
+                    );
+                }
+                self.close_keyboard_drawers();
             }
         }
         self.mark_all_dirty();
@@ -5262,8 +5722,17 @@ impl App {
             Slider::Volume => {
                 if let Some(audio) = &mut self.audio {
                     let max = self.config.services.max_volume;
-                    let _ = audio.set_percent((value * max * 100.0).round() as u8);
+                    let pct = (value * max * 100.0).round() as u8;
+                    if let Some(vol) = &mut self.state.volume {
+                        if vol.muted && pct > 0 {
+                            let _ = audio.toggle_mute();
+                            vol.muted = false;
+                        }
+                        vol.percent = pct;
+                    }
+                    let _ = audio.set_percent(pct);
                 }
+                self.mark_mixer_dirty();
             }
             Slider::Brightness(monitor) => self.set_brightness(monitor, value),
             Slider::MediaSeek => {
@@ -5283,6 +5752,27 @@ impl App {
                     // The worker coalesces this drag's values, so the UI
                     // never waits for audio COM on every pointer move.
                     self.mixer_job(job);
+                }
+                self.mark_mixer_dirty();
+            }
+            Slider::MicVolume => {
+                let (level, unmute) = match &mut self.state.mic_volume {
+                    Some((level, muted)) => {
+                        *level = value;
+                        let unmute = *muted && value > 0.0;
+                        if unmute {
+                            *muted = false;
+                        }
+                        (*level, unmute)
+                    }
+                    None => {
+                        self.state.mic_volume = Some((value, false));
+                        (value, false)
+                    }
+                };
+                self.mixer_job(MixerJob::SetMicLevel(level));
+                if unmute {
+                    self.mixer_job(MixerJob::SetMicMute(false));
                 }
                 self.mark_mixer_dirty();
             }
@@ -6052,9 +6542,52 @@ impl App {
     }
 
     fn request_visible_icons(&self) {
-        // As many as the home grid or the results ever show.
-        let shown = (self.launcher.fit.get() + 2)
-            .max(crate::modules::launcher::GRID_COLUMNS * crate::modules::launcher::GRID_ROWS);
+        use crate::modules::launcher::{CATEGORY_COLUMNS, GRID_COLUMNS, Kind, Row, View};
+        if self.launcher.home {
+            match self.launcher.view {
+                View::MostUsed | View::Recent | View::Pinned | View::Category(_) => {
+                    let cols = if matches!(self.launcher.view, View::Category(_)) {
+                        CATEGORY_COLUMNS
+                    } else {
+                        GRID_COLUMNS
+                    };
+                    let start = self.launcher.list_first * cols;
+                    for item in self.launcher.items.iter().skip(start).take(cols * 5) {
+                        if let Kind::App(id) = &item.kind {
+                            let _ = self.state.icons.get(id);
+                        }
+                    }
+                }
+                View::Categories => {
+                    let start = self.launcher.list_first * 4;
+                    for (_, items) in self.launcher.categories.iter().skip(start).take(8) {
+                        for item in items.iter().take(4) {
+                            if let Kind::App(id) = &item.kind {
+                                let _ = self.state.icons.get(id);
+                            }
+                        }
+                    }
+                }
+                View::List => {
+                    for row in self
+                        .launcher
+                        .list
+                        .iter()
+                        .skip(self.launcher.list_first)
+                        .take(30)
+                    {
+                        if let Row::App(item) = row
+                            && let Kind::App(id) = &item.kind
+                        {
+                            let _ = self.state.icons.get(id);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // As many as the results ever show.
+        let shown = (self.launcher.fit.get() + 2).max(GRID_COLUMNS * 3);
         for item in self
             .launcher
             .items
@@ -6062,7 +6595,7 @@ impl App {
             .skip(self.launcher.first)
             .take(shown)
         {
-            if let crate::modules::launcher::Kind::App(id) = &item.kind {
+            if let Kind::App(id) = &item.kind {
                 let _ = self.state.icons.get(id);
             }
         }
@@ -6089,11 +6622,24 @@ impl App {
             self.mark_all_dirty();
             return;
         }
+        if self
+            .screens
+            .iter()
+            .any(|s| s.battery.wanted || (s.mixer.wanted && s.mixer_from_bar))
+            && vk == VK_ESCAPE
+        {
+            self.close_keyboard_drawers();
+            self.mark_all_dirty();
+            return;
+        }
         if launcher_open {
             match vk {
                 VK_ESCAPE | VK_BACK
                     if self.launcher.home
-                        && self.launcher.view != crate::modules::launcher::View::Categories =>
+                        && matches!(
+                            self.launcher.view,
+                            crate::modules::launcher::View::Category(_)
+                        ) =>
                 {
                     self.launcher
                         .show(crate::modules::launcher::View::Categories);
@@ -6257,10 +6803,15 @@ impl App {
                     self.wallpaper_source = Some(source);
                     self.recompute_theme();
                 }
-                Work::Apps(apps, pins, used) => {
+                Work::Apps(apps, pins, used, last_used) => {
                     self.state.apps = Arc::new(apps);
                     self.launcher.windows_usage = used;
+                    self.launcher.windows_last_used = last_used;
                     self.set_pins(pins);
+                }
+                Work::RecentFiles(files) => {
+                    self.state.recent_files = files;
+                    self.mark_all_dirty();
                 }
                 Work::Pins(pins) => self.set_pins(pins),
                 Work::Wallpaper(generation, image) => {
@@ -6472,10 +7023,15 @@ impl App {
                         self.mark_mixer_dirty();
                     }
                 }
-                Work::AudioDevices(outputs, inputs) => {
-                    if outputs != self.state.outputs || inputs != self.state.inputs {
+                Work::AudioDevices(outputs, inputs, mic_vol) => {
+                    let mic_changed = match (self.state.mic_volume, mic_vol) {
+                        (Some((a, ma)), Some((b, mb))) => (a - b).abs() > 0.004 || ma != mb,
+                        (a, b) => a != b,
+                    };
+                    if outputs != self.state.outputs || inputs != self.state.inputs || mic_changed {
                         self.state.outputs = outputs;
                         self.state.inputs = inputs;
+                        self.state.mic_volume = mic_vol;
                         self.mark_mixer_dirty();
                     }
                 }
@@ -6625,8 +7181,8 @@ impl App {
                 .iter()
                 .any(|s| s.launcher.wanted || s.launcher.progress(now) > 0.0)
         {
-            self.launcher.clear();
-            self.launcher.refresh(&self.state.apps, &self.config);
+            self.launcher.clear_for(&self.config);
+            self.launcher.refresh_from_state(&self.state, &self.config);
         }
         self.rest();
         self.keep_spectrum();
@@ -6662,6 +7218,10 @@ impl App {
             self.weather_work();
         }
         let clock = Clock::now();
+        if clock.second.is_multiple_of(2) {
+            self.poll_clipboard();
+            self.poll_privacy();
+        }
         // Some changes (a slideshow, Spotlight) may not announce themselves.
         if clock.second.is_multiple_of(10) {
             self.wallpaper_changed(false);
@@ -6884,9 +7444,9 @@ impl App {
                     screen.right_shared
                 };
                 let depth = p.border.max(3.0) + shown;
-                // With the mixer out, its bubble counts as part of the OSD.
+                // With the mixer out beside the OSD, its bubble counts as part of the OSD.
                 let mix = p.mixer_open;
-                let mixing = screen.mixer.wanted;
+                let mixing = screen.mixer.wanted && !screen.mixer_from_bar;
                 let mut hovered = pointer.is_some_and(|(x, y)| {
                     let at_edge = if on_left { x < depth } else { x > w - depth };
                     let at_mixer = if on_left {
@@ -6993,10 +7553,12 @@ impl App {
                 let panel_open = screen.wifi.wanted
                     || screen.bluetooth.wanted
                     || screen.battery.wanted
+                    || (screen.mixer.wanted && screen.mixer_from_bar)
                     || screen.keyboard.wanted
                     || screen.launcher.wanted
                     || centre_stays;
-                let want = (over_button || over_bubble) && !panel_open && !carrying;
+                let want = ((over_button || over_bubble) && !panel_open && !carrying)
+                    || screen.tray_menu_open;
                 if want != screen.tray.wanted {
                     screen.tray.set(want, scale, now);
                     screen.dirty = true;
@@ -7041,6 +7603,7 @@ impl App {
             let panel_open = screen.wifi.wanted
                 || screen.bluetooth.wanted
                 || screen.battery.wanted
+                || (screen.mixer.wanted && screen.mixer_from_bar)
                 || screen.keyboard.wanted
                 || centre_stays;
             // Windows panel: over an app tile (which one it lists follows
@@ -7219,13 +7782,18 @@ impl App {
             .lyrics
             .as_ref()
             .is_some_and(|view| crate::modules::lyrics::moving(view, anim_scale, now));
+        let live_status = crate::modules::lyrics::has_live_status(&self.state, now);
         for screen in &mut self.screens {
-            let want = self.config.dashboard.shows_lyrics_island(
+            let lyrics_want = self.config.dashboard.shows_lyrics_island(
                 self.state.media.is_some(),
                 on_desktop,
                 screen.dashboard.wanted,
                 screen.is_fullscreen,
             );
+            let blocked_by_panel =
+                screen.dashboard.wanted && self.config.dashboard.lyrics_position.is_none();
+            let live_want = live_status && !blocked_by_panel && !screen.is_fullscreen;
+            let want = lyrics_want || live_want;
             if want != screen.lyrics.wanted {
                 screen.lyrics.set(want, anim_scale, now);
                 screen.dirty = true;
@@ -7265,8 +7833,11 @@ impl App {
         // A line slides in for a moment; then nothing until the next one.
         let island = self.screens.iter().any(|s| s.lyrics.wanted);
         animating |= line_moving && island;
-        // The wave moves at its own low rate, only while a song plays.
-        let wave = island && self.state.media.as_ref().is_some_and(|t| t.playing);
+        // The wave moves at its own low rate, while a song plays or a live
+        // privacy indicator pulses on the island.
+        let wave = island
+            && (self.state.media.as_ref().is_some_and(|t| t.playing)
+                || self.state.privacy.any_active());
         if wave != self.wave_running {
             self.wave_running = wave;
             // SAFETY: Starts or stops a timer on our own window.

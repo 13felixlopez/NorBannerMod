@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use norbanner_core::geom::Rect;
-use norbanner_shell::system::Battery;
+use norbanner_shell::{power::PowerPlan, system::Battery};
 use norbanner_theme::Color;
 
 use crate::{
@@ -132,8 +132,8 @@ fn saver_key(battery: Battery) -> &'static str {
 pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     (
-        t.bar_inner * 6.0 + t.padding.large * 2.0,
-        t.font.normal * 12.0 + t.padding.large * 2.0,
+        t.bar_inner * 7.2 + t.padding.large * 2.0,
+        t.font.normal * 16.0 + t.padding.large * 2.0,
     )
 }
 
@@ -197,6 +197,52 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         TextStyle::new(t.font.small),
         pal.on_surface_variant,
     );
+
+    let plan_title_y = status_y + t.font.small * 3.1;
+    ui.p.text(
+        word("power_plan_title"),
+        Rect::new(area.x, plan_title_y, area.w, t.font.smaller * 1.5),
+        TextStyle::new(t.font.smaller).weight(700.0),
+        pal.on_surface_variant,
+    );
+    let pill_y = plan_title_y + t.font.smaller * 1.65;
+    let pill_h = t.font.normal * 2.15;
+    let track = Rect::new(area.x, pill_y, area.w, pill_h);
+    let track_radius = pill_h / 2.0;
+    ui.p.rect(track, track_radius, ui.layer);
+    ui.p.outline(track, track_radius, 1.0, pal.outline_variant.fade(0.35));
+
+    let plans = [
+        (PowerPlan::PowerSaver, "power_plan_saver"),
+        (PowerPlan::Balanced, "power_plan_balanced"),
+        (PowerPlan::HighPerformance, "power_plan_high"),
+    ];
+    let inner = track.inset(3.0);
+    let seg_w = inner.w / plans.len() as f32;
+    let active_plan = ui.state.power_plan;
+    for (idx, (plan, label_key)) in plans.into_iter().enumerate() {
+        let seg = Rect::new(inner.x + idx as f32 * seg_w, inner.y, seg_w, inner.h);
+        let seg_r = seg.h / 2.0;
+        let selected = active_plan == Some(plan);
+        if selected {
+            ui.p.rect(seg, seg_r, pal.primary);
+        } else if ui.hovered(seg) {
+            ui.p.rect(seg, seg_r, pal.on_surface.with_alpha(0.08));
+        }
+        ui.click(seg, Action::SetPowerPlan(plan));
+        ui.p.text(
+            word(label_key),
+            seg,
+            TextStyle::new(t.font.smaller * 0.90)
+                .weight(if selected { 700.0 } else { 560.0 })
+                .center(),
+            if selected {
+                pal.on_primary
+            } else {
+                pal.on_surface_variant
+            },
+        );
+    }
 
     let button_h = t.font.normal * 2.6;
     let button = Rect::new(area.x, area.bottom() - button_h, area.w, button_h);

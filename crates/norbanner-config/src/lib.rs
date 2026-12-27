@@ -426,6 +426,13 @@ section!(
         /// Whether Settings has been opened: until then its button in the
         /// launcher glows, so it is found.
         settings_seen: bool = false,
+        /// Default home view when opening the launcher: `mostUsed`, `recent`,
+        /// `pinned`, `categories`, or `list`.
+        default_view: String = "mostUsed".into(),
+        /// Custom app categories shown in the launcher: category name to app
+        /// ids or name tokens.
+        #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+        custom_categories: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new(),
     }
 );
 

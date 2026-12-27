@@ -34,8 +34,11 @@ pub fn scores(apps: &[App]) -> HashMap<String, u32> {
     let entries = entries();
     let mut by_id: HashMap<String, u32> = HashMap::new();
     let mut by_name: HashMap<String, u32> = HashMap::new();
-    for (name, score) in entries {
-        let lower = name.to_lowercase();
+    for entry in entries {
+        let Some(score) = entry.score else {
+            continue;
+        };
+        let lower = entry.name.to_lowercase();
         if let Some(stem) = lower.strip_suffix(".lnk") {
             let stem = stem.rsplit('\\').next().unwrap_or(stem).to_string();
             *by_name.entry(stem).or_insert(0) += score;
@@ -59,8 +62,59 @@ pub fn scores(apps: &[App]) -> HashMap<String, u32> {
     out
 }
 
-/// Every decoded entry with its score.
-fn entries() -> Vec<(String, u32)> {
+/// Last execution timestamp per app id (as in [`App::id`]), in Unix epoch
+/// milliseconds, read from the `FILETIME` at bytes `60..68` of UserAssist.
+#[must_use]
+pub fn last_used(apps: &[App]) -> HashMap<String, u64> {
+    let entries = entries();
+    let mut by_id: HashMap<String, u64> = HashMap::new();
+    let mut by_name: HashMap<String, u64> = HashMap::new();
+    for entry in entries {
+        let Some(ts) = entry.last_run_ms else {
+            continue;
+        };
+        let lower = entry.name.to_lowercase();
+        if let Some(stem) = lower.strip_suffix(".lnk") {
+            let stem = stem.rsplit('\\').next().unwrap_or(stem).to_string();
+            by_name
+                .entry(stem)
+                .and_modify(|v| *v = (*v).max(ts))
+                .or_insert(ts);
+        } else {
+            by_id
+                .entry(lower)
+                .and_modify(|v| *v = (*v).max(ts))
+                .or_insert(ts);
+        }
+    }
+    let mut out = HashMap::new();
+    for app in apps {
+        let id = app
+            .id
+            .strip_prefix(APPS_FOLDER)
+            .unwrap_or(&app.id)
+            .to_lowercase();
+        let best = by_id
+            .get(&id)
+            .copied()
+            .into_iter()
+            .chain(by_name.get(&app.name.to_lowercase()).copied())
+            .max();
+        if let Some(ts) = best {
+            out.insert(app.id.clone(), ts);
+        }
+    }
+    out
+}
+
+struct Entry {
+    name: String,
+    score: Option<u32>,
+    last_run_ms: Option<u64>,
+}
+
+/// Every decoded entry with its score and last-run timestamp.
+fn entries() -> Vec<Entry> {
     let mut out = Vec::new();
     for guid in KEYS {
         let path =
@@ -107,8 +161,15 @@ fn entries() -> Vec<(String, u32)> {
                 continue;
             }
             let name = rot13(&String::from_utf16_lossy(&name[..name_len as usize]));
-            if let Some(score) = score(&data[..data_len as usize]) {
-                out.push((name, score));
+            let slice = &data[..data_len as usize];
+            let score = score(slice);
+            let last_run_ms = last_run_ms(slice);
+            if score.is_some() || last_run_ms.is_some() {
+                out.push(Entry {
+                    name,
+                    score,
+                    last_run_ms,
+                });
             }
         }
         // SAFETY: Closes the key opened above.
@@ -129,6 +190,28 @@ fn score(data: &[u8]) -> Option<u32> {
     let focus_minutes = read(12) / 60_000;
     let score = runs.saturating_add(focus_minutes);
     (score > 0).then_some(score)
+}
+
+/// 100-ns intervals between Windows epoch (1601-01-01) and Unix epoch (1970-01-01).
+const WINDOWS_TO_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
+
+/// Converts a Windows `FILETIME` (100-ns ticks since 1601-01-01 UTC) to Unix
+/// epoch milliseconds, returning `None` for zero or pre-1970 timestamps.
+fn filetime_to_unix_ms(filetime: u64) -> Option<u64> {
+    filetime
+        .checked_sub(WINDOWS_TO_UNIX_EPOCH_100NS)
+        .map(|ticks| ticks / 10_000)
+}
+
+/// Last execution timestamp in Unix epoch milliseconds from bytes `60..68` of
+/// a 72-byte UserAssist record.
+fn last_run_ms(data: &[u8]) -> Option<u64> {
+    let bytes: [u8; 8] = data.get(60..68)?.try_into().ok()?;
+    let ft = u64::from_le_bytes(bytes);
+    if ft == 0 {
+        return None;
+    }
+    filetime_to_unix_ms(ft)
 }
 
 fn rot13(text: &str) -> String {
@@ -162,5 +245,28 @@ mod tests {
         assert_eq!(score(&data), Some(8));
         assert_eq!(score(&[0u8; 72]), None);
         assert_eq!(score(&[1u8; 8]), None);
+    }
+
+    #[test]
+    fn converts_filetime_to_unix_ms() {
+        assert_eq!(filetime_to_unix_ms(0), None);
+        assert_eq!(filetime_to_unix_ms(WINDOWS_TO_UNIX_EPOCH_100NS - 1), None);
+        assert_eq!(filetime_to_unix_ms(WINDOWS_TO_UNIX_EPOCH_100NS), Some(0));
+        // 2024-01-01T00:00:00Z = 1_704_067_200_000 ms
+        let expected_ms = 1_704_067_200_000u64;
+        let ft = WINDOWS_TO_UNIX_EPOCH_100NS + expected_ms * 10_000;
+        assert_eq!(filetime_to_unix_ms(ft), Some(expected_ms));
+    }
+
+    #[test]
+    fn parses_last_run_ms_from_userassist_record() {
+        let mut data = [0u8; 72];
+        assert_eq!(last_run_ms(&data), None);
+        assert_eq!(last_run_ms(&[0u8; 64]), None);
+
+        let expected_ms = 1_700_000_000_123u64;
+        let ft = WINDOWS_TO_UNIX_EPOCH_100NS + expected_ms * 10_000;
+        data[60..68].copy_from_slice(&ft.to_le_bytes());
+        assert_eq!(last_run_ms(&data), Some(expected_ms));
     }
 }

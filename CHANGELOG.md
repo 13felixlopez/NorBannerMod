@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.10]
+
+### English
+
+- **Native Jump Lists on taskbar right-click**: right-clicking a taskbar app icon now displays its Windows Jump List — Pinned files, Recent files, and App Tasks (`AutomaticDestinations` / `CustomDestinations`) — above Norbanner's actions, with Explorer's shell menu neatly grouped under *More Windows options*.
+- **Native right-click on background tray icons**: right-clicking an icon in the background apps bubble now invokes the app's native tray context menu directly at the cursor (`NOTIFYICON_VERSION_3/4` and legacy), keeping the bubble stable and falling back to Norbanner's menu when no callback is registered or when holding `Shift`.
+- **Upgraded Start menu (Launcher)**: added view tabs (**Most used**, **Recent**, **Pinned**, **Categories** with optional `customCategories`, and **All apps A–Z**) powered by backward-compatible `launches.json` timestamps and Windows `UserAssist`, plus a **Recent files** section and a Quick-Access + Power footer (Explorer, Settings, Lock, Sleep, Restart, Shutdown).
+- **Rich status popouts**: clicking the **Audio** or **Microphone** icon opens the bar-anchored Audio & Mixer popout with **Master Volume**, **per-app mixer**, **output/input device switcher**, and **mic mute + gain**; **Bluetooth** now displays device battery percentages; **Battery** adds a **Power Plan** selector (*Power saver / Balanced / High performance*).
+- **Quick Toggles & Smart Spaces**: added **Caffeine**, **Night Light**, **Do Not Disturb**, and **Airplane Mode** toggles plus one-click **Spaces** (*Focus, Gaming, Study, Chill*) in the Control Centre and Launcher.
+- **Command Hub & Dynamic Island**: search open windows (`FocusWindow`), recent files, and clipboard history (`>clip` with hex color detection) from the Launcher; the floating island now surfaces live **camera/microphone privacy alerts** and running **timer/Pomodoro** countdowns.
+
+### Español
+
+- **Jump Lists nativas en la barra**: al dar clic derecho sobre un icono de la barra ahora aparecen sus **archivos fijados**, **archivos recientes** y **tareas propias de la app** (`AutomaticDestinations` / `CustomDestinations`), agrupando el menú de Explorer en *Más opciones de Windows*.
+- **Clic derecho nativo en tareas en 2do plano (System Tray)**: dar clic derecho sobre cada icono en la burbuja de tareas en 2do plano abre directamente su menú nativo en la posición del cursor (`NOTIFYICON_VERSION_3/4` y legacy), con menú de respaldo de Norbanner si no hay callback o manteniendo `Shift`.
+- **Menú de inicio (Launcher) potenciado**: nuevas pestañas (**Más usadas**, **Últimas usadas**, **Fijadas**, **Categorías** con soporte de `customCategories` y **Todas A–Z**), sección de **Archivos recientes** de Windows y barra inferior de accesos rápidos y energía (Explorador, Configuración, Bloquear, Suspender, Reiniciar, Apagar).
+- **Popouts de estado completos**: clic en **Audio** o **Micrófono** abre el panel anclado a la barra con **Volumen maestro**, **mezclador por app**, selector de **salida/entrada** y **mute + ganancia de micrófono**; **Bluetooth** muestra el porcentaje de batería de dispositivos emparejados; **Batería** añade selector de **Plan de energía** (*Ahorro / Equilibrado / Alto rendimiento*).
+- **Toggles rápidos y Modos Inteligentes (Spaces)**: toggles de **Cafeína**, **Luz Nocturna**, **No Molestar** y **Modo Avión**, más perfiles en 1 clic (*Focus, Gaming, Estudio, Chill*) en el Centro de Control y en el Launcher.
+- **Command Hub e Isla Viva (Dynamic Island)**: búsqueda unificada de ventanas abiertas, archivos recientes e historial del portapapeles (`>clip` con detección de colores hex) desde el Launcher; la isla flotante ahora muestra **alertas en vivo de cámara/micrófono** y el **temporizador/Pomodoro** activo.
+
 ## [0.2.9]
 
 ### English

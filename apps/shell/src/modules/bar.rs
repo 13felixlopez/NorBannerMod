@@ -35,6 +35,8 @@ pub struct BarState {
     pub app_tiles: Vec<(Rect, crate::state::DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
     pub tray: Option<Rect>,
+    /// The audio/microphone icon last frame, for the mixer panel.
+    pub audio: Option<Rect>,
     /// The network icon last frame, for the Wi-Fi panel.
     pub network: Option<Rect>,
     /// The Bluetooth icon last frame, for the Bluetooth panel.
@@ -63,6 +65,7 @@ impl Default for BarState {
             selector_shown: false,
             app_tiles: Vec::new(),
             tray: None,
+            audio: None,
             network: None,
             bluetooth: None,
             keyboard: None,
@@ -324,6 +327,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     state.folder_tiles.clear();
     state.add_folder = None;
     state.tray = None;
+    state.audio = None;
     state.network = None;
     state.bluetooth = None;
     state.keyboard = None;
@@ -1491,11 +1495,15 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along) {
                     .volume
                     .map_or((0.0, true), |v| (f32::from(v.percent) / 100.0, v.muted));
                 ui.p.icon(volume_icon(percent, muted), cx, cy, t.icon.small, 1.0, a);
-                ui.click(cell, Action::ToggleMute);
+                state.audio = Some(cell);
+                ui.click(cell, Action::ToggleMixer);
             }
             Status::Microphone => {
-                ui.p.icon(icons::MIC, cx, cy, t.icon.small, 1.0, a);
-                ui.click(cell, Action::OpenSoundSettings);
+                let muted = ui.state.mic_volume.is_some_and(|(_, m)| m);
+                let colour = if muted { pal.error } else { a };
+                ui.p.icon(icons::MIC, cx, cy, t.icon.small, 1.0, colour);
+                state.audio = state.audio.or(Some(cell));
+                ui.click(cell, Action::ToggleMixer);
             }
             Status::KbLayout => {
                 let code = ui.state.keyboard.code().unwrap_or_default();

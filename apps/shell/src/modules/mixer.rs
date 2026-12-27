@@ -18,6 +18,7 @@ use norbanner_theme::Color;
 use crate::{
     actions::Action,
     icons,
+    modules::bar::volume_icon,
     render::paint::TextStyle,
     state::MixerEntry,
     strings::word,
@@ -75,6 +76,11 @@ fn action_height(t: &Tokens) -> f32 {
     t.font.smaller * 1.9
 }
 
+/// The master volume / microphone gain fader row.
+fn fader_row_height(t: &Tokens) -> f32 {
+    (t.osd_slider_width * 2.85).max(t.font.smaller * 2.2)
+}
+
 /// The microphone test's row.
 fn mic_height(t: &Tokens) -> f32 {
     t.font.smaller * 2.4
@@ -94,7 +100,14 @@ pub fn size(ctx: &Ctx) -> (f32, f32) {
     let apps = apps_height(ctx.state.mixer.len(), t);
     let outputs = ctx.state.outputs.len().min(MAX_DEVICES) as f32;
     let inputs = ctx.state.inputs.len().min(MAX_DEVICES) as f32;
+    let mic_gain = if ctx.state.mic_volume.is_some() {
+        fader_row_height(t) + t.spacing.extra_small
+    } else {
+        0.0
+    };
     let body = header_height(t)
+        + t.spacing.small
+        + fader_row_height(t)
         + t.spacing.medium
         + section_height(t)
         + apps
@@ -105,6 +118,7 @@ pub fn size(ctx: &Ctx) -> (f32, f32) {
         + t.spacing.small
         + section_height(t)
         + inputs * device_height(t)
+        + mic_gain
         + mic_height(t)
         + action_height(t);
     (width(t) + pad(t) * 2.0, body + pad(t) * 2.0)
@@ -116,7 +130,30 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     let mut y = area.y;
 
     header(ui, Rect::new(area.x, y, area.w, header_height(&t)));
-    y += header_height(&t) + t.spacing.medium;
+    y += header_height(&t) + t.spacing.small;
+
+    let max = ui.config.services.max_volume.max(0.01);
+    let (master_level, master_muted) = ui.state.volume.map_or((0.0, true), |v| {
+        (
+            (f32::from(v.percent) / (max * 100.0)).clamp(0.0, 1.0),
+            v.muted,
+        )
+    });
+    let master_pct = ui.state.volume.map_or(0, |v| u32::from(v.percent));
+    control_fader(
+        ui,
+        Rect::new(area.x, y, area.w, fader_row_height(&t)),
+        volume_icon(master_level, master_muted),
+        word("master_volume"),
+        master_level,
+        master_pct,
+        master_muted,
+        false,
+        Action::ToggleMute,
+        Slider::Volume,
+        Some(Action::VolumeStep(0)),
+    );
+    y += fader_row_height(&t) + t.spacing.medium;
 
     let apps: Vec<MixerEntry> = ui.state.mixer.iter().take(MAX_ROWS).cloned().collect();
     let grid_h = apps_height(ui.state.mixer.len(), &t);
@@ -170,6 +207,22 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         );
         y += device_height(&t);
     }
+    if let Some((mic_level, mic_muted)) = ui.state.mic_volume {
+        control_fader(
+            ui,
+            Rect::new(area.x, y, area.w, fader_row_height(&t)),
+            icons::MIC,
+            word("mic_gain"),
+            mic_level,
+            (mic_level.clamp(0.0, 1.0) * 100.0).round() as u32,
+            mic_muted,
+            mic_muted,
+            Action::ToggleMicMute,
+            Slider::MicVolume,
+            None,
+        );
+        y += fader_row_height(&t) + t.spacing.extra_small;
+    }
     mic_test(ui, Rect::new(area.x, y, area.w, mic_height(&t)));
     y += mic_height(&t);
     link_line(
@@ -178,6 +231,135 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         icons::SETTINGS,
         word("sound_settings"),
         Action::OpenSoundSettings,
+    );
+}
+
+/// A compact inline control row (Master Volume or Microphone Gain): mute
+/// button on the left, label, interactive horizontal slider, and percentage.
+#[allow(clippy::too_many_arguments)]
+fn control_fader(
+    ui: &mut Ui,
+    row: Rect,
+    glyph: char,
+    label: &str,
+    level: f32,
+    percent: u32,
+    muted: bool,
+    slash_icon: bool,
+    mute_action: Action,
+    slider: Slider,
+    scroll: Option<Action>,
+) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let hovered = ui.hovered(row);
+    let radius = t.rounding.medium * 1.15;
+    ui.p.rect(
+        row,
+        radius,
+        pal.surface_container_highest
+            .fade(if hovered { 0.56 } else { 0.32 }),
+    );
+    ui.p.outline(
+        row,
+        radius,
+        1.0,
+        pal.outline_variant.fade(if hovered { 0.45 } else { 0.20 }),
+    );
+    if let Some(scroll_action) = scroll {
+        ui.scroll(row, scroll_action);
+    }
+
+    let gap = t.spacing.small;
+    let left = row.x + gap;
+    let right = row.right() - t.spacing.medium;
+    let btn_side = (row.h * 0.72).max(22.0);
+    let mute = Rect::new(left, row.y + (row.h - btn_side) / 2.0, btn_side, btn_side);
+    let mute_hovered = ui.hovered(mute);
+    let mute_radius = btn_side / 2.0;
+    ui.p.rect(
+        mute,
+        mute_radius,
+        if muted {
+            pal.error
+        } else if mute_hovered {
+            pal.on_surface.with_alpha(0.14)
+        } else {
+            pal.primary.with_alpha(0.14)
+        },
+    );
+    ui.click(mute, mute_action);
+    let (mx, my) = mute.center();
+    let icon_color = if muted { pal.on_error } else { pal.primary };
+    ui.p.icon(
+        glyph,
+        mx,
+        my,
+        btn_side * 0.60,
+        if muted { 0.0 } else { 1.0 },
+        icon_color,
+    );
+    if slash_icon {
+        let r = btn_side * 0.26;
+        ui.p.line((mx - r, my + r), (mx + r, my - r), 1.6, icon_color);
+    }
+
+    let label_style = TextStyle::new(t.font.smaller * 0.78).weight(640.0);
+    let (label_w, _) = ui.p.measure(label, label_style);
+    let label_w = label_w.min(row.w * 0.28);
+    let label_x = mute.right() + gap;
+    ui.p.text(
+        label,
+        Rect::new(label_x, row.y, label_w + 4.0, row.h),
+        label_style,
+        if muted {
+            pal.on_surface_variant
+        } else {
+            pal.on_surface
+        },
+    );
+
+    let pstyle = TextStyle::new(t.font.smaller * 0.74).weight(720.0).center();
+    let (pct_w, _) = ui.p.measure("100%", pstyle);
+    let pct = format!("{percent}%");
+    let pct_rect = Rect::new(right - pct_w, row.y, pct_w, row.h);
+    ui.p.text(
+        &pct,
+        pct_rect,
+        pstyle,
+        if muted {
+            pal.on_surface_variant
+        } else {
+            pal.on_surface
+        },
+    );
+
+    let track_x = label_x + label_w + gap * 1.4;
+    let track_right = pct_rect.x - gap;
+    let track_w = (track_right - track_x).max(24.0);
+    let thick = t.osd_slider_width * 0.36;
+    let (_, cy) = row.center();
+    let track = Rect::new(track_x, cy - thick / 2.0, track_w, thick);
+    ui.p.rect(track, thick / 2.0, pal.on_surface.with_alpha(0.11));
+
+    let clamped = level.clamp(0.0, 1.0);
+    let knob = thick * if hovered { 1.50 } else { 1.35 };
+    let usable = (track.w - knob * 2.0).max(0.0);
+    let kx = track.x + knob + usable * clamped;
+    let fill_color = if muted { pal.outline } else { pal.primary };
+    let fill_w = (kx - track.x).max(thick).min(track.w);
+    ui.p.rect(
+        Rect::new(track.x, track.y, fill_w, thick),
+        thick / 2.0,
+        fill_color,
+    );
+    ui.p.circle(kx, cy, knob + 1.2, fill_color.with_alpha(0.20));
+    ui.p.circle(kx, cy, knob, pal.surface);
+    ui.p.circle(kx, cy, knob * 0.62, fill_color);
+
+    ui.hslider(
+        Rect::new(track.x - 4.0, row.y, track.w + 8.0, row.h.max(24.0)),
+        slider,
     );
 }
 

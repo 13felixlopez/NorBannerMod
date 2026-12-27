@@ -68,6 +68,8 @@ pub struct Device {
     /// The physical device it belongs to (shared by its classic and LE
     /// halves and its audio endpoints).
     pub container: Option<GUID>,
+    /// Battery percentage (`0..=100`) when reported by Windows.
+    pub battery: Option<u8>,
 }
 
 impl Device {
@@ -99,6 +101,8 @@ const COD_MAJOR: &str = "System.Devices.Aep.Bluetooth.Cod.Major";
 const COD_MINOR: &str = "System.Devices.Aep.Bluetooth.Cod.Minor";
 const LE_CATEGORY: &str = "System.Devices.Aep.Bluetooth.Le.Appearance.Category";
 const LE_SUBCATEGORY: &str = "System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory";
+const BATTERY_LEVEL: &str = "System.Devices.Aep.Bluetooth.BatteryLevel";
+const BATTERY_PERCENT: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
 
 fn query(paired: bool) -> HSTRING {
     HSTRING::from(format!(
@@ -121,6 +125,9 @@ fn properties(nearby: bool) -> windows_collections::IIterable<HSTRING> {
     ];
     if nearby {
         keys.push(IS_PRESENT);
+    } else {
+        keys.push(BATTERY_LEVEL);
+        keys.push(BATTERY_PERCENT);
     }
     keys.into_iter()
         .map(HSTRING::from)
@@ -196,6 +203,11 @@ fn kind_of(info: &DeviceInformation) -> Kind {
     }
 }
 
+fn battery_of(info: &DeviceInformation) -> Option<u8> {
+    let raw = prop_number(info, BATTERY_LEVEL).or_else(|| prop_number(info, BATTERY_PERCENT))?;
+    u8::try_from(raw).ok().filter(|&pct| pct <= 100)
+}
+
 fn device_of(info: &DeviceInformation, paired: bool) -> Option<Device> {
     let name = info.Name().ok()?.to_string();
     if name.trim().is_empty() {
@@ -208,6 +220,7 @@ fn device_of(info: &DeviceInformation, paired: bool) -> Option<Device> {
         paired,
         connected: prop_bool(info, IS_CONNECTED).unwrap_or(false),
         container: prop_guid(info, CONTAINER),
+        battery: if paired { battery_of(info) } else { None },
     })
 }
 
@@ -245,6 +258,9 @@ fn paired() -> Vec<Device> {
             seen.connected |= device.connected;
             if seen.kind == Kind::Other {
                 seen.kind = device.kind;
+            }
+            if seen.battery.is_none() {
+                seen.battery = device.battery;
             }
             continue;
         }

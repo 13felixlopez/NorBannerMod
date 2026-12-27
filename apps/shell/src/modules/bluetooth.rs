@@ -288,6 +288,21 @@ fn kind_word(kind: Kind) -> &'static str {
     })
 }
 
+fn device_subtitle(device: &Device) -> String {
+    let mut state = if device.connected {
+        word("bt_connected").to_string()
+    } else if device.paired {
+        format!("{} · {}", kind_word(device.kind), word("bt_paired"))
+    } else {
+        kind_word(device.kind).to_string()
+    };
+    if let Some(pct) = device.battery {
+        use std::fmt::Write as _;
+        let _ = write!(state, " · {}%", pct.min(100));
+    }
+    state
+}
+
 fn device_row(ui: &mut Ui, row: Rect, device: &Device, open: bool) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -330,13 +345,7 @@ fn device_row(ui: &mut Ui, row: Rect, device: &Device, open: bool) {
         TextStyle::new(t.font.small).weight(if device.connected { 700.0 } else { 550.0 }),
         pal.on_surface,
     );
-    let state = if device.connected {
-        word("bt_connected").to_string()
-    } else if device.paired {
-        format!("{} · {}", kind_word(device.kind), word("bt_paired"))
-    } else {
-        kind_word(device.kind).to_string()
-    };
+    let state = device_subtitle(device);
     ui.p.text(
         &state,
         Rect::new(x, top + name_h, w, t.font.smaller * 1.4),
@@ -421,5 +430,37 @@ fn detail(ui: &mut Ui, rect: Rect, device: &Device) {
         note(ui, word(problem), pal.error);
     } else if device.paired && !device.switchable() && !device.connected {
         note(ui, word("bt_wakes"), pal.on_surface_variant);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_device(connected: bool, paired: bool, battery: Option<u8>) -> Device {
+        Device {
+            id: "dev-1".to_string(),
+            name: "Headphones".to_string(),
+            kind: Kind::Audio,
+            paired,
+            connected,
+            container: None,
+            battery,
+        }
+    }
+
+    #[test]
+    fn device_subtitle_includes_battery_when_present() {
+        let dev = sample_device(true, true, Some(85));
+        assert!(device_subtitle(&dev).ends_with(" · 85%"));
+
+        let capped = sample_device(false, true, Some(120));
+        assert!(device_subtitle(&capped).ends_with(" · 100%"));
+    }
+
+    #[test]
+    fn device_subtitle_omits_battery_when_absent() {
+        let dev = sample_device(true, true, None);
+        assert!(!device_subtitle(&dev).contains('%'));
     }
 }

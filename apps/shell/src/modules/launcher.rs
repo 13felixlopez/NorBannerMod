@@ -5,23 +5,27 @@
 
 use std::{
     cell::Cell,
+    collections::HashMap,
     path::PathBuf,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use norbanner_config::Config;
 use norbanner_core::{calc, fuzzy, geom::Rect, sdf::Blob};
-use norbanner_shell::{apps::App, session, wallpaper::Folder};
+use norbanner_shell::{
+    apps::App, clipboard::ClipboardEntry, recent_files::RecentFile, session, wallpaper::Folder,
+};
+use serde::{Deserialize, Serialize};
 
 use super::{
     categories::{self, Category},
     gallery::{self, Gallery},
 };
 use crate::{
-    actions::Action,
+    actions::{Action, SpaceMode},
     icons,
     render::paint::TextStyle,
-    state,
+    state::{self, ActiveWindow, SystemState},
     strings::{text, word},
     ui::{Ctx, Ui},
 };
@@ -48,35 +52,107 @@ pub struct Item {
     pub group: u8,
 }
 
+/// Launch count and last-used timestamp (Unix epoch milliseconds) persisted in
+/// `launches.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppUsage {
+    pub count: u32,
+    #[serde(default)]
+    pub last_used_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredUsage {
+    Full(AppUsage),
+    Legacy(u32),
+}
+
+fn parse_usage(text: &str) -> HashMap<String, AppUsage> {
+    serde_json::from_str::<HashMap<String, StoredUsage>>(text)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, stored)| {
+            let usage = match stored {
+                StoredUsage::Full(usage) => usage,
+                StoredUsage::Legacy(count) => AppUsage {
+                    count,
+                    last_used_ms: 0,
+                },
+            };
+            (id, usage)
+        })
+        .collect()
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Either a built-in category or a user-defined custom category from config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CategoryKind {
+    BuiltIn(Category),
+    Custom(String),
+}
+
+impl CategoryKind {
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self {
+            Self::BuiltIn(c) => c.label(),
+            Self::Custom(name) => name.as_str(),
+        }
+    }
+
+    #[must_use]
+    pub fn glyph(&self) -> char {
+        match self {
+            Self::BuiltIn(c) => c.glyph(),
+            Self::Custom(_) => icons::FOLDER,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct LauncherState {
     pub query: String,
     pub selected: usize,
     pub first: usize,
     pub items: Vec<Item>,
-    /// Nothing typed: the home view (greeting, shortcuts, frequent apps
-    /// as a grid) instead of a result list.
+    /// Nothing typed: the home view (tabs, app grid/list, recent files)
+    /// instead of a result list.
     pub home: bool,
-    /// What the home view shows below the pinned apps.
+    /// Active tab or drill-down in the home view.
     pub view: View,
-    /// The apps by category, the categories in display order, empty ones
-    /// left out.
-    pub categories: Vec<(Category, Vec<Item>)>,
-    /// The home view's grid: the most launched apps, then alphabetical.
+    /// Apps ordered by combined usage score (`launches * 5 + UserAssist`),
+    /// then well-known and alphabetical, filtering helpers.
+    pub most_used: Vec<Item>,
+    /// Apps ordered by most recent launch (`max(launches, UserAssist)`),
+    /// then frequency, then alphabetical.
+    pub recent_apps: Vec<Item>,
+    /// The apps by category (custom first, then built-in), empty ones left out.
+    pub categories: Vec<(CategoryKind, Vec<Item>)>,
+    /// The taskbar/bar pinned apps.
     pub pinned: Vec<Item>,
     /// The home view's app list: "Most used", then every app under its
     /// letter.
     pub list: Vec<Row>,
-    /// The first row of `list` shown.
+    /// The first row of the active scrollable home view shown.
     pub list_first: usize,
-    /// Ids of the apps pinned to Windows' taskbar: the grid starts with
-    /// them.
+    /// Ids of the apps pinned to the bar / Windows' taskbar.
     pub taskbar: Vec<String>,
     /// How much Windows has seen each app used (runs and minutes in
     /// focus), by app id.
-    pub windows_usage: std::collections::HashMap<String, u32>,
-    /// How many times each app was opened from the launcher.
-    usage: std::collections::HashMap<String, u32>,
+    pub windows_usage: HashMap<String, u32>,
+    /// Last execution timestamp from Windows UserAssist (Unix epoch ms),
+    /// by app id.
+    pub windows_last_used: HashMap<String, u64>,
+    /// Launch counts and last-used timestamps recorded by the launcher.
+    usage: HashMap<String, AppUsage>,
     usage_loaded: bool,
     /// The wallpaper command's gallery, while it shows.
     pub gallery: Option<Gallery>,
@@ -101,14 +177,30 @@ pub enum Status {
 /// How long a finished command's status stays.
 pub const STATUS_SHOWN: Duration = Duration::from_millis(2600);
 
-/// The home view: pinned apps over the categories, one category's apps,
-/// or every app A–Z.
+/// The home view tab or category drill-down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     #[default]
+    MostUsed,
+    Recent,
+    Pinned,
     Categories,
     Category(usize),
     List,
+}
+
+impl View {
+    /// Parses `launcher.defaultView` from config, defaulting to `MostUsed`.
+    #[must_use]
+    pub fn from_config(name: &str) -> Self {
+        match name {
+            "recent" => Self::Recent,
+            "pinned" => Self::Pinned,
+            "categories" => Self::Categories,
+            "list" => Self::List,
+            _ => Self::MostUsed,
+        }
+    }
 }
 
 /// A row of the home view's app list.
@@ -223,11 +315,17 @@ impl LauncherState {
     }
 
     pub fn clear(&mut self) {
-        self.view = View::Categories;
+        self.view = View::default();
         self.list_first = 0;
         self.query.clear();
         self.selected = 0;
         self.first = 0;
+    }
+
+    /// Resets the launcher and selects the configured default home view.
+    pub fn clear_for(&mut self, config: &Config) {
+        self.clear();
+        self.view = View::from_config(&config.launcher.default_view);
     }
 
     pub fn type_text(&mut self, text: &str) {
@@ -318,10 +416,13 @@ impl LauncherState {
             .min(self.items.len().saturating_sub(1));
     }
 
-    /// Counts a launch of `id`, so it rises among the frequent apps.
+    /// Counts a launch of `id` and records its timestamp, so it rises among
+    /// the frequent and recent apps.
     pub fn record(&mut self, id: &str) {
         self.load_usage();
-        *self.usage.entry(id.to_string()).or_insert(0) += 1;
+        let entry = self.usage.entry(id.to_string()).or_default();
+        entry.count = entry.count.saturating_add(1);
+        entry.last_used_ms = now_unix_ms();
         if let Ok(text) = serde_json::to_string(&self.usage) {
             let path = usage_path();
             if let Some(folder) = path.parent() {
@@ -337,12 +438,25 @@ impl LauncherState {
         }
         self.usage_loaded = true;
         if let Ok(text) = std::fs::read_to_string(usage_path()) {
-            self.usage = serde_json::from_str(&text).unwrap_or_default();
+            self.usage = parse_usage(&text);
         }
     }
 
-    /// Builds the home view: the grid, "Most used" and the A–Z list.
-    fn build_home(&mut self, apps: &[App]) {
+    fn usage_score(&self, id: &str) -> u32 {
+        let launches = self.usage.get(id).map_or(0, |u| u.count);
+        let windows = self.windows_usage.get(id).copied().unwrap_or(0);
+        launches.saturating_mul(5).saturating_add(windows)
+    }
+
+    fn last_used_ms(&self, id: &str) -> u64 {
+        let local = self.usage.get(id).map_or(0, |u| u.last_used_ms);
+        let windows = self.windows_last_used.get(id).copied().unwrap_or(0);
+        local.max(windows)
+    }
+
+    /// Builds the home view collections: Most used, Recent, Pinned,
+    /// Categories, and the A–Z list.
+    fn build_home(&mut self, apps: &[App], custom_categories: &HashMap<String, Vec<String>>) {
         self.load_usage();
         let item = |app: &App| Item {
             kind: Kind::App(app.id.clone()),
@@ -354,62 +468,60 @@ impl LauncherState {
         };
         let mut alphabetical: Vec<&App> = apps.iter().collect();
         alphabetical.sort_by_key(|app| app.name.to_lowercase());
-        // Launches from here weigh more than Windows' record of runs and
-        // minutes in focus.
-        let score = |app: &&App| {
-            self.usage.get(&app.id).copied().unwrap_or(0) * 5
-                + self.windows_usage.get(&app.id).copied().unwrap_or(0)
-        };
+
+        // Help files and uninstallers stay reachable by searching.
+        let non_helpers: Vec<&App> = alphabetical
+            .iter()
+            .copied()
+            .filter(|a| !is_helper(&a.name))
+            .collect();
+
+        // Most used: combined score (launches * 5 + UserAssist), then
+        // well-known apps, then alphabetical.
+        let mut most_used = non_helpers.clone();
+        most_used.sort_by_key(|app| {
+            (
+                std::cmp::Reverse(self.usage_score(&app.id)),
+                std::cmp::Reverse(is_well_known(&app.id)),
+                app.name.to_lowercase(),
+            )
+        });
+        self.most_used = most_used.iter().copied().map(item).collect();
+
+        // Recent: most recently used timestamp (launches vs UserAssist), then
+        // frequency score, then alphabetical.
+        let mut recent = non_helpers.clone();
+        recent.sort_by_key(|app| {
+            (
+                std::cmp::Reverse(self.last_used_ms(&app.id)),
+                std::cmp::Reverse(self.usage_score(&app.id)),
+                app.name.to_lowercase(),
+            )
+        });
+        self.recent_apps = recent.into_iter().map(item).collect();
+
+        // Pinned: taskbar / bar pins in order.
         let pins: Vec<&App> = self
             .taskbar
             .iter()
             .filter_map(|id| apps.iter().find(|app| &app.id == id))
             .collect();
-        let is_pin = |app: &&App| pins.iter().any(|p| p.id == app.id);
-        let mut used: Vec<&App> = alphabetical
+        self.pinned = pins.iter().copied().map(item).collect();
+
+        // A–Z list: top used apps first, then alphabetical by initial letter.
+        let most: Vec<&App> = most_used
             .iter()
             .copied()
-            .filter(|a| score(a) > 0 && !is_helper(&a.name))
-            .collect();
-        used.sort_by_key(|app| std::cmp::Reverse(score(app)));
-        // "Most used" leaves out the pins, which lead the grid anyway.
-        let most: Vec<&App> = used
-            .iter()
-            .copied()
-            .filter(|a| !is_pin(a))
+            .filter(|a| self.usage_score(&a.id) > 0)
             .take(MOST_USED)
             .collect();
-        // The grid: the taskbar's pins, then what is used most, then well
-        // known apps, then the rest; never help files or uninstallers.
-        let mut pinned: Vec<&App> = pins.clone();
-        let well_known = alphabetical
-            .iter()
-            .copied()
-            .filter(|a| is_well_known(&a.id));
-        let rest = alphabetical.iter().copied().filter(|a| !is_helper(&a.name));
-        for app in used
-            .iter()
-            .copied()
-            .filter(|a| !most.iter().any(|m| m.id == a.id))
-            .chain(well_known)
-            .chain(rest)
-        {
-            if pinned.len() >= GRID_COLUMNS * GRID_ROWS {
-                break;
-            }
-            if !pinned.iter().any(|p| p.id == app.id) {
-                pinned.push(app);
-            }
-        }
-        self.pinned = pinned.into_iter().map(item).collect();
         let mut list = Vec::new();
         if !most.is_empty() {
             list.push(Row::Header(text().most_used.to_string()));
             list.extend(most.into_iter().map(|a| Row::App(item(a))));
         }
         let mut letter = String::new();
-        // Help files and uninstallers stay reachable by searching.
-        for app in alphabetical.into_iter().filter(|a| !is_helper(&a.name)) {
+        for app in &non_helpers {
             let first = app
                 .name
                 .chars()
@@ -424,42 +536,107 @@ impl LauncherState {
         }
         self.list = list;
         self.list_first = self.list_first.min(self.list.len().saturating_sub(1));
-        // Categories: most used first inside each.
-        let mut ranked: Vec<&App> = apps.iter().filter(|a| !is_helper(&a.name)).collect();
-        ranked.sort_by_key(|app| (std::cmp::Reverse(score(app)), app.name.to_lowercase()));
-        self.categories = categories::ALL
-            .iter()
-            .map(|&category| {
-                let items: Vec<Item> = ranked
-                    .iter()
-                    .copied()
-                    .filter(|app| categories::classify(&app.name, &app.id) == category)
-                    .map(item)
-                    .collect();
-                (category, items)
-            })
-            .filter(|(_, items)| !items.is_empty())
-            .collect();
+
+        // Categories: custom user categories first (alphabetical), then built-in.
+        let mut ranked = non_helpers;
+        ranked.sort_by_key(|app| {
+            (
+                std::cmp::Reverse(self.usage_score(&app.id)),
+                app.name.to_lowercase(),
+            )
+        });
+        let mut cats: Vec<(CategoryKind, Vec<Item>)> = Vec::new();
+        let mut custom_names: Vec<&String> = custom_categories.keys().collect();
+        custom_names.sort_by_key(|n| n.to_lowercase());
+        for name in custom_names {
+            let Some(patterns) = custom_categories.get(name) else {
+                continue;
+            };
+            let folded_patterns: Vec<String> = patterns
+                .iter()
+                .map(|p| fuzzy::fold(p))
+                .filter(|p| !p.is_empty())
+                .collect();
+            if folded_patterns.is_empty() {
+                continue;
+            }
+            let items: Vec<Item> = ranked
+                .iter()
+                .copied()
+                .filter(|app| {
+                    let id_low = app.id.to_lowercase();
+                    let name_fold = fuzzy::fold(&app.name);
+                    folded_patterns
+                        .iter()
+                        .any(|pat| id_low.contains(pat) || name_fold.contains(pat))
+                })
+                .map(item)
+                .collect();
+            if !items.is_empty() {
+                cats.push((CategoryKind::Custom(name.clone()), items));
+            }
+        }
+        cats.extend(
+            categories::ALL
+                .iter()
+                .map(|&category| {
+                    let items: Vec<Item> = ranked
+                        .iter()
+                        .copied()
+                        .filter(|app| categories::classify(&app.name, &app.id) == category)
+                        .map(item)
+                        .collect();
+                    (CategoryKind::BuiltIn(category), items)
+                })
+                .filter(|(_, items)| !items.is_empty()),
+        );
+        self.categories = cats;
     }
 
-    /// Scrolls the A–Z list, or a category's grid, by `delta` rows.
-    pub fn scroll_list(&mut self, delta: i32) {
-        let rows = match self.view {
-            View::Categories => 0,
-            View::List => self.list.len(),
+    fn sync_home_items(&mut self) {
+        if !self.home {
+            return;
+        }
+        self.items = match self.view {
+            View::MostUsed => self.most_used.clone(),
+            View::Recent => self.recent_apps.clone(),
+            View::Pinned => self.pinned.clone(),
             View::Category(i) => self
                 .categories
                 .get(i)
-                .map_or(0, |(_, items)| items.len().div_ceil(CATEGORY_COLUMNS)),
+                .map(|(_, items)| items.clone())
+                .unwrap_or_default(),
+            View::Categories | View::List => self.most_used.clone(),
+        };
+        self.selected = self.selected.min(self.items.len().saturating_sub(1));
+        self.first = 0;
+    }
+
+    /// Scrolls the active home view (grid or A–Z list) by `delta` steps.
+    pub fn scroll_list(&mut self, delta: i32) {
+        let (rows, step) = match self.view {
+            View::MostUsed => (self.most_used.len().div_ceil(GRID_COLUMNS), delta),
+            View::Recent => (self.recent_apps.len().div_ceil(GRID_COLUMNS), delta),
+            View::Pinned => (self.pinned.len().div_ceil(GRID_COLUMNS), delta),
+            View::Categories => (self.categories.len().div_ceil(4), delta),
+            View::List => (self.list.len(), delta * 3),
+            View::Category(i) => (
+                self.categories
+                    .get(i)
+                    .map_or(0, |(_, items)| items.len().div_ceil(CATEGORY_COLUMNS)),
+                delta,
+            ),
         };
         let last = rows.saturating_sub(1) as i32;
-        self.list_first = (self.list_first as i32 + delta).clamp(0, last) as usize;
+        self.list_first = (self.list_first as i32 + step).clamp(0, last) as usize;
     }
 
     /// Shows `view` in the home view, from its top.
     pub fn show(&mut self, view: View) {
         self.view = view;
         self.list_first = 0;
+        self.selected = 0;
+        self.sync_home_items();
     }
 
     /// Moves the selection on the home grid.
@@ -472,59 +649,127 @@ impl LauncherState {
         self.selected = next.clamp(0, last) as usize;
     }
 
-    /// Rebuilds the rows for the current query.
+    /// Rebuilds the rows for the current query using apps only.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used by launcher tests and preview/perf harnesses"
+        )
+    )]
     pub fn refresh(&mut self, apps: &[App], config: &Config) {
+        self.refresh_with(apps, &[], &[], &[], config);
+    }
+
+    /// Rebuilds the rows for the current query using apps, open windows,
+    /// recent files, and clipboard history from `state`.
+    pub fn refresh_from_state(&mut self, state: &SystemState, config: &Config) {
+        self.refresh_with(
+            &state.apps,
+            &state.windows,
+            &state.recent_files,
+            state.clipboard_history.entries(),
+            config,
+        );
+    }
+
+    /// Rebuilds the rows for the current query with explicit search sources.
+    pub fn refresh_with(
+        &mut self,
+        apps: &[App],
+        windows: &[ActiveWindow],
+        recent_files: &[RecentFile],
+        clipboard: &[ClipboardEntry],
+        config: &Config,
+    ) {
         let prefix = config.launcher.action_prefix.as_str();
         let query = self.query.clone();
         self.home = query.trim().is_empty();
         if self.home {
             self.gallery = None;
-            self.build_home(apps);
-            self.items = self.pinned.clone();
-            self.selected = self.selected.min(self.items.len().saturating_sub(1));
-            self.first = 0;
+            self.build_home(apps, &config.launcher.custom_categories);
+            self.sync_home_items();
             return;
         }
-        self.items =
-            if let Some(rest) = query.strip_prefix(prefix) {
-                let (name, argument) = split_command(rest);
-                if argument.is_none() || name != "wallpaper" {
-                    self.gallery = None;
-                }
-                if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
-                    return self.show_gallery(filter, config);
-                }
-                match (name.as_str(), argument) {
-                    ("keyboard", Some(filter)) => self.languages(filter),
-                    _ => commands(rest, config),
-                }
-            } else {
+        self.items = if let Some(rest) = query.strip_prefix(prefix) {
+            let (name, argument) = split_command(rest);
+            if argument.is_none() || name != "wallpaper" {
                 self.gallery = None;
-                let mut items = Vec::new();
-                if config.launcher.enable_calculator && calc::looks_like_math(&query) {
-                    items.push(calc_item(&query));
-                }
-                let web = Item {
-                    kind: Kind::Run(Action::WebSearch(query.trim().to_string())),
-                    title: text().search_web.replace("{}", query.trim()),
-                    subtitle: String::new(),
-                    glyph: icons::TRAVEL_EXPLORE,
-                    tag: "",
-                    group: 0,
-                };
-                items.extend(fuzzy::rank(&query, apps, |a| &a.search).into_iter().map(
-                    |(app, _)| Item {
+            }
+            if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
+                return self.show_gallery(filter, config);
+            }
+            match (name.as_str(), argument) {
+                ("keyboard", Some(filter)) => self.languages(filter),
+                ("clip" | "clipboard", Some(filter)) => clipboard_items(filter, clipboard),
+                _ => commands(rest, config),
+            }
+        } else {
+            self.gallery = None;
+            let mut items = Vec::new();
+            if config.launcher.enable_calculator && calc::looks_like_math(&query) {
+                items.push(calc_item(&query));
+            }
+            let web = Item {
+                kind: Kind::Run(Action::WebSearch(query.trim().to_string())),
+                title: text().search_web.replace("{}", query.trim()),
+                subtitle: String::new(),
+                glyph: icons::TRAVEL_EXPLORE,
+                tag: "",
+                group: 0,
+            };
+            items.extend(
+                fuzzy::rank(&query, apps, |a| &a.search)
+                    .into_iter()
+                    .map(|(app, _)| Item {
                         kind: Kind::App(app.id.clone()),
                         title: app.name.clone(),
                         subtitle: String::new(),
                         glyph: icons::APPS,
                         tag: "",
                         group: 0,
-                    },
-                ));
-                items.push(web);
-                items
-            };
+                    }),
+            );
+            let folded_query = fuzzy::fold(query.trim());
+            if !folded_query.is_empty() {
+                let mut matched_windows: Vec<(i32, &ActiveWindow)> = windows
+                    .iter()
+                    .filter(|w| !w.title.trim().is_empty())
+                    .filter_map(|w| {
+                        fuzzy::score(&folded_query, &fuzzy::fold(&w.title)).map(|score| (score, w))
+                    })
+                    .collect();
+                matched_windows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                let window_sub = word("launcher_window").to_string();
+                items.extend(matched_windows.into_iter().take(4).map(|(_, w)| Item {
+                    kind: Kind::Run(Action::FocusWindow(w.hwnd)),
+                    title: w.title.clone(),
+                    subtitle: window_sub.clone(),
+                    glyph: icons::OPEN_IN_NEW,
+                    tag: "",
+                    group: 0,
+                }));
+
+                let mut matched_files: Vec<(i32, &RecentFile)> = recent_files
+                    .iter()
+                    .filter_map(|f| {
+                        fuzzy::score(&folded_query, &fuzzy::fold(&f.name)).map(|score| (score, f))
+                    })
+                    .collect();
+                matched_files.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                let file_sub = word("launcher_recent_file").to_string();
+                items.extend(matched_files.into_iter().take(4).map(|(_, f)| Item {
+                    kind: Kind::Run(Action::OpenPath(f.path.clone())),
+                    title: f.name.clone(),
+                    subtitle: file_sub.clone(),
+                    glyph: icons::FOLDER,
+                    tag: "",
+                    group: 0,
+                }));
+            }
+            items.push(web);
+            items
+        };
         self.selected = self.selected.min(self.items.len().saturating_sub(1));
         self.first = self.first.min(self.items.len().saturating_sub(1));
         self.follow_selection();
@@ -605,6 +850,57 @@ fn calc_item(expression: &str) -> Item {
         tag: "",
         group: 0,
     }
+}
+
+/// Formats clipboard text as a single-line preview bounded to `max_chars`.
+fn clipboard_preview(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    let mut count = 0usize;
+    for ch in text.trim().chars() {
+        let normalized = if ch.is_whitespace() { ' ' } else { ch };
+        if normalized == ' ' {
+            if prev_space {
+                continue;
+            }
+            prev_space = true;
+        } else {
+            prev_space = false;
+        }
+        if count >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(normalized);
+        count += 1;
+    }
+    out
+}
+
+/// `>clip `: entries from clipboard history matching `filter`.
+fn clipboard_items(filter: &str, entries: &[ClipboardEntry]) -> Vec<Item> {
+    let query = fuzzy::fold(filter.trim());
+    entries
+        .iter()
+        .filter(|entry| {
+            query.is_empty() || fuzzy::score(&query, &fuzzy::fold(&entry.text)).is_some()
+        })
+        .map(|entry| {
+            let preview = clipboard_preview(&entry.text, 80);
+            let (subtitle, glyph) = match &entry.color_hex {
+                Some(hex) => (format!("{} · {hex}", word("clip_color")), icons::PALETTE),
+                None => (word("clip_copy").to_string(), icons::CONTENT_PASTE),
+            };
+            Item {
+                kind: Kind::Run(Action::CopyClipboardEntry(entry.text.clone())),
+                title: preview,
+                subtitle,
+                glyph,
+                tag: "",
+                group: 0,
+            }
+        })
+        .collect()
 }
 
 /// `wallpaper sea` → `wallpaper` and `sea`; without a space there is no
@@ -777,6 +1073,78 @@ fn catalogue(config: &Config) -> Vec<Item> {
         s.action_calc_desc,
         icons::CALCULATE,
         complete("calc "),
+    );
+    add(
+        TOOLS,
+        "clip",
+        word("cmd_clip"),
+        word("cmd_clip_desc"),
+        icons::CONTENT_PASTE,
+        complete("clip "),
+    );
+    add(
+        TOOLS,
+        "caffeine",
+        word("qt_caffeine"),
+        word("cmd_caffeine_desc"),
+        icons::LIGHT_MODE,
+        Kind::Run(Action::ToggleCaffeine),
+    );
+    add(
+        TOOLS,
+        "nightlight",
+        word("qt_night_light"),
+        word("cmd_night_light_desc"),
+        icons::BRIGHTNESS_LOW,
+        Kind::Run(Action::ToggleNightLight),
+    );
+    add(
+        TOOLS,
+        "dnd",
+        word("qt_dnd"),
+        word("cmd_dnd_desc"),
+        icons::DARK_MODE,
+        Kind::Run(Action::ToggleDnd),
+    );
+    add(
+        TOOLS,
+        "airplane",
+        word("qt_airplane"),
+        word("cmd_airplane_desc"),
+        icons::WIFI_OFF,
+        Kind::Run(Action::ToggleAirplane),
+    );
+    add(
+        LOOK,
+        "focus",
+        word("space_focus"),
+        word("space_focus_desc"),
+        icons::WORK,
+        Kind::Run(Action::SetSpace(SpaceMode::Focus)),
+    );
+    add(
+        LOOK,
+        "gaming",
+        word("space_gaming"),
+        word("space_gaming_desc"),
+        icons::SPORTS_ESPORTS,
+        Kind::Run(Action::SetSpace(SpaceMode::Gaming)),
+    );
+    add(
+        LOOK,
+        "study",
+        word("space_study"),
+        word("space_study_desc"),
+        icons::EDIT,
+        Kind::Run(Action::SetSpace(SpaceMode::Study)),
+    );
+    add(
+        LOOK,
+        "chill",
+        word("space_chill"),
+        word("space_chill_desc"),
+        icons::MOOD,
+        Kind::Run(Action::SetSpace(SpaceMode::Chill)),
     );
     add(
         TOOLS,
@@ -1077,26 +1445,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, launcher: &LauncherState) {
     } else if !launcher.home {
         results(ui, body, &m, launcher);
     } else {
-        match launcher.view {
-            View::Categories => {
-                let pinned_h = m.title + m.cell_h * GRID_ROWS as f32;
-                pinned(
-                    ui,
-                    Rect::new(body.x, body.y, body.w, pinned_h),
-                    &m,
-                    launcher,
-                );
-                let rest = Rect::new(
-                    body.x,
-                    body.y + pinned_h + 6.0 * m.d,
-                    body.w,
-                    body.h - pinned_h - 6.0 * m.d,
-                );
-                category_tiles(ui, rest, &m, launcher);
-            }
-            View::Category(index) => category_view(ui, body, &m, launcher, index),
-            View::List => list_view(ui, body, &m, launcher),
-        }
+        home_view(ui, body, &m, launcher);
     }
     strip(
         ui,
@@ -1273,16 +1622,145 @@ fn app_cell(ui: &mut Ui, cell: Rect, m: &Metrics, item: &Item, action: Action, s
     );
 }
 
-/// The pinned apps, two rows.
-fn pinned(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
+/// The home view: sorting/view tabs on top, active view in the middle, and
+/// Windows recent files at the bottom (when available).
+fn home_view(ui: &mut Ui, body: Rect, m: &Metrics, launcher: &LauncherState) {
+    if let View::Category(index) = launcher.view {
+        category_view(ui, body, m, launcher, index);
+        return;
+    }
+
+    let tab_h = 32.0 * m.d;
+    let tab_bar = Rect::new(body.x, body.y, body.w, tab_h);
+    tabs(ui, tab_bar, m, launcher.view);
+
+    let content_top = tab_bar.bottom() + 10.0 * m.d;
+    let has_recent_files = !ui.state.recent_files.is_empty();
+    let recent_h = if has_recent_files {
+        let rows = ui.state.recent_files.len().min(6).div_ceil(2);
+        26.0 * m.d + rows as f32 * 30.0 * m.d + 8.0 * m.d
+    } else {
+        0.0
+    };
+    let main_h = (body.bottom() - content_top - recent_h).max(m.cell_h);
+    let main_area = Rect::new(body.x, content_top, body.w, main_h);
+
+    match launcher.view {
+        View::MostUsed => app_grid(ui, main_area, m, launcher, &launcher.most_used, None),
+        View::Recent => app_grid(ui, main_area, m, launcher, &launcher.recent_apps, None),
+        View::Pinned => app_grid(
+            ui,
+            main_area,
+            m,
+            launcher,
+            &launcher.pinned,
+            Some(word("launcher_no_pinned")),
+        ),
+        View::Categories => category_tiles(ui, main_area, m, launcher),
+        View::List => list_view(ui, main_area, m, launcher),
+        View::Category(_) => {}
+    }
+
+    if has_recent_files {
+        let recent_area = Rect::new(
+            body.x,
+            main_area.bottom() + 8.0 * m.d,
+            body.w,
+            recent_h - 8.0 * m.d,
+        );
+        recent_files_section(ui, recent_area, m);
+    }
+}
+
+/// Horizontal pill tab strip for switching between Most used, Recent, Pinned,
+/// Categories, and All A–Z.
+fn tabs(ui: &mut Ui, area: Rect, m: &Metrics, active: View) {
+    let t = *ui.t;
+    let pal = *ui.pal;
     let s = text();
-    title(ui, Rect::new(area.x, area.y, area.w, m.title), s.pinned);
-    let top = area.y + m.title;
-    let cell_w = area.w / GRID_COLUMNS as f32;
-    for (index, item) in launcher.pinned.iter().enumerate() {
+    let entries = [
+        (View::MostUsed, s.most_used),
+        (View::Recent, word("launcher_recent")),
+        (View::Pinned, s.pinned),
+        (View::Categories, word("launcher_categories")),
+        (View::List, s.all_apps),
+    ];
+    let style = TextStyle::new(t.font.small).weight(600.0);
+    let gap = 6.0 * m.d;
+    let pad_x = 12.0 * m.d;
+    let mut x = area.x;
+    for (view, label) in entries {
+        let (tw, _) = ui.p.measure(label, style);
+        let pill_w = (tw + pad_x * 2.0).min(area.right() - x);
+        if pill_w <= 0.0 {
+            break;
+        }
+        let pill = Rect::new(x, area.y, pill_w, area.h);
+        let selected =
+            active == view || (view == View::Categories && matches!(active, View::Category(_)));
+        let hovered = ui.hovered(pill);
+        let bg = if selected {
+            pal.primary
+        } else if hovered {
+            pal.surface_container_highest.fade(0.8)
+        } else {
+            pal.surface_container_highest.fade(0.45)
+        };
+        let fg = if selected {
+            pal.on_primary
+        } else {
+            pal.on_surface
+        };
+        ui.p.rect(pill, pill.h / 2.0, bg);
+        ui.click(pill, Action::LauncherView(view));
+        ui.p.text(label, pill, style.center(), fg);
+        x += pill_w + gap;
+    }
+}
+
+/// A scrollable 6-column app grid (used by Most used, Recent, and Pinned).
+fn app_grid(
+    ui: &mut Ui,
+    area: Rect,
+    m: &Metrics,
+    launcher: &LauncherState,
+    items: &[Item],
+    empty_label: Option<&str>,
+) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    if items.is_empty() {
+        if let Some(msg) = empty_label {
+            ui.p.text(
+                msg,
+                Rect::new(area.x, area.y, area.w, m.row),
+                TextStyle::new(t.font.smaller).center(),
+                pal.on_surface_variant,
+            );
+        }
+        return;
+    }
+    ui.scroll(area, Action::LauncherListScroll(0));
+    let total_rows = items.len().div_ceil(GRID_COLUMNS);
+    let visible_rows = ((area.h / m.cell_h).floor() as usize).max(1);
+    scroll_mark(ui, area, launcher.list_first, visible_rows, total_rows);
+    let grid_w = if total_rows > visible_rows {
+        area.w - 8.0 * m.d
+    } else {
+        area.w
+    };
+    let cell_w = grid_w / GRID_COLUMNS as f32;
+    let first = launcher.list_first * GRID_COLUMNS;
+    for (index, item) in items
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(visible_rows * GRID_COLUMNS)
+    {
+        let slot = index - first;
         let cell = Rect::new(
-            area.x + (index % GRID_COLUMNS) as f32 * cell_w,
-            top + (index / GRID_COLUMNS) as f32 * m.cell_h,
+            area.x + (slot % GRID_COLUMNS) as f32 * cell_w,
+            area.y + (slot / GRID_COLUMNS) as f32 * m.cell_h,
             cell_w,
             m.cell_h,
         )
@@ -1292,58 +1770,101 @@ fn pinned(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     }
 }
 
-/// "All" with the view switch on the right, and the category tiles.
+/// Compact 2-column strip of recently opened Windows files.
+fn recent_files_section(ui: &mut Ui, area: Rect, m: &Metrics) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    ui.p.rect(
+        Rect::new(area.x, area.y, area.w, 1.0),
+        0.0,
+        pal.outline_variant.fade(0.45),
+    );
+    let head_h = 24.0 * m.d;
+    ui.p.text(
+        word("launcher_recent_files"),
+        Rect::new(area.x, area.y + 2.0 * m.d, area.w, head_h),
+        TextStyle::new(t.font.small).weight(700.0),
+        pal.on_surface_variant,
+    );
+    let top = area.y + head_h + 2.0 * m.d;
+    let col_w = (area.w - m.gap) / 2.0;
+    let row_h = 28.0 * m.d;
+    let files: Vec<_> = ui.state.recent_files.iter().take(6).cloned().collect();
+    for (i, file) in files.iter().enumerate() {
+        let col = i % 2;
+        let row = i / 2;
+        let r = Rect::new(
+            area.x + col as f32 * (col_w + m.gap),
+            top + row as f32 * (row_h + 2.0 * m.d),
+            col_w,
+            row_h,
+        );
+        if r.bottom() > area.bottom() + 2.0 {
+            break;
+        }
+        let hovered = ui.hovered(r);
+        if hovered {
+            ui.p.rect(r, t.rounding.small, pal.on_surface.with_alpha(0.08));
+        }
+        ui.click(r, Action::OpenPath(file.path.clone()));
+        let glyph = if file.path.is_dir() {
+            icons::FOLDER
+        } else {
+            icons::OPEN_IN_NEW
+        };
+        let icon_x = r.x + 12.0 * m.d;
+        let cy = r.center().1;
+        ui.p.icon(
+            glyph,
+            icon_x,
+            cy,
+            15.0 * m.d,
+            0.0,
+            if hovered {
+                pal.primary
+            } else {
+                pal.on_surface_variant
+            },
+        );
+        ui.p.text(
+            &file.name,
+            Rect::new(r.x + 26.0 * m.d, r.y, r.w - 30.0 * m.d, r.h),
+            TextStyle::new(t.font.small),
+            pal.on_surface,
+        );
+    }
+}
+
+/// The category tiles (custom user categories first, then built-in).
 fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     let t = *ui.t;
     let pal = *ui.pal;
-    let s = text();
-    let head = Rect::new(area.x, area.y, area.w, m.title);
-    title(ui, head, s.everything);
-    // The switch: a pill with the A–Z list.
-    let style = TextStyle::new(t.font.small).weight(600.0);
-    let (w, _) = ui.p.measure(s.view_list, style);
-    let pill_w = w + t.icon.small + 22.0 * m.d;
-    let pill = Rect::new(
-        head.right() - pill_w,
-        head.y + head.h * 0.14,
-        pill_w,
-        head.h * 0.72,
-    );
-    ui.p.rect(
-        pill,
-        t.rounding.small,
-        pal.surface_container_highest.fade(0.6),
-    );
-    ui.button(
-        pill,
-        t.rounding.small,
-        pal.on_surface,
-        Action::LauncherView(View::List),
-    );
-    ui.p.icon(
-        icons::SORT_BY_ALPHA,
-        pill.x + 8.0 * m.d + t.icon.small / 2.0,
-        pill.center().1,
-        t.icon.small * 0.9,
-        0.0,
-        pal.primary,
-    );
-    ui.p.text(
-        s.view_list,
-        Rect::new(pill.x + 12.0 * m.d + t.icon.small, pill.y, w + 4.0, pill.h),
-        style,
-        pal.on_surface,
-    );
-
-    let top = head.bottom();
     let columns = 4;
-    let tile_w = (area.w - m.gap * (columns as f32 - 1.0)) / columns as f32;
-    for (index, (category, items)) in launcher.categories.iter().enumerate().take(8) {
+    let total_rows = launcher.categories.len().div_ceil(columns);
+    let tile_h = ((area.h - m.gap) / 2.0).min(m.tile_h);
+    let visible_rows = ((area.h / (tile_h + m.gap)).floor() as usize).max(1);
+    ui.scroll(area, Action::LauncherListScroll(0));
+    scroll_mark(ui, area, launcher.list_first, visible_rows, total_rows);
+    let grid_w = if total_rows > visible_rows {
+        area.w - 8.0 * m.d
+    } else {
+        area.w
+    };
+    let tile_w = (grid_w - m.gap * (columns as f32 - 1.0)) / columns as f32;
+    let first = launcher.list_first * columns;
+    for (index, (category, items)) in launcher
+        .categories
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(visible_rows * columns)
+    {
+        let slot = index - first;
         let tile = Rect::new(
-            area.x + (index % columns) as f32 * (tile_w + m.gap),
-            top + (index / columns) as f32 * (m.tile_h + m.gap),
+            area.x + (slot % columns) as f32 * (tile_w + m.gap),
+            area.y + (slot / columns) as f32 * (tile_h + m.gap),
             tile_w,
-            m.tile_h,
+            tile_h,
         );
         let hovered = ui.hovered(tile);
         ui.p.rect(
@@ -1360,7 +1881,7 @@ fn category_tiles(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState
             tile.x + tile.w * 0.18,
             tile.y + 10.0 * m.d,
             tile.w * 0.64,
-            tile.h - label_h - 14.0 * m.d,
+            (tile.h - label_h - 14.0 * m.d).max(20.0 * m.d),
         );
         let side = (grid.w / 2.0).min(grid.h / 2.0);
         let icon = side * 0.62;
@@ -1446,10 +1967,7 @@ fn category_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState,
 fn list_view(ui: &mut Ui, area: Rect, m: &Metrics, launcher: &LauncherState) {
     let t = *ui.t;
     let pal = *ui.pal;
-    let s = text();
-    let head = Rect::new(area.x, area.y, area.w, m.title);
-    back_title(ui, head, m, s.all_apps, None);
-    let list = Rect::new(area.x, head.bottom(), area.w, area.bottom() - head.bottom());
+    let list = area;
     ui.scroll(list, Action::LauncherListScroll(0));
     ui.p.clip(list);
     let col_w = (list.w - m.gap) / 2.0;
@@ -1688,12 +2206,38 @@ fn settings_pulse(now: std::time::Instant) -> f32 {
     0.5 - 0.5 * (t * std::f32::consts::TAU / 1.6).cos()
 }
 
-/// The account on the left; tools, files, settings and power on the right.
+/// Bottom footer bar: user avatar/name + File Explorer & Settings on the left;
+/// Lock, Sleep, Restart, Shutdown icon buttons on the right.
 fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
     let t = *ui.t;
     let pal = *ui.pal;
     let side = 34.0 * m.d;
+    let gap = 4.0 * m.d;
     let cy = rect.y + rect.h / 2.0;
+
+    // Right side: Lock, Sleep, Restart, Shutdown.
+    let power_buttons = [
+        (icons::LOCK, Action::Session(session::Action::Lock), false),
+        (
+            icons::BEDTIME,
+            Action::Session(session::Action::Sleep),
+            false,
+        ),
+        (
+            icons::RESTART_ALT,
+            Action::Session(session::Action::Reboot),
+            false,
+        ),
+        (
+            icons::POWER_SETTINGS_NEW,
+            Action::Session(session::Action::Shutdown),
+            true,
+        ),
+    ];
+    let power_w = power_buttons.len() as f32 * (side + gap) - gap;
+    let power_x = rect.right() - power_w;
+
+    // Left side: avatar + user name (if available) + quick access (Explorer, Settings).
     let avatar = Rect::new(rect.x, cy - side / 2.0, side, side);
     if let Some(image) = ui.state.avatar.clone() {
         ui.p.image(state::image_key("avatar"), &image, avatar, side / 2.0);
@@ -1709,48 +2253,40 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
         );
     }
     let name = ui.state.user_name.clone();
-    let buttons = [
-        (icons::SCREENSHOT_REGION, Action::Screenshot),
-        (icons::CONTENT_PASTE, Action::ClipboardHistory),
-        (icons::MOOD, Action::EmojiPanel),
+    let quick_buttons = [
         (
             icons::FOLDER,
             Action::OpenPath(PathBuf::from("explorer.exe")),
         ),
         (icons::SETTINGS, Action::OpenSettings),
-        // Back to Windows as it was (asks first).
-        (icons::LOGOUT, Action::ReturnToWindows),
-        (icons::POWER_SETTINGS_NEW, Action::ToggleSession),
     ];
-    let gap = 4.0 * m.d;
-    let total = buttons.len() as f32 * (side + gap) - gap + 10.0 * m.d;
-    ui.p.text(
-        &name,
-        Rect::new(
-            avatar.right() + 10.0 * m.d,
-            rect.y,
-            rect.w - side - 20.0 * m.d - total,
-            rect.h,
-        ),
-        TextStyle::new(t.font.smaller).weight(600.0),
-        pal.on_surface,
-    );
-    let mut x = rect.right() - total;
-    for (k, (glyph, action)) in buttons.into_iter().enumerate() {
-        // A thin divider between the tools and the system buttons.
-        if k == 3 {
-            ui.p.rect(
-                Rect::new(x + 4.0 * m.d, cy - side * 0.3, 1.0, side * 0.6),
-                0.0,
-                pal.outline_variant,
+    let quick_w = quick_buttons.len() as f32 * (side + gap) - gap + 14.0 * m.d;
+    let mut left_x = avatar.right() + 10.0 * m.d;
+    if !name.is_empty() {
+        let name_style = TextStyle::new(t.font.smaller).weight(600.0);
+        let (nw, _) = ui.p.measure(&name, name_style);
+        let max_name_w = (power_x - left_x - quick_w - 12.0 * m.d).max(0.0);
+        let name_w = (nw + 4.0 * m.d).min(max_name_w);
+        if name_w > 0.0 {
+            ui.p.text(
+                &name,
+                Rect::new(left_x, rect.y, name_w, rect.h),
+                name_style,
+                pal.on_surface,
             );
-            x += 10.0 * m.d;
+            left_x += name_w + 8.0 * m.d;
         }
-        let r = Rect::new(x, cy - side / 2.0, side, side);
+    }
+    // Subtle divider between account and quick-access buttons.
+    ui.p.rect(
+        Rect::new(left_x, cy - side * 0.3, 1.0, side * 0.6),
+        0.0,
+        pal.outline_variant,
+    );
+    left_x += 9.0 * m.d;
+    for (glyph, action) in quick_buttons {
+        let r = Rect::new(left_x, cy - side / 2.0, side, side);
         let hovered = ui.hovered(r);
-        // Settings breathes until it has been opened once: the gear itself
-        // fills, takes the accent, turns a little and glows (a halo of the
-        // same glyph), with no box behind it.
         let beckon = glyph == icons::SETTINGS && !ui.config.launcher.settings_seen;
         if hovered {
             ui.p.rect(r, t.rounding.small, pal.on_surface.with_alpha(0.08));
@@ -1783,6 +2319,26 @@ fn strip(ui: &mut Ui, rect: Rect, m: &Metrics) {
                 if hovered { pal.primary } else { pal.on_surface },
             );
         }
+        left_x += side + gap;
+    }
+
+    let mut x = power_x;
+    for (glyph, action, destructive) in power_buttons {
+        let r = Rect::new(x, cy - side / 2.0, side, side);
+        let hovered = ui.hovered(r);
+        let hover_ink = if destructive { pal.error } else { pal.primary };
+        if hovered {
+            ui.p.rect(r, t.rounding.small, hover_ink.with_alpha(0.14));
+        }
+        ui.click(r, action);
+        ui.p.icon(
+            glyph,
+            r.center().0,
+            cy,
+            side * 0.56,
+            0.0,
+            if hovered { hover_ink } else { pal.on_surface },
+        );
         x += side + gap;
     }
 }
@@ -1877,5 +2433,183 @@ mod tests {
         // A shortcut may not end the session.
         assert!(by_id("neon", &config).is_some());
         assert!(by_id("shutdown", &config).is_none());
+    }
+
+    #[test]
+    fn parse_usage_supports_legacy_and_new_formats() {
+        let legacy = r#"{"app.one": 5, "app.two": 12}"#;
+        let parsed = parse_usage(legacy);
+        assert_eq!(
+            parsed.get("app.one"),
+            Some(&AppUsage {
+                count: 5,
+                last_used_ms: 0,
+            })
+        );
+        assert_eq!(
+            parsed.get("app.two"),
+            Some(&AppUsage {
+                count: 12,
+                last_used_ms: 0,
+            })
+        );
+
+        let mixed = r#"{
+            "app.legacy": 3,
+            "app.new": { "count": 7, "last_used_ms": 1700000000000 }
+        }"#;
+        let parsed = parse_usage(mixed);
+        assert_eq!(
+            parsed.get("app.legacy"),
+            Some(&AppUsage {
+                count: 3,
+                last_used_ms: 0,
+            })
+        );
+        assert_eq!(
+            parsed.get("app.new"),
+            Some(&AppUsage {
+                count: 7,
+                last_used_ms: 1_700_000_000_000,
+            })
+        );
+    }
+
+    #[test]
+    fn most_used_and_recent_ordering_follow_scores_and_timestamps() {
+        let app = |id: &str, name: &str| App {
+            id: id.into(),
+            name: name.into(),
+            search: fuzzy::fold(name),
+        };
+        let apps = vec![
+            app("app.alpha", "Alpha"),
+            app("app.beta", "Beta"),
+            app("app.gamma", "Gamma"),
+            app("app.help", "Gamma Help"),
+        ];
+        let mut launcher = LauncherState {
+            usage_loaded: true,
+            ..Default::default()
+        };
+        // Alpha: high frequency (4 * 5 = 20), older timestamp (1000).
+        launcher.usage.insert(
+            "app.alpha".into(),
+            AppUsage {
+                count: 4,
+                last_used_ms: 1000,
+            },
+        );
+        // Beta: moderate UserAssist score (10), newest UserAssist timestamp (5000).
+        launcher.windows_usage.insert("app.beta".into(), 10);
+        launcher.windows_last_used.insert("app.beta".into(), 5000);
+        // Gamma: 1 launch (score 5), timestamp 3000.
+        launcher.usage.insert(
+            "app.gamma".into(),
+            AppUsage {
+                count: 1,
+                last_used_ms: 3000,
+            },
+        );
+
+        let config = Config::default();
+        launcher.refresh(&apps, &config);
+
+        let most_ids: Vec<&str> = launcher
+            .most_used
+            .iter()
+            .filter_map(|i| match &i.kind {
+                Kind::App(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        // Helpers ("Gamma Help") are filtered out; Alpha (20) > Beta (10) > Gamma (5).
+        assert_eq!(most_ids, vec!["app.alpha", "app.beta", "app.gamma"]);
+
+        let recent_ids: Vec<&str> = launcher
+            .recent_apps
+            .iter()
+            .filter_map(|i| match &i.kind {
+                Kind::App(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        // Beta (5000) > Gamma (3000) > Alpha (1000).
+        assert_eq!(recent_ids, vec!["app.beta", "app.gamma", "app.alpha"]);
+    }
+
+    #[test]
+    fn clip_command_lists_and_filters_clipboard_entries_with_color_tag() {
+        let config = Config::default();
+        let mut history = norbanner_shell::clipboard::ClipboardHistory::new(25);
+        history.push("hello\n   world\tfrom rust".to_string(), 1);
+        history.push("#1a2b3c".to_string(), 2);
+
+        let mut launcher = LauncherState {
+            query: ">clip ".into(),
+            ..Default::default()
+        };
+        launcher.refresh_with(&[], &[], &[], history.entries(), &config);
+        assert_eq!(launcher.items.len(), 2);
+        assert_eq!(launcher.items[0].title, "#1a2b3c");
+        assert!(launcher.items[0].subtitle.contains("#1a2b3c"));
+        assert_eq!(
+            launcher.items[0].kind,
+            Kind::Run(Action::CopyClipboardEntry("#1a2b3c".to_string()))
+        );
+        assert_eq!(launcher.items[1].title, "hello world from rust");
+
+        launcher.query = ">clipboard rust".into();
+        launcher.refresh_with(&[], &[], &[], history.entries(), &config);
+        assert_eq!(launcher.items.len(), 1);
+        assert_eq!(
+            launcher.items[0].kind,
+            Kind::Run(Action::CopyClipboardEntry(
+                "hello\n   world\tfrom rust".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn normal_search_includes_up_to_four_open_windows_and_recent_files() {
+        let config = Config::default();
+        let windows: Vec<ActiveWindow> = (1..=6)
+            .map(|i| ActiveWindow {
+                hwnd: i,
+                title: format!("Project Notes {i}"),
+                app_id: format!("app.{i}"),
+            })
+            .chain(std::iter::once(ActiveWindow {
+                hwnd: 99,
+                title: "   ".into(),
+                app_id: "empty".into(),
+            }))
+            .collect();
+        let files: Vec<RecentFile> = (1..=6)
+            .map(|i| RecentFile {
+                name: format!("project_doc_{i}.txt"),
+                path: PathBuf::from(format!("C:\\docs\\project_doc_{i}.txt")),
+                modified_ms: 0,
+            })
+            .collect();
+
+        let mut launcher = LauncherState {
+            query: "project".into(),
+            ..Default::default()
+        };
+        launcher.refresh_with(&[], &windows, &files, &[], &config);
+
+        let window_hits = launcher
+            .items
+            .iter()
+            .filter(|i| matches!(i.kind, Kind::Run(Action::FocusWindow(_))))
+            .count();
+        let file_hits = launcher
+            .items
+            .iter()
+            .filter(|i| matches!(i.kind, Kind::Run(Action::OpenPath(_))))
+            .count();
+        assert_eq!(window_hits, 4);
+        assert_eq!(file_hits, 4);
     }
 }

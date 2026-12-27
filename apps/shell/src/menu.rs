@@ -39,6 +39,8 @@ pub enum Entry {
     Icon(u32, String, char),
     /// An item with a check mark when `true`.
     Check(u32, String, bool),
+    /// A non-interactive section heading.
+    Header(String),
     Separator,
     /// A submenu with an icon.
     SubIcon(String, char, Vec<Entry>),
@@ -96,6 +98,10 @@ fn nodes(entries: &[Entry], offset: u32) -> Vec<Node> {
             Entry::Check(id, label, on) => Node {
                 checked: *on,
                 ..Node::item(id + offset, label.clone())
+            },
+            Entry::Header(label) => Node {
+                disabled: true,
+                ..Node::item(0, label.clone())
             },
             Entry::Separator => Node::separator(),
             Entry::SubIcon(label, glyph, children) => Node {
@@ -179,6 +185,47 @@ pub fn show_shell(
     ours: &[Entry],
     can_rename: bool,
 ) -> ShellChoice {
+    show_shell_inner(ctx, owner, x, y, target, ours, can_rename, None)
+}
+
+/// Like [`show_shell`], but tucks Windows' own commands into a submenu
+/// labelled `submenu_label` at the bottom so taller menus (for example with
+/// Jump List entries) stay compact while keeping full access to shell
+/// extensions.
+#[allow(clippy::too_many_arguments)]
+pub fn show_shell_with_submenu(
+    ctx: Ctx,
+    owner: HWND,
+    x: i32,
+    y: i32,
+    target: &ShellTarget,
+    ours: &[Entry],
+    can_rename: bool,
+    submenu_label: &str,
+) -> ShellChoice {
+    show_shell_inner(
+        ctx,
+        owner,
+        x,
+        y,
+        target,
+        ours,
+        can_rename,
+        Some(submenu_label),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_shell_inner(
+    ctx: Ctx,
+    owner: HWND,
+    x: i32,
+    y: i32,
+    target: &ShellTarget,
+    ours: &[Entry],
+    can_rename: bool,
+    submenu_label: Option<&str>,
+) -> ShellChoice {
     const OURS: u32 = 0x8000;
     // SAFETY: Documented shell calls; the Windows menu and the shell's
     // menu object live until the end of this function.
@@ -201,10 +248,20 @@ pub fn show_shell(
             let _ = shell.QueryContextMenu(menu, 0, 1, OURS - 1, flags);
             ACTIVE.with(|active| *active.borrow_mut() = shell.cast::<IContextMenu2>().ok());
             let theirs = read(menu);
-            if !items.is_empty() && !theirs.is_empty() {
-                items.push(Node::separator());
+            if !theirs.is_empty() {
+                if !items.is_empty() {
+                    items.push(Node::separator());
+                }
+                if let Some(label) = submenu_label {
+                    items.push(Node {
+                        glyph: Some(crate::icons::OPEN_IN_NEW),
+                        children: theirs,
+                        ..Node::item(0, label.to_string())
+                    });
+                } else {
+                    items.extend(theirs);
+                }
             }
-            items.extend(theirs);
         }
         let chosen = popup::run(
             ctx.gpu,

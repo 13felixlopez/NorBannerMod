@@ -19,9 +19,10 @@ use windows::{
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Media::Audio::{
-            AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, EDataFlow, IAudioCaptureClient,
-            IAudioClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
-            WAVEFORMATEXTENSIBLE, eCapture, eConsole, eRender,
+            AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, EDataFlow,
+            Endpoints::IAudioEndpointVolume, IAudioCaptureClient, IAudioClient, IMMDevice,
+            IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eCapture,
+            eConsole, eRender,
         },
         System::Com::{
             CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
@@ -222,6 +223,54 @@ pub fn set_default(id: &str) -> bool {
         }
         ok
     }
+}
+
+fn default_mic_endpoint() -> Option<IAudioEndpointVolume> {
+    let enumerator = enumerator()?;
+    // SAFETY: Activates `IAudioEndpointVolume` on the default capture endpoint.
+    unsafe {
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eCapture, eConsole)
+            .ok()?;
+        device.Activate(CLSCTX_ALL, None).ok()
+    }
+}
+
+/// Returns the default microphone's `(volume, muted)` where `volume` is in
+/// `0.0..=1.0`, or `None` when no capture endpoint is available.
+#[must_use]
+pub fn mic_volume() -> Option<(f32, bool)> {
+    let endpoint = default_mic_endpoint()?;
+    // SAFETY: COM calls on a live `IAudioEndpointVolume` interface.
+    unsafe {
+        let level = endpoint.GetMasterVolumeLevelScalar().ok()?.clamp(0.0, 1.0);
+        let muted = endpoint.GetMute().ok()?.as_bool();
+        Some((level, muted))
+    }
+}
+
+/// Sets the default microphone's scalar volume (`0.0..=1.0`).
+#[must_use]
+pub fn set_mic_volume(level: f32) -> bool {
+    let Some(endpoint) = default_mic_endpoint() else {
+        return false;
+    };
+    // SAFETY: COM call on a live `IAudioEndpointVolume` interface.
+    unsafe {
+        endpoint
+            .SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null())
+            .is_ok()
+    }
+}
+
+/// Mutes or unmutes the default microphone.
+#[must_use]
+pub fn set_mic_mute(muted: bool) -> bool {
+    let Some(endpoint) = default_mic_endpoint() else {
+        return false;
+    };
+    // SAFETY: COM call on a live `IAudioEndpointVolume` interface.
+    unsafe { endpoint.SetMute(muted, std::ptr::null()).is_ok() }
 }
 
 /// A running microphone test: the default microphone is recorded (nothing

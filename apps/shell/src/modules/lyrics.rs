@@ -12,13 +12,16 @@
 use std::time::{Duration, Instant};
 
 use norbanner_core::{anim::Curve, geom::Rect};
+use norbanner_shell::privacy::PrivacyState;
+use norbanner_theme::Color;
 
 use crate::{
     actions::Action,
     icons,
     media::Control,
     render::paint::TextStyle,
-    state::LyricsView,
+    state::{Countdown, LyricsView, SystemState},
+    strings::word,
     ui::{Ctx, Ui},
 };
 
@@ -28,6 +31,10 @@ const LINE: Duration = Duration::from_millis(420);
 const WORD: Duration = Duration::from_millis(180);
 /// How long a timing correction stays on the island after a scroll.
 const OFFSET_SHOWN: Duration = Duration::from_millis(1600);
+/// Pulsing red indicator for active camera usage.
+const CAMERA_DOT: Color = Color::rgba(0.937, 0.267, 0.267, 1.0);
+/// Pulsing amber indicator for active microphone usage.
+const MIC_DOT: Color = Color::rgba(0.961, 0.620, 0.043, 1.0);
 
 /// How the lyrics move (Settings → Panels).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,13 +79,126 @@ fn button_size(t: &crate::tokens::Tokens) -> f32 {
     header_height(t).clamp(24.0, 30.0)
 }
 
-pub fn size(ctx: &Ctx) -> (f32, f32) {
+/// Whether the floating island has live status (active camera/microphone or a
+/// running timer) to display as a Dynamic Island capsule or corner badge.
+#[must_use]
+pub fn has_live_status(state: &SystemState, now: Instant) -> bool {
+    state.privacy.any_active() || state.timer.is_some_and(|timer| timer.ends > now)
+}
+
+/// Whether the island should render its lyrics layout (full or collapsed)
+/// rather than the compact live-status Dynamic Island capsule.
+#[must_use]
+pub fn showing_lyrics(config: &norbanner_config::Config, state: &SystemState) -> bool {
+    config.dashboard.lyrics
+        && state.media.is_some()
+        && (state.active.is_none() || config.dashboard.lyrics_pinned)
+}
+
+/// Compact label describing active camera/microphone usage (e.g. `"Cam · obs64"`
+/// or `"Mic · Discord"`).
+#[must_use]
+pub fn privacy_label(privacy: &PrivacyState) -> Option<String> {
+    let has_cam = !privacy.camera_apps.is_empty();
+    let has_mic = !privacy.mic_apps.is_empty();
+    if !has_cam && !has_mic {
+        return None;
+    }
+    let kind = match (has_cam, has_mic) {
+        (true, true) => format!("{} + {}", word("privacy_cam"), word("privacy_mic")),
+        (true, false) => word("privacy_cam").to_owned(),
+        (false, true) => word("privacy_mic").to_owned(),
+        (false, false) => unreachable!(),
+    };
+    let app = privacy
+        .camera_apps
+        .first()
+        .or_else(|| privacy.mic_apps.first())
+        .map(String::as_str)
+        .unwrap_or_default();
+    if app.is_empty() {
+        Some(kind)
+    } else {
+        Some(format!("{kind} · {app}"))
+    }
+}
+
+/// Compact remaining countdown label (`MM:SS`, or `H:MM:SS` over an hour) for
+/// an active timer.
+#[must_use]
+pub fn timer_label(timer: Option<Countdown>, now: Instant) -> Option<String> {
+    let timer = timer?;
+    if timer.ends <= now {
+        return None;
+    }
+    let left = timer.ends.saturating_duration_since(now);
+    let total = left.as_secs() + u64::from(left.subsec_millis() > 0);
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let seconds = total % 60;
+    if hours > 0 {
+        Some(format!("{hours}:{minutes:02}:{seconds:02}"))
+    } else {
+        Some(format!("{minutes:02}:{seconds:02}"))
+    }
+}
+
+/// Smooth breathing opacity in `[0.55, 1.0]` for live privacy indicators.
+fn pulse_alpha(started: Option<Instant>, now: Instant) -> f32 {
+    let time = started
+        .map(|s| now.saturating_duration_since(s).as_secs_f32())
+        .unwrap_or(0.0);
+    0.55 + 0.45 * (time * 3.8).sin().abs()
+}
+
+/// Accent colour and icon for the highest-priority active privacy sensor.
+fn privacy_indicator(privacy: &PrivacyState) -> Option<(Color, char)> {
+    if !privacy.camera_apps.is_empty() {
+        Some((CAMERA_DOT, icons::MOVIE))
+    } else if !privacy.mic_apps.is_empty() {
+        Some((MIC_DOT, icons::MIC))
+    } else {
+        None
+    }
+}
+
+pub fn size(ctx: &Ctx, now: Instant) -> (f32, f32) {
+    if !showing_lyrics(ctx.config, ctx.state) {
+        return live_capsule_size(ctx, now);
+    }
     let t = ctx.t;
     if ctx.config.dashboard.lyrics_collapsed {
         return collapsed_size(ctx);
     }
     let h = t.padding.medium * 2.0 + header_height(t) + t.spacing.small * 0.5 + t.font.normal * 1.6;
     ((t.dash_media_width * 2.6).max(380.0), h)
+}
+
+pub fn live_capsule_size(ctx: &Ctx, now: Instant) -> (f32, f32) {
+    let t = ctx.t;
+    let btn = button_size(t);
+    let gap = t.spacing.small * 0.75;
+    let grip_w = 10.0;
+    let mut w = t.padding.medium * 2.0 + grip_w + gap;
+
+    let privacy = privacy_label(&ctx.state.privacy);
+    let timer = timer_label(ctx.state.timer, now);
+
+    if let Some(label) = &privacy {
+        let dot_and_icon = 8.0 + gap * 0.6 + 16.0 + gap * 0.6;
+        let text_w = (label.chars().count() as f32 * t.font.small * 0.62).clamp(64.0, 170.0);
+        w += dot_and_icon + text_w;
+    }
+    if privacy.is_some() && timer.is_some() {
+        w += gap * 2.0 + 2.0;
+    }
+    if let Some(countdown) = &timer {
+        let text_w = (countdown.chars().count() as f32 * t.font.small * 0.65).max(40.0);
+        w += 16.0 + gap * 0.6 + text_w + 18.0;
+    }
+
+    let h = (t.padding.small * 2.0 + btn + 4.0).max(38.0);
+    (w.clamp(132.0, 380.0), h)
 }
 
 pub fn collapsed_size(ctx: &Ctx) -> (f32, f32) {
@@ -222,7 +342,70 @@ fn wave(ui: &mut Ui, x: f32, cy: f32, height: f32, playing: bool, time: f32) -> 
     BARS.len() as f32 * (bar + gap) - gap
 }
 
-/// The title row: drag grip, wave + "title · artist", and playback + hide controls.
+/// Compact live-status badges drawn in the lyrics header (just left of the
+/// playback controls) so camera/mic privacy alerts and running timers stay
+/// visible while listening to music. Returns the horizontal width consumed.
+fn live_header_badge(ui: &mut Ui, right_x: f32, cy: f32, row_h: f32) -> f32 {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let gap = t.spacing.small * 0.65;
+    let badge_h = (row_h * 0.84).clamp(20.0, 24.0);
+    let icon_sz = (badge_h * 0.66).clamp(13.0, 16.0);
+    let mut cursor = right_x;
+    let mut used = 0.0;
+
+    if let Some(countdown) = timer_label(ui.state.timer, ui.now) {
+        let style = TextStyle::new((t.font.small * 0.92).max(11.0)).weight(600.0);
+        let (tw, _) = ui.p.measure(&countdown, style);
+        let pad_x = 7.0;
+        let pill_w = pad_x * 2.0 + icon_sz + 4.0 + tw + 2.0;
+        let pill = Rect::new(cursor - pill_w, cy - badge_h / 2.0, pill_w, badge_h);
+        ui.p.rect(pill, badge_h / 2.0, pal.tertiary_container.with_alpha(0.65));
+        ui.button(pill, badge_h / 2.0, pal.tertiary, Action::ToggleSession);
+        ui.p.icon(
+            icons::TIMER,
+            pill.x + pad_x + icon_sz / 2.0,
+            cy,
+            icon_sz,
+            1.0,
+            pal.tertiary,
+        );
+        ui.p.text(
+            &countdown,
+            Rect::new(pill.x + pad_x + icon_sz + 4.0, pill.y, tw + 2.0, pill.h),
+            style,
+            pal.on_surface,
+        );
+        cursor -= pill_w + gap;
+        used += pill_w + gap;
+    }
+
+    if let Some((dot_color, glyph)) = privacy_indicator(&ui.state.privacy) {
+        let pulse = pulse_alpha(ui.state.started, ui.now);
+        let pad_x = 7.0;
+        let dot_r = 3.2;
+        let pill_w = pad_x * 2.0 + dot_r * 2.0 + 5.0 + icon_sz;
+        let pill = Rect::new(cursor - pill_w, cy - badge_h / 2.0, pill_w, badge_h);
+        ui.p.rect(pill, badge_h / 2.0, dot_color.with_alpha(0.18));
+        let dot_cx = pill.x + pad_x + dot_r;
+        ui.p.circle(dot_cx, cy, dot_r + 2.0, dot_color.with_alpha(pulse * 0.25));
+        ui.p.circle(dot_cx, cy, dot_r, dot_color.with_alpha(pulse));
+        ui.p.icon(
+            glyph,
+            dot_cx + dot_r + 5.0 + icon_sz / 2.0,
+            cy,
+            icon_sz,
+            1.0,
+            dot_color,
+        );
+        used += pill_w + gap;
+    }
+
+    used
+}
+
+/// The title row: drag grip, wave + "title · artist", optional live status
+/// badges, and playback + hide controls.
 fn header(ui: &mut Ui, row: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -230,8 +413,13 @@ fn header(ui: &mut Ui, row: Rect) {
     let controls_w = controls_row(ui, row.right(), cy, false);
     let grip_w = grip(ui, row.x, cy);
     let gap = t.spacing.small;
+    let badge_w = if has_live_status(ui.state, ui.now) {
+        live_header_badge(ui, row.right() - controls_w - gap * 0.8, cy, row.h)
+    } else {
+        0.0
+    };
     let left_start = row.x + grip_w + gap;
-    let avail = (row.w - grip_w - controls_w - gap * 2.5).max(0.0);
+    let avail = (row.w - grip_w - controls_w - badge_w - gap * 2.5).max(0.0);
 
     let Some(track) = ui.state.media.clone() else {
         return;
@@ -270,6 +458,102 @@ fn draw_collapsed(ui: &mut Ui, rect: Rect) {
     let time = ui.now.saturating_duration_since(started).as_secs_f32();
     let _ = wave(ui, x + grip_w + gap, cy, wave_h, playing, time);
     let _ = controls_row(ui, rect.right() - pad, cy, true);
+    if let Some((dot_color, _)) = privacy_indicator(&ui.state.privacy) {
+        let pulse = pulse_alpha(ui.state.started, ui.now);
+        let (dx, dy) = (rect.right() - 8.5, rect.y + 8.5);
+        ui.p.circle(dx, dy, 5.5, dot_color.with_alpha(pulse * 0.28));
+        ui.p.circle(dx, dy, 3.2, dot_color.with_alpha(pulse));
+    }
+}
+
+/// Compact Dynamic Island capsule shown when lyrics are inactive but camera,
+/// microphone, or a Pomodoro/countdown timer is active.
+fn draw_live_capsule(ui: &mut Ui, rect: Rect) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let (_, cy) = rect.center();
+    let pad = t.padding.medium;
+    let gap = t.spacing.small * 0.75;
+    let mut x = rect.x + pad;
+    let grip_w = grip(ui, x, cy);
+    x += grip_w + gap;
+
+    let privacy = privacy_label(&ui.state.privacy);
+    let timer = timer_label(ui.state.timer, ui.now);
+    let icon_sz = (t.font.small * 1.25).clamp(15.0, 18.0);
+    let right_limit = rect.right() - pad;
+
+    // Reserve timer pill width on the right when a countdown is running so
+    // both privacy and timer fit cleanly side-by-side without overlapping.
+    let timer_style = TextStyle::new(t.font.small).weight(600.0);
+    let timer_pill = timer.as_deref().map(|countdown| {
+        let (tw, _) = ui.p.measure(countdown, timer_style);
+        let pill_pad = 9.0;
+        let pill_h = (rect.h - t.padding.small * 1.4).clamp(24.0, 30.0);
+        let pill_w = pill_pad * 2.0 + icon_sz + 5.0 + tw + 2.0;
+        let r = Rect::new(right_limit - pill_w, cy - pill_h / 2.0, pill_w, pill_h);
+        (r, pill_pad, tw)
+    });
+
+    if let (Some(label), Some((dot_color, glyph))) =
+        (privacy.as_deref(), privacy_indicator(&ui.state.privacy))
+    {
+        let pulse = pulse_alpha(ui.state.started, ui.now);
+        let dot_r = 3.8;
+        let dot_cx = x + dot_r;
+        ui.p.circle(dot_cx, cy, dot_r + 2.5, dot_color.with_alpha(pulse * 0.28));
+        ui.p.circle(dot_cx, cy, dot_r, dot_color.with_alpha(pulse));
+        x = dot_cx + dot_r + gap * 0.7;
+
+        let icon_cx = x + icon_sz / 2.0;
+        ui.p.icon(glyph, icon_cx, cy, icon_sz, 1.0, dot_color);
+        x += icon_sz + gap * 0.65;
+
+        let text_right = match timer_pill {
+            Some((tr, _, _)) => tr.x - gap * 1.6,
+            None => right_limit,
+        };
+        let text_w = (text_right - x).max(0.0);
+        if text_w > 8.0 {
+            let style = TextStyle::new(t.font.small).weight(500.0);
+            ui.p.text(
+                label,
+                Rect::new(x, rect.y, text_w, rect.h),
+                style,
+                pal.on_surface,
+            );
+        }
+
+        if let Some((tr, _, _)) = timer_pill {
+            let sep_x = tr.x - gap * 0.85;
+            let sep_h = rect.h * 0.46;
+            ui.p.rect(
+                Rect::new(sep_x, cy - sep_h / 2.0, 1.5, sep_h),
+                0.75,
+                pal.outline.with_alpha(0.45),
+            );
+        }
+    }
+
+    if let (Some(countdown), Some((pill, pill_pad, tw))) = (timer.as_deref(), timer_pill) {
+        let radius = pill.h / 2.0;
+        ui.p.rect(pill, radius, pal.tertiary_container.with_alpha(0.65));
+        ui.button(pill, radius, pal.tertiary, Action::ToggleSession);
+        ui.p.icon(
+            icons::TIMER,
+            pill.x + pill_pad + icon_sz / 2.0,
+            cy,
+            icon_sz,
+            1.0,
+            pal.tertiary,
+        );
+        ui.p.text(
+            countdown,
+            Rect::new(pill.x + pill_pad + icon_sz + 5.0, pill.y, tw + 2.0, pill.h),
+            timer_style,
+            pal.on_surface,
+        );
+    }
 }
 
 fn progress(since: Instant, length: Duration, anim_scale: f32, now: Instant) -> f32 {
@@ -304,6 +588,10 @@ pub fn moving(view: &LyricsView, anim_scale: f32, now: Instant) -> bool {
 }
 
 pub fn draw(ui: &mut Ui, rect: Rect) {
+    if !showing_lyrics(ui.config, ui.state) {
+        draw_live_capsule(ui, rect);
+        return;
+    }
     if ui.config.dashboard.lyrics_collapsed {
         draw_collapsed(ui, rect);
         return;
@@ -514,5 +802,101 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
             );
             ui.p.opacity = before;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_live_status_is_false_when_idle() {
+        let state = SystemState::default();
+        assert!(!has_live_status(&state, Instant::now()));
+    }
+
+    #[test]
+    fn has_live_status_is_true_when_privacy_active() {
+        let mut state = SystemState::default();
+        state.privacy.camera_apps.push("obs64".to_owned());
+        assert!(has_live_status(&state, Instant::now()));
+    }
+
+    #[test]
+    fn has_live_status_is_true_for_running_timer_and_false_when_expired() {
+        let now = Instant::now();
+        let mut state = SystemState {
+            timer: Some(Countdown {
+                ends: now + Duration::from_secs(90),
+                total: Duration::from_secs(300),
+            }),
+            ..SystemState::default()
+        };
+        assert!(has_live_status(&state, now));
+
+        state.timer = Some(Countdown {
+            ends: now,
+            total: Duration::from_secs(300),
+        });
+        assert!(!has_live_status(&state, now));
+    }
+
+    #[test]
+    fn privacy_label_formats_camera_mic_and_combined_states() {
+        assert_eq!(privacy_label(&PrivacyState::default()), None);
+
+        let cam_only = PrivacyState {
+            camera_apps: vec!["obs64".to_owned()],
+            mic_apps: Vec::new(),
+        };
+        assert_eq!(privacy_label(&cam_only).as_deref(), Some("Cam · obs64"));
+
+        let mic_only = PrivacyState {
+            camera_apps: Vec::new(),
+            mic_apps: vec!["Discord".to_owned()],
+        };
+        assert_eq!(privacy_label(&mic_only).as_deref(), Some("Mic · Discord"));
+
+        let both = PrivacyState {
+            camera_apps: vec!["obs64".to_owned()],
+            mic_apps: vec!["Discord".to_owned()],
+        };
+        assert_eq!(privacy_label(&both).as_deref(), Some("Cam + Mic · obs64"));
+    }
+
+    #[test]
+    fn timer_label_formats_mm_ss_and_hours() {
+        let now = Instant::now();
+        assert_eq!(timer_label(None, now), None);
+
+        let expired = Countdown {
+            ends: now,
+            total: Duration::from_secs(60),
+        };
+        assert_eq!(timer_label(Some(expired), now), None);
+
+        let five_min = Countdown {
+            ends: now + Duration::from_secs(300),
+            total: Duration::from_secs(300),
+        };
+        assert_eq!(timer_label(Some(five_min), now).as_deref(), Some("05:00"));
+
+        let partial_sec = Countdown {
+            ends: now + Duration::from_millis(59_200),
+            total: Duration::from_secs(60),
+        };
+        assert_eq!(
+            timer_label(Some(partial_sec), now).as_deref(),
+            Some("01:00")
+        );
+
+        let over_hour = Countdown {
+            ends: now + Duration::from_secs(3723),
+            total: Duration::from_secs(3723),
+        };
+        assert_eq!(
+            timer_label(Some(over_hour), now).as_deref(),
+            Some("1:02:03")
+        );
     }
 }

@@ -71,7 +71,7 @@ impl App {
 
     /// The launcher's rows again, and the pictures they need.
     pub(super) fn refresh_launcher(&mut self) {
-        self.launcher.refresh(&self.state.apps, &self.config);
+        self.launcher.refresh_from_state(&self.state, &self.config);
         self.request_wall_thumbs();
         self.request_visible_icons();
         self.mark_all_dirty();

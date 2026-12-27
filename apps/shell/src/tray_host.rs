@@ -36,13 +36,13 @@ use windows::{
         UI::{
             Shell::{SHAllocShared, SHFreeShared, SHLockShared, SHUnlockShared},
             WindowsAndMessaging::{
-                AllowSetForegroundWindow, CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon,
-                DestroyWindow, FindWindowW, GetCursorPos, GetWindowThreadProcessId, HICON,
-                HWND_BROADCAST, HWND_TOPMOST, IsWindow, RegisterClassW, RegisterWindowMessageW,
-                SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW,
-                SendNotifyMessageW, SetWindowPos, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA,
-                WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-                WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                ASFW_ANY, AllowSetForegroundWindow, CopyIcon, CreateWindowExW, DefWindowProcW,
+                DestroyIcon, DestroyWindow, FindWindowW, GetCursorPos, GetWindowThreadProcessId,
+                HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow, RegisterClassW,
+                RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SendMessageTimeoutW, SendNotifyMessageW, SetWindowPos, WM_COMMAND, WM_CONTEXTMENU,
+                WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN,
+                WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -65,6 +65,8 @@ const NIF_TIP: u32 = 0x04;
 const NIF_STATE: u32 = 0x08;
 const NIF_GUID: u32 = 0x20;
 const NIS_HIDDEN: u32 = 0x01;
+/// `NOTIFYICON_VERSION` (Windows 2000+): adds `WM_CONTEXTMENU`.
+const VERSION_3: u32 = 3;
 /// From `NOTIFYICON_VERSION_4` on, callbacks carry the icon's id in the
 /// high word and the anchor point in `wParam`.
 const VERSION_4: u32 = 4;
@@ -669,58 +671,148 @@ pub enum Click {
     Menu,
 }
 
+/// Normalizes an executable path for matching: trims whitespace, strips the
+/// `\\?\` extended-length prefix, converts forward slashes to backslashes,
+/// and lowercases ASCII characters.
+fn normalize_path(path: &str) -> String {
+    let trimmed = path.trim().replace('/', "\\");
+    let stripped = if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        trimmed
+    };
+    stripped.to_lowercase()
+}
+
+/// The lowercase file name of a normalized path (`c:\app\foo.exe` → `foo.exe`).
+fn path_leaf(normalized: &str) -> &str {
+    normalized.rsplit('\\').next().unwrap_or_default()
+}
+
+/// Snapshot of the fields needed to dispatch a click without holding `ICONS`.
+#[derive(Clone, Copy, Debug)]
+struct IconTarget {
+    hwnd: isize,
+    id: u32,
+    callback: u32,
+    version: u32,
+    pid: u32,
+}
+
+fn find_icon<'a>(icons: &'a [Icon], path: &str, alive: impl Fn(isize) -> bool) -> Option<&'a Icon> {
+    let needle = normalize_path(path);
+    if needle.is_empty() {
+        return None;
+    }
+    let eligible = |icon: &&Icon| !icon.hidden && icon.callback != 0 && alive(icon.hwnd);
+    if let Some(exact) = icons
+        .iter()
+        .find(|icon| eligible(icon) && normalize_path(&icon.path) == needle)
+    {
+        return Some(exact);
+    }
+    let leaf = path_leaf(&needle);
+    if leaf.is_empty() {
+        return None;
+    }
+    icons.iter().find(|icon| {
+        if !eligible(icon) {
+            return false;
+        }
+        let icon_norm = normalize_path(&icon.path);
+        !icon_norm.is_empty() && path_leaf(&icon_norm) == leaf
+    })
+}
+
+fn is_window_alive(hwnd: isize) -> bool {
+    // SAFETY: Read-only check of the app's window.
+    hwnd != 0 && unsafe { IsWindow(Some(HWND(hwnd as *mut _))) }.as_bool()
+}
+
+fn pack_callback_params(version: u32, id: u32, event: u32, point: POINT) -> (usize, usize) {
+    if version >= VERSION_4 {
+        let anchor = ((point.y as u16 as usize) << 16) | point.x as u16 as usize;
+        (
+            anchor,
+            ((id as usize & 0xFFFF) << 16) | (event as usize & 0xFFFF),
+        )
+    } else {
+        (id as usize, event as usize)
+    }
+}
+
 /// Whether the program at `path` has a tray icon the shell can press.
 pub fn has_icon(path: &str) -> bool {
-    ICONS.lock().is_ok_and(|icons| {
-        icons
-            .iter()
-            .any(|icon| !icon.hidden && icon.callback != 0 && icon.path.eq_ignore_ascii_case(path))
-    })
+    ICONS
+        .lock()
+        .is_ok_and(|icons| find_icon(&icons, path, is_window_alive).is_some())
 }
 
 /// Presses the tray icon of the program at `path` as Explorer would;
 /// returns false when it has none the shell knows.
 pub fn click(path: &str, click: Click) -> bool {
-    let Ok(icons) = ICONS.lock() else {
-        return false;
-    };
-    let Some(icon) = icons
-        .iter()
-        .find(|icon| !icon.hidden && icon.callback != 0 && icon.path.eq_ignore_ascii_case(path))
-    else {
-        return false;
-    };
-    let hwnd = HWND(icon.hwnd as *mut _);
-    let mut point = POINT::default();
-    // SAFETY: Out-pointer is a valid local; lets the app take the
-    // foreground for the window or menu it opens.
-    unsafe {
-        let _ = GetCursorPos(&raw mut point);
-        let _ = AllowSetForegroundWindow(icon.pid);
-    }
-    let v4 = icon.version >= VERSION_4;
-    let anchor = ((point.y as u16 as usize) << 16) | point.x as u16 as usize;
-    let send = |event: u32| {
-        let (wparam, lparam) = if v4 {
-            (
-                anchor,
-                ((icon.id as usize & 0xFFFF) << 16) | (event as usize & 0xFFFF),
-            )
-        } else {
-            (icon.id as usize, event as usize)
+    click_at(path, click, None)
+}
+
+/// Presses the tray icon of the program at `path` at the given screen
+/// coordinates (falling back to the current cursor position when `None`).
+pub fn click_at(path: &str, click: Click, at: Option<(i32, i32)>) -> bool {
+    let target = {
+        let Ok(icons) = ICONS.lock() else {
+            return false;
         };
+        let Some(icon) = find_icon(&icons, path, is_window_alive) else {
+            return false;
+        };
+        IconTarget {
+            hwnd: icon.hwnd,
+            id: icon.id,
+            callback: icon.callback,
+            version: icon.version,
+            pid: icon.pid,
+        }
+    };
+    let hwnd = HWND(target.hwnd as *mut _);
+    let point = match at {
+        Some((x, y)) => POINT { x, y },
+        None => {
+            let mut cursor = POINT::default();
+            // SAFETY: Out-pointer is a valid local.
+            unsafe {
+                let _ = GetCursorPos(&raw mut cursor);
+            }
+            cursor
+        }
+    };
+    let mut pid = target.pid;
+    // SAFETY: Read-only process id query and foreground permission grant so
+    // the tray app can bring its window or native context menu to the front.
+    unsafe {
+        if pid == 0 {
+            GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+        }
+        let _ = AllowSetForegroundWindow(if pid != 0 { pid } else { ASFW_ANY });
+    }
+    let send = |event: u32| {
+        let (wparam, lparam) = pack_callback_params(target.version, target.id, event, point);
         // SAFETY: Posts the app's own callback message to its window, as
         // Explorer does, without waiting for it.
         unsafe {
-            let _ =
-                SendNotifyMessageW(hwnd, icon.callback, WPARAM(wparam), LPARAM(lparam as isize));
+            let _ = SendNotifyMessageW(
+                hwnd,
+                target.callback,
+                WPARAM(wparam),
+                LPARAM(lparam as isize),
+            );
         }
     };
     match click {
         Click::Open => {
             send(WM_LBUTTONDOWN);
             send(WM_LBUTTONUP);
-            if v4 {
+            if target.version >= VERSION_4 {
                 send(NIN_SELECT);
             }
             send(WM_LBUTTONDBLCLK);
@@ -729,7 +821,7 @@ pub fn click(path: &str, click: Click) -> bool {
         Click::Menu => {
             send(WM_RBUTTONDOWN);
             send(WM_RBUTTONUP);
-            if v4 {
+            if target.version >= VERSION_3 {
                 send(WM_CONTEXTMENU);
             }
         }
@@ -851,5 +943,56 @@ mod tests {
         assert_eq!(updated.rc.top, 13);
         assert_eq!(updated.rc.bottom, 707);
         Ok(())
+    }
+
+    #[test]
+    fn normalize_path_strips_extended_prefix_and_normalizes_slashes() {
+        assert_eq!(
+            normalize_path(r"  \\?\C:/Program Files/App/Foo.EXE "),
+            r"c:\program files\app\foo.exe"
+        );
+        assert_eq!(
+            normalize_path(r"\\?\UNC\server\share\tool.exe"),
+            r"\\server\share\tool.exe"
+        );
+    }
+
+    #[test]
+    fn find_icon_matches_normalized_path_then_filename_fallback() {
+        let make = |hwnd: isize, path: &str| Icon {
+            hwnd,
+            id: 1,
+            guid: None,
+            callback: 0x8001,
+            version: VERSION_4,
+            hidden: false,
+            picture: 0,
+            pid: 42,
+            path: path.to_string(),
+        };
+        let icons = vec![
+            make(10, r"C:\Other\app.exe"),
+            make(20, r"\\?\C:\Program Files\Demo\App.exe"),
+        ];
+        let exact = find_icon(&icons, r"c:/program files/demo/app.exe", |_| true);
+        assert_eq!(exact.map(|i| i.hwnd), Some(20));
+
+        let fallback = find_icon(&icons, r"D:\Moved\APP.EXE", |_| true);
+        assert_eq!(fallback.map(|i| i.hwnd), Some(10));
+
+        let dead = find_icon(&icons, r"C:\Other\app.exe", |h| h != 10 && h != 20);
+        assert!(dead.is_none());
+    }
+
+    #[test]
+    fn pack_callback_params_encodes_v4_and_legacy_correctly() {
+        let pt = POINT { x: 120, y: 800 };
+        let (w4, l4) = pack_callback_params(VERSION_4, 7, WM_CONTEXTMENU, pt);
+        assert_eq!(w4, ((800usize) << 16) | 120usize);
+        assert_eq!(l4, (7usize << 16) | (WM_CONTEXTMENU as usize));
+
+        let (w3, l3) = pack_callback_params(VERSION_3, 7, WM_CONTEXTMENU, pt);
+        assert_eq!(w3, 7);
+        assert_eq!(l3, WM_CONTEXTMENU as usize);
     }
 }

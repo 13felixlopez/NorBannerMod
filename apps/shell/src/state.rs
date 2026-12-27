@@ -33,6 +33,7 @@ use windows::{
     core::{HSTRING, PCWSTR},
 };
 
+pub use crate::actions::SpaceMode;
 use crate::media::Track;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,13 +200,25 @@ pub struct Countdown {
 }
 
 /// Everything the modules draw.
-#[derive(Default)]
 pub struct SystemState {
     pub clock: Clock,
     pub volume: Option<Volume>,
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,
     pub battery: Option<Battery>,
+    /// The active Windows power plan, refreshed when opening the battery panel.
+    pub power_plan: Option<norbanner_shell::power::PowerPlan>,
+    /// Quick toggle states, refreshed when opening the control centre.
+    pub caffeine: bool,
+    pub night_light: Option<bool>,
+    pub dnd: bool,
+    pub airplane_mode: bool,
+    /// Active Smart Space preset, if any.
+    pub active_space: Option<SpaceMode>,
+    /// Bounded in-memory clipboard history for the launcher's `>clip` command.
+    pub clipboard_history: norbanner_shell::clipboard::ClipboardHistory,
+    /// Active camera/microphone privacy indicators.
+    pub privacy: norbanner_shell::privacy::PrivacyState,
     /// The charger was just plugged in (`true`) or out, and when: the
     /// battery's short animation and notice. Only real changes set it.
     pub plug: Option<(bool, Instant)>,
@@ -220,6 +233,8 @@ pub struct SystemState {
     pub desktops: Desktops,
     /// App ids of the windows on each desktop, in `desktops.list` order.
     pub desktop_apps: Vec<Vec<DesktopApp>>,
+    /// Open application windows with their titles, for launcher window search.
+    pub windows: Vec<ActiveWindow>,
     /// The Windows key is held: the bar's apps show their numbers.
     pub app_numbers: bool,
     pub active: Option<ActiveWindow>,
@@ -233,6 +248,8 @@ pub struct SystemState {
     pub inputs: Vec<norbanner_shell::audio_devices::Device>,
     /// The microphone's level while the mixer's test runs.
     pub mic_level: Option<f32>,
+    /// The default microphone's `(volume, muted)` in `0.0..=1.0`, for the mixer.
+    pub mic_volume: Option<(f32, bool)>,
     /// The liquid the drip music widgets leave on the desktop.
     pub drip: crate::modules::drip::Liquid,
     /// Every kept note, also those no widget shows.
@@ -277,6 +294,8 @@ pub struct SystemState {
     /// Claude Code's tokens, for the desktop's Claude widget.
     pub claude: Option<norbanner_shell::claude_usage::Usage>,
     pub apps: Arc<Vec<App>>,
+    /// Recently opened files from Windows' Recent folder, for the launcher.
+    pub recent_files: Vec<norbanner_shell::recent_files::RecentFile>,
     pub icons: Icons,
     /// Brightness per HMONITOR, 0–1, for screens that support DDC/CI.
     pub brightness: HashMap<isize, f32>,
@@ -294,6 +313,75 @@ pub struct SystemState {
     pub notice: Option<crate::modules::notice::Notice>,
     /// How that update is going.
     pub update_status: crate::modules::update::UpdateStatus,
+}
+
+impl Default for SystemState {
+    fn default() -> Self {
+        Self {
+            clock: Clock::default(),
+            volume: None,
+            network: None,
+            bluetooth: None,
+            battery: None,
+            power_plan: None,
+            caffeine: false,
+            night_light: None,
+            dnd: false,
+            airplane_mode: false,
+            active_space: None,
+            clipboard_history: norbanner_shell::clipboard::ClipboardHistory::new(25),
+            privacy: norbanner_shell::privacy::PrivacyState::default(),
+            plug: None,
+            timer: None,
+            timer_done: None,
+            weather: WeatherView::default(),
+            caps_lock: false,
+            num_lock: false,
+            keyboard: KeyboardView::default(),
+            desktops: Desktops::default(),
+            desktop_apps: Vec::new(),
+            windows: Vec::new(),
+            app_numbers: false,
+            active: None,
+            media: None,
+            tray: Vec::new(),
+            mixer: Vec::new(),
+            outputs: Vec::new(),
+            inputs: Vec::new(),
+            mic_level: None,
+            mic_volume: None,
+            drip: crate::modules::drip::Liquid::default(),
+            notes: crate::notes::Notes::default(),
+            shelf: crate::shelf::Shelf::default(),
+            overlay: None,
+            wifi: WifiView::default(),
+            bt_panel: BluetoothView::default(),
+            previews: HashMap::new(),
+            lyrics: None,
+            usage: Usage::default(),
+            user_name: String::new(),
+            avatar: None,
+            logo: None,
+            backdrop: None,
+            wallpaper: None,
+            wallpaper_before: None,
+            subject: None,
+            ambient: None,
+            cover_color: None,
+            spectrum: norbanner_shell::spectrum::Frame::default(),
+            claude: None,
+            apps: Arc::default(),
+            recent_files: Vec::new(),
+            icons: Icons::default(),
+            brightness: HashMap::new(),
+            started: None,
+            update: None,
+            engine: false,
+            live: false,
+            notice: None,
+            update_status: crate::modules::update::UpdateStatus::default(),
+        }
+    }
 }
 
 #[derive(Default)]

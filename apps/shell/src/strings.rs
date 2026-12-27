@@ -9,7 +9,9 @@ use norbanner_config::Language;
 pub struct Strings {
     pub launcher_placeholder: &'static str,
     pub no_results: &'static str,
+    #[expect(dead_code, reason = "kept for localization table compatibility")]
     pub everything: &'static str,
+    #[expect(dead_code, reason = "kept for localization table compatibility")]
     pub view_list: &'static str,
     pub apps_count: &'static str,
     pub cat_social: &'static str,
@@ -1622,6 +1624,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "power_plan_title",
+        [
+            "Power plan",
+            "Plan de energía",
+            "Mode d’alimentation",
+            "Plano de energia",
+        ],
+    ),
+    ("power_plan_saver", ["Saver", "Ahorro", "Éco", "Economia"]),
+    (
+        "power_plan_balanced",
+        ["Balanced", "Equilibrado", "Équilibré", "Equilibrado"],
+    ),
+    (
+        "power_plan_high",
+        ["Performance", "Alto", "Performances", "Desempenho"],
+    ),
+    (
         "weather_clear",
         ["Clear sky", "Despejado", "Ciel dégagé", "Céu limpo"],
     ),
@@ -1720,6 +1740,14 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "mixer_one_app",
         ["app", "aplicación", "application", "aplicativo"],
+    ),
+    (
+        "master_volume",
+        ["Master", "Principal", "Principal", "Principal"],
+    ),
+    (
+        "mic_gain",
+        ["Microphone", "Micrófono", "Micro", "Microfone"],
     ),
     (
         "sound_settings",
@@ -2320,4 +2348,214 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Procurar de novo",
         ],
     ),
+    (
+        "more_windows_options",
+        [
+            "More Windows options",
+            "Más opciones de Windows",
+            "Plus d'options Windows",
+            "Mais opções do Windows",
+        ],
+    ),
+    ("jl_pinned", ["Pinned", "Fijados", "Épinglés", "Fixados"]),
+    ("jl_recent", ["Recent", "Recientes", "Récents", "Recentes"]),
+    ("jl_tasks", ["Tasks", "Tareas", "Tâches", "Tarefas"]),
+    (
+        "launcher_recent",
+        ["Recent", "Recientes", "Récentes", "Recentes"],
+    ),
+    (
+        "launcher_categories",
+        ["Categories", "Categorías", "Catégories", "Categorias"],
+    ),
+    (
+        "launcher_recent_files",
+        [
+            "Recent files",
+            "Archivos recientes",
+            "Fichiers récents",
+            "Arquivos recentes",
+        ],
+    ),
+    (
+        "launcher_no_pinned",
+        [
+            "No pinned apps",
+            "Sin apps fijadas",
+            "Aucune appli épinglée",
+            "Nenhum app fixado",
+        ],
+    ),
+    (
+        "launcher_explorer",
+        [
+            "File Explorer",
+            "Explorador de archivos",
+            "Explorateur de fichiers",
+            "Explorador de Arquivos",
+        ],
+    ),
+    ("qt_caffeine", ["Caffeine", "Cafeína", "Caféine", "Cafeína"]),
+    (
+        "qt_night_light",
+        [
+            "Night Light",
+            "Luz nocturna",
+            "Éclairage nocturne",
+            "Luz noturna",
+        ],
+    ),
+    (
+        "qt_dnd",
+        [
+            "Do Not Disturb",
+            "No molestar",
+            "Ne pas déranger",
+            "Não perturbe",
+        ],
+    ),
+    ("qt_dnd_short", ["DND", "No mol.", "NPD", "Não pert."]),
+    ("qt_airplane", ["Airplane", "Avión", "Avion", "Avião"]),
+    ("space_focus", ["Focus", "Enfoque", "Focus", "Foco"]),
+    ("space_gaming", ["Gaming", "Juegos", "Jeu", "Jogos"]),
+    ("space_study", ["Study", "Estudio", "Étude", "Estudo"]),
+    ("space_chill", ["Chill", "Relax", "Détente", "Relax"]),
+    ("space_normal", ["Normal", "Normal", "Normal", "Normal"]),
+    (
+        "space_active_title",
+        ["Space: {}", "Espacio: {}", "Espace : {}", "Espaço: {}"],
+    ),
+    (
+        "space_focus_desc",
+        [
+            "DND on · Caffeine on · Tonal Spot",
+            "No molestar · Cafeína · Tonal Spot",
+            "NPD · Caféine · Tonal Spot",
+            "Não perturbe · Cafeína · Tonal Spot",
+        ],
+    ),
+    (
+        "space_gaming_desc",
+        [
+            "DND on · High Performance · Vibrant",
+            "No molestar · Alto rendimiento · Vibrant",
+            "NPD · Hautes performances · Vibrant",
+            "Não perturbe · Alto desempenho · Vibrant",
+        ],
+    ),
+    (
+        "space_study_desc",
+        [
+            "DND on · Night Light · Caffeine",
+            "No molestar · Luz nocturna · Cafeína",
+            "NPD · Éclairage nocturne · Caféine",
+            "Não perturbe · Luz noturna · Cafeína",
+        ],
+    ),
+    (
+        "space_chill_desc",
+        [
+            "Night Light · Balanced · Expressive",
+            "Luz nocturna · Equilibrado · Expressive",
+            "Éclairage nocturne · Équilibré · Expressive",
+            "Luz noturna · Equilibrado · Expressive",
+        ],
+    ),
+    (
+        "space_normal_desc",
+        [
+            "Toggles reset · Balanced power",
+            "Ajustes restaurados · Plan equilibrado",
+            "Réglages réinitialisés · Équilibré",
+            "Ajustes restaurados · Equilibrado",
+        ],
+    ),
+    (
+        "cmd_caffeine_desc",
+        [
+            "Keep screen and PC awake",
+            "Mantiene la pantalla y el PC despiertos",
+            "Empêche la mise en veille de l'écran",
+            "Mantém a tela e o PC acordados",
+        ],
+    ),
+    (
+        "cmd_night_light_desc",
+        [
+            "Toggle warm display colours",
+            "Activa o desactiva la luz nocturna",
+            "Active ou désactive l'éclairage nocturne",
+            "Alterna a luz noturna da tela",
+        ],
+    ),
+    (
+        "cmd_dnd_desc",
+        [
+            "Silence Windows notifications",
+            "Silencia las notificaciones de Windows",
+            "Coupe les notifications Windows",
+            "Silencia as notificações do Windows",
+        ],
+    ),
+    (
+        "cmd_airplane_desc",
+        [
+            "Open Airplane Mode settings",
+            "Abre los ajustes de modo avión",
+            "Ouvre les paramètres du mode avion",
+            "Abre as configurações do modo avião",
+        ],
+    ),
+    (
+        "cmd_clip",
+        [
+            "Clipboard history",
+            "Historial del portapapeles",
+            "Historique du presse-papiers",
+            "Histórico da área de transferência",
+        ],
+    ),
+    (
+        "cmd_clip_desc",
+        [
+            "Search and copy recent clips",
+            "Busca y copia textos recientes",
+            "Rechercher et copier les extraits récents",
+            "Pesquise e copie trechos recentes",
+        ],
+    ),
+    (
+        "clip_copy",
+        [
+            "Press Enter to copy",
+            "Pulsa Intro para copiar",
+            "Entrée pour copier",
+            "Pressione Enter para copiar",
+        ],
+    ),
+    ("clip_color", ["Color", "Color", "Couleur", "Cor"]),
+    (
+        "clip_copied",
+        [
+            "Copied to clipboard",
+            "Copiado al portapapeles",
+            "Copié dans le presse-papiers",
+            "Copiado para a área de transferência",
+        ],
+    ),
+    (
+        "launcher_window",
+        ["Window", "Ventana", "Fenêtre", "Janela"],
+    ),
+    (
+        "launcher_recent_file",
+        [
+            "Recent file",
+            "Archivo reciente",
+            "Fichier récent",
+            "Arquivo recente",
+        ],
+    ),
+    ("privacy_cam", ["Cam", "Cám", "Cam", "Câm"]),
+    ("privacy_mic", ["Mic", "Mic", "Mic", "Mic"]),
 ];

@@ -27,6 +27,8 @@ pub enum Slider {
     MediaSeek,
     /// An app's volume in the mixer (its `MixerEntry::id`).
     App(u64),
+    /// The default microphone's gain in the mixer.
+    MicVolume,
 }
 
 #[derive(Clone, Debug, PartialEq)]

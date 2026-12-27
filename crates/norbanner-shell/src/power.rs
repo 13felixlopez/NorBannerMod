@@ -13,20 +13,82 @@ use std::{
     mem::size_of,
     sync::atomic::{AtomicU8, Ordering},
 };
-use windows::Win32::System::{
-    ProcessStatus::EmptyWorkingSet,
-    SystemServices::GUID_POWER_SAVING_STATUS,
-    Threading::{
-        GetCurrentProcess, GetCurrentThread, IDLE_PRIORITY_CLASS, MEMORY_PRIORITY_INFORMATION,
-        MEMORY_PRIORITY_LOW, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-        ProcessMemoryPriority, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
-        SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
-        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
-        ThreadPowerThrottling,
+use windows::Win32::{
+    Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree},
+    System::{
+        Power::{PowerGetActiveScheme, PowerSetActiveScheme},
+        ProcessStatus::EmptyWorkingSet,
+        SystemServices::{
+            GUID_MAX_POWER_SAVINGS, GUID_MIN_POWER_SAVINGS, GUID_POWER_SAVING_STATUS,
+            GUID_TYPICAL_POWER_SAVINGS,
+        },
+        Threading::{
+            GetCurrentProcess, GetCurrentThread, IDLE_PRIORITY_CLASS, MEMORY_PRIORITY_INFORMATION,
+            MEMORY_PRIORITY_LOW, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+            ProcessMemoryPriority, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+            SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+            THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+            ThreadPowerThrottling,
+        },
     },
 };
 use windows::core::GUID;
+
+/// Standard Windows power plans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerPlan {
+    PowerSaver,
+    Balanced,
+    HighPerformance,
+}
+
+impl PowerPlan {
+    fn guid(self) -> GUID {
+        match self {
+            Self::PowerSaver => GUID_MAX_POWER_SAVINGS,
+            Self::Balanced => GUID_TYPICAL_POWER_SAVINGS,
+            Self::HighPerformance => GUID_MIN_POWER_SAVINGS,
+        }
+    }
+
+    fn from_guid(guid: GUID) -> Option<Self> {
+        if guid == GUID_MAX_POWER_SAVINGS {
+            Some(Self::PowerSaver)
+        } else if guid == GUID_TYPICAL_POWER_SAVINGS {
+            Some(Self::Balanced)
+        } else if guid == GUID_MIN_POWER_SAVINGS {
+            Some(Self::HighPerformance)
+        } else {
+            None
+        }
+    }
+}
+
+/// Returns the currently active standard Windows power plan, if it matches one
+/// of the built-in schemes.
+#[must_use]
+pub fn active_plan() -> Option<PowerPlan> {
+    let mut scheme: *mut GUID = std::ptr::null_mut();
+    // SAFETY: Windows allocates the returned `GUID` with `LocalAlloc` on
+    // success; we read it once and release it immediately with `LocalFree`.
+    unsafe {
+        if PowerGetActiveScheme(None, &mut scheme) != ERROR_SUCCESS || scheme.is_null() {
+            return None;
+        }
+        let guid = *scheme;
+        let _ = LocalFree(Some(HLOCAL(scheme.cast())));
+        PowerPlan::from_guid(guid)
+    }
+}
+
+/// Switches Windows to `plan`. Returns whether Windows accepted the change.
+#[must_use]
+pub fn set_active_plan(plan: PowerPlan) -> bool {
+    let guid = plan.guid();
+    // SAFETY: `guid` lives for the duration of the synchronous call.
+    unsafe { PowerSetActiveScheme(None, Some(&guid)) == ERROR_SUCCESS }
+}
 
 /// The newer notification distinguishes standard and high-savings modes.
 const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
@@ -500,5 +562,17 @@ mod tests {
         assert_eq!(unsafe { saver_notification(data) }, None);
         // SAFETY: Null is explicitly accepted as an absent notification.
         assert_eq!(unsafe { saver_notification(LPARAM(0)) }, None);
+    }
+
+    #[test]
+    fn power_plan_guid_round_trips() {
+        for plan in [
+            PowerPlan::PowerSaver,
+            PowerPlan::Balanced,
+            PowerPlan::HighPerformance,
+        ] {
+            assert_eq!(PowerPlan::from_guid(plan.guid()), Some(plan));
+        }
+        assert_eq!(PowerPlan::from_guid(GUID::zeroed()), None);
     }
 }

@@ -5,6 +5,17 @@ use norbanner_shell::session;
 
 use crate::media::Control;
 
+/// Smart Space presets that coordinate Do Not Disturb, Caffeine, Night
+/// Light, power plan, and colour scheme variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceMode {
+    Focus,
+    Gaming,
+    Study,
+    Chill,
+    Normal,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     ToggleLauncher,
@@ -45,6 +56,7 @@ pub enum Action {
     /// Windows' clipboard history, for the window that was in front.
     ClipboardHistory,
     /// Windows' emoji panel, for the window that was in front.
+    #[expect(dead_code, reason = "retained for emoji panel action handling")]
     EmojiPanel,
     /// Opens a web search for this text.
     WebSearch(String),
@@ -87,6 +99,8 @@ pub enum Action {
     SetAudioDevice(String),
     /// Starts or stops listening to the microphone in the mixer.
     ToggleMicTest,
+    /// Mutes or unmutes the default microphone.
+    ToggleMicMute,
     /// Opens Windows' spatial sound setting for the speakers.
     OpenSpatialSound,
     /// Opens or closes the Wi-Fi panel beside the bar's network icon.
@@ -116,6 +130,8 @@ pub enum Action {
     ToggleBluetooth,
     /// Opens or closes the battery panel beside the bar's battery icon.
     ToggleBattery,
+    /// Switches Windows' active power plan.
+    SetPowerPlan(norbanner_shell::power::PowerPlan),
     /// Opens or closes the keyboard languages beside the bar's indicator.
     ToggleKeyboard,
     /// Types with the installed layout that has this handle.
@@ -192,6 +208,18 @@ pub enum Action {
     ToggleNeon,
     /// Turns the liquid glass theme on or off.
     ToggleLiquidGlass,
+    /// Toggles Caffeine (display/system idle sleep inhibit).
+    ToggleCaffeine,
+    /// Toggles Windows Night Light.
+    ToggleNightLight,
+    /// Toggles Windows Do Not Disturb (global toast suppression).
+    ToggleDnd,
+    /// Opens Windows Airplane Mode settings and refreshes radio state.
+    ToggleAirplane,
+    /// Activates a Smart Space preset (or returns to `SpaceMode::Normal`).
+    SetSpace(SpaceMode),
+    /// Copies an entry from clipboard history back to the Windows clipboard.
+    CopyClipboardEntry(String),
 }
 
 /// What can be done to the desktop's widgets.

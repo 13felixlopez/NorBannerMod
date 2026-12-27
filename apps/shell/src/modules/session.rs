@@ -13,7 +13,7 @@ use norbanner_shell::{session::Action as SessionAction, status::Network};
 use norbanner_theme::Color;
 
 use crate::{
-    actions::Action,
+    actions::{Action, SpaceMode},
     icons,
     media::Control,
     modules::{
@@ -64,11 +64,13 @@ const WIDE: f32 = 348.0;
 const HEAD: f32 = 34.0;
 const CARDS: f32 = 138.0;
 const SLIDERS: f32 = 152.0;
+const QUICK: f32 = 54.0;
+const SPACES: f32 = 38.0;
 const TIMER: f32 = 100.0;
 const ENDS: f32 = 64.0;
 const ROUND: f32 = 24.0;
 const WIDTH: f32 = WIDE + PAD * 2.0;
-const HEIGHT: f32 = PAD * 2.0 + HEAD + CARDS + SLIDERS + TIMER + ENDS + GAP * 4.0;
+const HEIGHT: f32 = PAD * 2.0 + HEAD + CARDS + SLIDERS + QUICK + SPACES + TIMER + ENDS + GAP * 6.0;
 
 /// The panel's size in a hole `room` high.
 pub fn size(ui: &Ctx, room: f32) -> (f32, f32) {
@@ -138,8 +140,121 @@ pub fn draw(ui: &mut Ui, rect: Rect, session: &SessionState, monitor: isize) {
     let r = row(SLIDERS);
     levels(ui, left(r), u, monitor);
     tiles(ui, right(r), u);
+    quick_toggles(ui, row(QUICK), u);
+    spaces(ui, row(SPACES), u);
     timer(ui, row(TIMER), u);
     ends(ui, row(ENDS), u, session);
+}
+
+/// Quick Toggles: Caffeine, Night Light, Do Not Disturb, Airplane Mode.
+fn quick_toggles(ui: &mut Ui, r: Rect, u: f32) {
+    let pal = *ui.pal;
+    let gap = 8.0 * u;
+    let w = (r.w - gap * 3.0) / 4.0;
+    let radius = 16.0 * u;
+    let entries = [
+        (
+            icons::LIGHT_MODE,
+            word("qt_caffeine"),
+            ui.state.caffeine,
+            Action::ToggleCaffeine,
+        ),
+        (
+            icons::BRIGHTNESS_LOW,
+            word("qt_night_light"),
+            ui.state.night_light.unwrap_or(false),
+            Action::ToggleNightLight,
+        ),
+        (
+            icons::DARK_MODE,
+            word("qt_dnd_short"),
+            ui.state.dnd,
+            Action::ToggleDnd,
+        ),
+        (
+            icons::WIFI_OFF,
+            word("qt_airplane"),
+            ui.state.airplane_mode,
+            Action::ToggleAirplane,
+        ),
+    ];
+    for (k, (glyph, label, on, action)) in entries.into_iter().enumerate() {
+        let at = Rect::new(r.x + k as f32 * (w + gap), r.y, w, r.h);
+        card(ui, at, u, radius, on.then_some(pal.primary));
+        let ink = if on { pal.on_primary } else { pal.on_surface };
+        ui.button(at, radius, ink, action);
+        ui.p.icon(
+            glyph,
+            at.center().0,
+            at.y + r.h * 0.36,
+            19.0 * u,
+            if on { 1.0 } else { 0.0 },
+            ink,
+        );
+        ui.p.text(
+            label,
+            Rect::new(
+                at.x + 2.0 * u,
+                at.bottom() - r.h * 0.38,
+                w - 4.0 * u,
+                14.0 * u,
+            ),
+            TextStyle::new(10.0 * u).weight(600.0).center(),
+            ink,
+        );
+    }
+}
+
+/// Smart Spaces: Focus, Gaming, Study, Chill. Clicking the active Space
+/// returns to `SpaceMode::Normal`.
+fn spaces(ui: &mut Ui, r: Rect, u: f32) {
+    let pal = *ui.pal;
+    let gap = 7.0 * u;
+    let w = (r.w - gap * 3.0) / 4.0;
+    let radius = r.h / 2.0;
+    let presets = [
+        (SpaceMode::Focus, icons::WORK, word("space_focus")),
+        (
+            SpaceMode::Gaming,
+            icons::SPORTS_ESPORTS,
+            word("space_gaming"),
+        ),
+        (SpaceMode::Study, icons::EDIT, word("space_study")),
+        (SpaceMode::Chill, icons::MOOD, word("space_chill")),
+    ];
+    let style = TextStyle::new(11.0 * u).weight(650.0);
+    let icon_size = 14.0 * u;
+    let inner_gap = 4.0 * u;
+    for (k, (mode, glyph, label)) in presets.into_iter().enumerate() {
+        let pill = Rect::new(r.x + k as f32 * (w + gap), r.y, w, r.h);
+        let active = ui.state.active_space == Some(mode);
+        let next = if active { SpaceMode::Normal } else { mode };
+        card(ui, pill, u, radius, active.then_some(pal.primary));
+        let ink = if active {
+            pal.on_primary
+        } else {
+            pal.on_surface
+        };
+        ui.button(pill, radius, ink, Action::SetSpace(next));
+        let (tw, _) = ui.p.measure(label, style);
+        let total = (icon_size + inner_gap + tw).min(pill.w - 8.0 * u);
+        let start = pill.center().0 - total / 2.0;
+        ui.p.icon(
+            glyph,
+            start + icon_size / 2.0,
+            pill.center().1,
+            icon_size,
+            if active { 1.0 } else { 0.0 },
+            ink,
+        );
+        let tx = start + icon_size + inner_gap;
+        ui.p.text(
+            label,
+            Rect::new(tx, pill.y, (pill.right() - tx - 4.0 * u).max(0.0), pill.h),
+            style,
+            ink,
+        );
+    }
 }
 
 /// Who is signed in, and signing out at its end.

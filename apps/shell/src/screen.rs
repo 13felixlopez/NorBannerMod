@@ -277,12 +277,17 @@ pub struct Screen {
     pub launcher: Drawer,
     pub session: Drawer,
     pub osd: Drawer,
-    /// The volume mixer, out of the OSD's side.
+    /// The volume mixer, out of the OSD's side or beside the bar's audio icon.
     pub mixer: Drawer,
+    /// Whether the mixer was opened from the bar (anchored beside `bar_state.audio`)
+    /// rather than from the OSD volume slider.
+    pub mixer_from_bar: bool,
     /// The small lyrics island at the top.
     pub lyrics: Drawer,
     /// The background apps bubble beside the tray button.
     pub tray: Drawer,
+    /// Kept open while a fallback right-click menu on a tray icon is active.
+    pub tray_menu_open: bool,
     /// The bubble about a newer version, at the bar's lower end.
     pub update: Drawer,
     /// The Wi-Fi panel beside the bar's network icon.
@@ -473,6 +478,7 @@ impl Screen {
             session: Drawer::default(),
             osd: Drawer::default(),
             mixer: Drawer::default(),
+            mixer_from_bar: false,
             wifi: Drawer::default(),
             bluetooth: Drawer::default(),
             battery: Drawer::default(),
@@ -480,6 +486,7 @@ impl Screen {
             keyboard_until: None,
             lyrics: Drawer::default(),
             tray: Drawer::default(),
+            tray_menu_open: false,
             update: Drawer::default(),
             windows: Drawer::default(),
             folder: Drawer::default(),
@@ -770,7 +777,7 @@ impl Screen {
         let (lw, lh) = launcher::size(ctx, launcher_state);
         let (sw, sh) = session::size(ctx, inner.h);
         let (ow, oh) = osd::size(ctx, self.monitor);
-        let (yw, yh) = lyrics::size(ctx);
+        let (yw, yh) = lyrics::size(ctx, now);
         let center_x = inner.x + inner.w / 2.0;
         let center_y = inner.y + inner.h / 2.0;
         let session_p = self.session.progress(now);
@@ -843,16 +850,39 @@ impl Screen {
             (osd_inner.w - osd_shown).max(0.0),
             osd_inner.h,
         );
-        let mixer_place = place(
-            mixer_inner,
-            side_edge,
-            osd_y,
-            mw,
-            mh,
-            self.mixer.progress(now),
-            radius,
-            k,
-        );
+        let mixer_place = if self.mixer_from_bar {
+            let along = hug_along(
+                self.bar_state
+                    .audio
+                    .or(self.bar_state.power)
+                    .map_or(center_along, along_of),
+                across(mh, mw),
+            );
+            melt_into_frame(
+                place(
+                    inner,
+                    bar_edge,
+                    along,
+                    mw,
+                    mh,
+                    self.mixer.progress(now),
+                    radius,
+                    k,
+                ),
+                inner,
+            )
+        } else {
+            place(
+                mixer_inner,
+                side_edge,
+                osd_y,
+                mw,
+                mh,
+                self.mixer.progress(now),
+                radius,
+                k,
+            )
+        };
         self.placements = Placements {
             dashboard: {
                 let edge = Edge::from(config.dashboard.side);
