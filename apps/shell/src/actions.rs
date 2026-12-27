@@ -76,6 +76,9 @@ pub enum Action {
         windows: Vec<isize>,
     },
     StepDesktop(i32),
+    /// Scrolls the bar's current workspace app strip (the wheel gives the
+    /// direction).
+    ScrollBarApps(i32),
     Media(Control),
     /// Shows or hides the lyrics island.
     ToggleLyrics,

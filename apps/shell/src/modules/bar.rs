@@ -56,6 +56,9 @@ pub struct BarState {
     pub add_folder: Option<Rect>,
     /// The folder whose bubble is open (or closing).
     pub folder_open: Option<usize>,
+    /// Scroll offset into the current workspace's app strip when more apps are
+    /// open/pinned than fit in the bar.
+    pub app_scroll: usize,
 }
 
 impl Default for BarState {
@@ -75,6 +78,7 @@ impl Default for BarState {
             folder_tiles: Vec::new(),
             add_folder: None,
             folder_open: None,
+            app_scroll: 0,
         }
     }
 }
@@ -120,8 +124,8 @@ fn entry(id: &str) -> Option<Entry> {
 }
 
 /// What the bar leaves out when the screen is too short for everything.
-/// The open apps go last: first the weekday and the tray button, then fewer
-/// app tiles. Weather stays visible because it is a configured bar item.
+/// The open apps go last: first the weekday, then fewer app tiles.
+/// Weather and the tray button stay visible.
 #[derive(Clone, Copy, Debug)]
 struct Fit {
     max_tiles: usize,
@@ -141,11 +145,6 @@ impl Fit {
             full,
             Self {
                 no_weekday: true,
-                ..full
-            },
-            Self {
-                no_weekday: true,
-                no_tray: true,
                 ..full
             },
         ];
@@ -706,9 +705,34 @@ fn apps_shown(ui: &Ui, index: usize, fit: Fit) -> usize {
         .map_or(0, |apps| apps.len().min(fit.max_tiles))
 }
 
+/// Length of each scroll chevron chip along the bar when the current
+/// workspace's app strip overflows the visible tile limit.
+const SCROLL_CHIP: f32 = 14.0;
+const SCROLL_GAP: f32 = 2.0;
+
+/// Clamps the bar apps scroll offset so the visible window stays within
+/// `[0, total.saturating_sub(shown)]`.
+fn clamp_app_scroll(scroll: usize, total: usize, shown: usize) -> usize {
+    scroll.min(total.saturating_sub(shown))
+}
+
+fn workspace_scrollable(ui: &Ui, index: usize, fit: Fit) -> bool {
+    if index != ui.state.desktops.current {
+        return false;
+    }
+    let shown = apps_shown(ui, index, fit);
+    let total = ui.state.desktop_apps.get(index).map_or(0, Vec::len);
+    shown > 0 && total > shown
+}
+
 fn item_height(ui: &Ui, index: usize, fit: Fit) -> f32 {
     let apps = apps_shown(ui, index, fit) as f32;
-    (apps * (app_cell(ui.t) + 2.0) - 2.0).max(0.0)
+    let base = (apps * (app_cell(ui.t) + 2.0) - 2.0).max(0.0);
+    if workspace_scrollable(ui, index, fit) {
+        base + (SCROLL_CHIP + SCROLL_GAP) * 2.0
+    } else {
+        base
+    }
 }
 
 fn workspaces_height(ui: &Ui, fit: Fit) -> f32 {
@@ -749,10 +773,16 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
     if !panes(ui) {
         ui.p.rect(rect, group_radius(&t, rect), ui.layer);
     }
-    if ui.config.bar.scroll_actions.workspaces {
+    let current = ui.state.desktops.current;
+    let current_total = ui.state.desktop_apps.get(current).map_or(0, Vec::len);
+    let current_shown = apps_shown(ui, current, fit);
+    let current_scrollable = current_shown > 0 && current_total > current_shown;
+    state.app_scroll = clamp_app_scroll(state.app_scroll, current_total, current_shown);
+    if current_scrollable {
+        ui.scroll(rect, Action::ScrollBarApps(0));
+    } else if ui.config.bar.scroll_actions.workspaces {
         ui.scroll(rect, Action::StepDesktop(0));
     }
-    let current = ui.state.desktops.current;
     let front = ui.state.active.as_ref().map(|w| w.hwnd);
     let side = app_cell(&t);
     let (cx, cy) = rect.center();
@@ -760,6 +790,7 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
 
     // Lay out each workspace's apps, a divider between workspaces.
     let mut tiles: Vec<(usize, Rect, crate::state::DesktopApp)> = Vec::new();
+    let mut scroll_chips: Vec<(Rect, bool, i32)> = Vec::new();
     let mut pos = start + t.padding.small;
     let mut first = true;
     for i in visible_desktops(ui) {
@@ -782,7 +813,20 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
         }
         first = false;
         let apps = ui.state.desktop_apps.get(i).cloned().unwrap_or_default();
-        for app in apps.into_iter().take(shown) {
+        let total = apps.len();
+        let scrollable = i == current && total > shown;
+        let offset = if scrollable { state.app_scroll } else { 0 };
+        if scrollable {
+            if offset > 0 {
+                let chip = match along {
+                    Along::Vertical => Rect::new(cx - side / 2.0, pos, side, SCROLL_CHIP),
+                    Along::Horizontal => Rect::new(pos, cy - side / 2.0, SCROLL_CHIP, side),
+                };
+                scroll_chips.push((chip, true, -1));
+            }
+            pos += SCROLL_CHIP + SCROLL_GAP;
+        }
+        for app in apps.into_iter().skip(offset).take(shown) {
             let tile = match along {
                 Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
                 Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
@@ -791,6 +835,17 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             pos += side + 2.0;
         }
         pos -= 2.0;
+        if scrollable {
+            pos += SCROLL_GAP;
+            if offset + shown < total {
+                let chip = match along {
+                    Along::Vertical => Rect::new(cx - side / 2.0, pos, side, SCROLL_CHIP),
+                    Along::Horizontal => Rect::new(pos, cy - side / 2.0, SCROLL_CHIP, side),
+                };
+                scroll_chips.push((chip, false, 1));
+            }
+            pos += SCROLL_CHIP;
+        }
     }
     // The app folders and the +, after a divider.
     let mut folder_tiles: Vec<(usize, Rect)> = Vec::new();
@@ -917,6 +972,32 @@ fn workspaces(ui: &mut Ui, rect: Rect, state: &mut BarState, fit: Fit, along: Al
             if ui.state.app_numbers && number <= 9 {
                 let ink = (pal.inverse_surface, pal.inverse_on_surface);
                 corner_badge(ui.p, tile, Corner::Top, &number.to_string(), ink);
+            }
+        }
+    }
+    for (chip, is_start, delta) in scroll_chips {
+        let radius = chip.w.min(chip.h) / 2.0;
+        ui.p.rect(chip, radius, pal.on_surface.with_alpha(0.06));
+        let hovered = ui.button(chip, radius, pal.on_surface, Action::ScrollBarApps(delta));
+        let (ccx, ccy) = chip.center();
+        let colour = pal
+            .on_surface_variant
+            .with_alpha(if hovered { 0.95 } else { 0.72 });
+        let icon_sz = 12.0;
+        match (along, is_start) {
+            (Along::Vertical, true) => {
+                ui.p.icon(icons::EXPAND_LESS, ccx, ccy, icon_sz, 0.0, colour);
+            }
+            (Along::Vertical, false) => {
+                ui.p.rotated(180.0, ccx, ccy, |p| {
+                    p.icon(icons::EXPAND_LESS, ccx, ccy, icon_sz, 0.0, colour);
+                });
+            }
+            (Along::Horizontal, true) => {
+                ui.p.icon(icons::CHEVRON_LEFT, ccx, ccy, icon_sz, 0.0, colour);
+            }
+            (Along::Horizontal, false) => {
+                ui.p.icon(icons::CHEVRON_RIGHT, ccx, ccy, icon_sz, 0.0, colour);
             }
         }
     }
@@ -1688,7 +1769,8 @@ mod tests {
     #[test]
     fn fit_levels_keep_weather_and_reduce_optional_content() {
         let levels = Fit::levels(3);
-        assert_eq!(levels.len(), 6);
+        assert_eq!(levels.len(), 5);
+        assert!(levels.iter().all(|fit| !fit.no_tray));
         assert_eq!(
             (levels[0].max_tiles, levels[0].no_weekday, levels[0].no_tray),
             (3, false, false)
@@ -1698,16 +1780,21 @@ mod tests {
             (3, true, false)
         );
         assert_eq!(
-            (levels[2].max_tiles, levels[2].no_weekday, levels[2].no_tray),
-            (3, true, true)
-        );
-        assert_eq!(
             levels
                 .iter()
-                .skip(3)
+                .skip(2)
                 .map(|fit| fit.max_tiles)
                 .collect::<Vec<_>>(),
             vec![2, 1, 0]
         );
+    }
+
+    #[test]
+    fn app_scroll_offset_clamps_to_overflow_range() {
+        assert_eq!(clamp_app_scroll(0, 12, 8), 0);
+        assert_eq!(clamp_app_scroll(3, 12, 8), 3);
+        assert_eq!(clamp_app_scroll(9, 12, 8), 4);
+        assert_eq!(clamp_app_scroll(5, 6, 8), 0);
+        assert_eq!(clamp_app_scroll(2, 0, 0), 0);
     }
 }

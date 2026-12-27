@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.11]
+
+### English
+
+- **Background tray arrow always visible**: the notification-area arrow (FortiClient, PowerToys, etc.) is no longer hidden on smaller/shorter screens when bar space gets tight.
+- **Scrollable taskbar apps**: when open or pinned apps exceed the visible bar height or limit, you can now scroll through all apps with the mouse wheel or clickable chevron buttons at the edges of the apps island.
+- **Improved Jump Lists for Visual Studio, Excel, Office, and VS Code**: reads each live window's real `AppUserModelID` (`SHGetPropertyStoreForWindow`), adds known Office/IDE AUMIDs, and parses structured `.customDestinations-ms` categories (Pinned, Recent, Tasks).
+- **Redesigned floating island playback controls**: Previous, Play/Pause, and Next now sit inside a clean rounded transport capsule with frameless ghost skip buttons and a centered accent Play/Pause button.
+- **Right-click on Bluetooth & status icons**: right-clicking Bluetooth (as well as Wi-Fi, Battery, and Keyboard) now opens its devices/settings popout directly just like left-click.
+
+### Español
+
+- **Flecha de tareas en 2do plano siempre visible**: la flecha del área de notificaciones (FortiClient, PowerToys, etc.) ya no se oculta automáticamente en pantallas más pequeñas.
+- **Barra de apps desplazable (scroll)**: cuando las apps abiertas o fijadas superan el espacio disponible de la pantalla o el límite visible, ahora puedes desplazarte con la rueda del mouse o con las flechas en los extremos de la lista para ver y abrir todas tus apps.
+- **Jump Lists mejoradas para Visual Studio, Excel, Office y VS Code**: ahora se lee el `AppUserModelID` real de cada ventana abierta (`SHGetPropertyStoreForWindow`), se incluyen los AUMID conocidos de Office/IDEs y se parsean las categorías estructuradas de `CustomDestinations` (Fijados, Recientes y Tareas).
+- **Controles del reproductor rediseñados en la isla flotante**: los botones de retroceder, reproducir/pausar y adelantar ahora van en una cápsula de transporte limpia con botones ligeros y botón Play/Pause protagonista al centro.
+- **Clic derecho en Bluetooth y accesos de estado**: dar clic derecho en Bluetooth (y en Wi-Fi, Batería o Idioma) ahora abre directamente su panel de dispositivos y opciones igual que el clic izquierdo.
+
 ## [0.2.10]
 
 ### English

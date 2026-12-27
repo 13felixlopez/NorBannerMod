@@ -13,18 +13,20 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{MAX_PATH, PROPERTYKEY},
+        Foundation::{HWND, MAX_PATH, PROPERTYKEY},
+        Storage::EnhancedStorage::PKEY_AppUserModel_ID,
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistStream,
-            IStream, STGM, STGM_READ, STGM_SHARE_DENY_NONE, STGM_SHARE_EXCLUSIVE,
+            IStream, STGM, STGM_READ, STGM_SHARE_DENY_NONE, STGM_SHARE_EXCLUSIVE, STREAM_SEEK_CUR,
             StructuredStorage::{IStorage, PropVariantToStringAlloc, StgOpenStorage},
         },
         UI::{
             Shell::{
-                IShellLinkW, PropertiesSystem::IPropertyStore, SHCreateMemStream,
-                SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SLGP_RAWPATH,
-                ShellExecuteW, ShellLink,
+                IShellLinkW,
+                PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
+                SHCreateMemStream, SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING,
+                SIGDN_FILESYSPATH, SLGP_RAWPATH, ShellExecuteW, ShellLink,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -58,6 +60,9 @@ const APP_ID_CRC64_POLY: u64 = 0x92C6_4265_D321_39A4;
 const SHELL_LINK_CLSID_BYTES: [u8; 16] = [
     0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 ];
+
+/// Category terminator footer in `.customDestinations-ms` files.
+const CUSTOM_DEST_FOOTER: u32 = 0xBABF_FBAB;
 
 /// `PKEY_Title`: `{F29F85E0-4FF9-1068-AB91-08002B27B3D9}`, pid 2.
 const PKEY_TITLE: PROPERTYKEY = PROPERTYKEY {
@@ -220,14 +225,48 @@ pub(crate) fn partition_dest_entries(
     (pinned, recent)
 }
 
+/// Reads the explicit `AppUserModelID` property (`PKEY_AppUserModel_ID`) from a
+/// live window via `SHGetPropertyStoreForWindow`.
+#[must_use]
+pub fn window_app_id(hwnd: isize) -> Option<String> {
+    if hwnd == 0 {
+        return None;
+    }
+    let _com = ComGuard::enter();
+    // SAFETY: `SHGetPropertyStoreForWindow` queries a live or invalid HWND
+    // safely; the returned COM property store and CoTaskMem string are freed.
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(HWND(hwnd as *mut _)).ok()?;
+        let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let raw = PropVariantToStringAlloc(&value).ok()?;
+        let text = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast::<c_void>()));
+        text.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+}
+
 /// Reads the Jump List (pinned items, recent items, and tasks) for `app_id`.
 #[must_use]
 pub fn for_app(app_id: &str) -> JumpList {
+    for_candidates(&[app_id])
+}
+
+/// Reads the Jump List by trying all candidate identifiers (window AUMID,
+/// `app_id`, executable path, pin id, Start Menu app id) in priority order.
+#[must_use]
+pub fn for_candidates(candidates: &[&str]) -> JumpList {
     let Some(recent_dir) = windows_recent_dir() else {
         return JumpList::default();
     };
-    let candidates = candidate_hashes(app_id);
-    if candidates.is_empty() {
+    let mut hashes = Vec::new();
+    for candidate in candidates {
+        for hash in candidate_hashes(candidate) {
+            if !hashes.contains(&hash) {
+                hashes.push(hash);
+            }
+        }
+    }
+    if hashes.is_empty() {
         return JumpList::default();
     }
 
@@ -237,7 +276,7 @@ pub fn for_app(app_id: &str) -> JumpList {
 
     let mut list = JumpList::default();
 
-    for &hash in &candidates {
+    for &hash in &hashes {
         let auto_path = auto_dir.join(format!("{hash:016x}.automaticDestinations-ms"));
         if auto_path.is_file() {
             let (pinned, recent) = read_automatic_destinations(&auto_path);
@@ -249,18 +288,42 @@ pub fn for_app(app_id: &str) -> JumpList {
         }
     }
 
-    for &hash in &candidates {
+    for &hash in &hashes {
         let custom_path = custom_dir.join(format!("{hash:016x}.customDestinations-ms"));
         if custom_path.is_file() {
-            let tasks = read_custom_destinations(&custom_path);
-            if !tasks.is_empty() {
-                list.tasks = tasks;
+            let custom = read_custom_destinations(&custom_path);
+            if !custom.is_empty() {
+                merge_unique_items(&mut list.pinned, custom.pinned, &[]);
+                merge_unique_items(&mut list.recent, custom.recent, &list.pinned);
+                merge_unique_items(&mut list.tasks, custom.tasks, &[]);
                 break;
             }
         }
     }
 
     list
+}
+
+impl JumpList {
+    fn is_empty(&self) -> bool {
+        self.pinned.is_empty() && self.recent.is_empty() && self.tasks.is_empty()
+    }
+}
+
+fn merge_unique_items(dest: &mut Vec<JumpItem>, incoming: Vec<JumpItem>, also_skip: &[JumpItem]) {
+    for item in incoming {
+        let duplicate = dest
+            .iter()
+            .chain(also_skip.iter())
+            .any(|existing| same_jump_item(existing, &item));
+        if !duplicate {
+            dest.push(item);
+        }
+    }
+}
+
+fn same_jump_item(a: &JumpItem, b: &JumpItem) -> bool {
+    a.target.eq_ignore_ascii_case(&b.target) && a.args.eq_ignore_ascii_case(&b.args)
 }
 
 /// Launches a [`JumpItem`] via `ShellExecuteW`. Returns whether Windows accepted it.
@@ -288,7 +351,7 @@ pub fn launch(item: &JumpItem) -> bool {
 }
 
 /// Computes candidate AppID hashes from `app_id`, including KNOWNFOLDERID GUID
-/// substitutions for executable paths.
+/// substitutions and well-known Windows AUMIDs for common executables.
 fn candidate_hashes(app_id: &str) -> Vec<u64> {
     let stripped = strip_apps_folder(app_id).trim();
     if stripped.is_empty() {
@@ -314,7 +377,37 @@ fn candidate_hashes(app_id: &str) -> Vec<u64> {
         push(&substituted);
     }
 
+    if let Some(exe_name) = normalized.rsplit('\\').next() {
+        for &aumid in known_exe_aumids(exe_name) {
+            push(aumid);
+        }
+    }
+
     hashes
+}
+
+/// Well-known Windows AUMIDs for popular executables whose Jump List files are
+/// keyed by AUMID rather than executable path (allowing Jump Lists to work even
+/// when the app is pinned and closed).
+fn known_exe_aumids(exe_name: &str) -> &'static [&'static str] {
+    match exe_name.to_ascii_lowercase().as_str() {
+        "excel.exe" => &["Microsoft.Office.EXCEL.EXE.15"],
+        "winword.exe" => &["Microsoft.Office.WINWORD.EXE.15"],
+        "powerpnt.exe" => &["Microsoft.Office.POWERPNT.EXE.15"],
+        "outlook.exe" => &[
+            "Microsoft.Office.OUTLOOK.EXE.15",
+            "Microsoft.Office.OUTLOOK.EXE.16",
+        ],
+        "msaccess.exe" => &["Microsoft.Office.MSACCESS.EXE.15"],
+        "onenote.exe" => &["Microsoft.Office.ONENOTE.EXE.15"],
+        "code.exe" => &["Microsoft.VisualStudioCode"],
+        "msedge.exe" => &["MSEdge"],
+        "chrome.exe" => &["Chrome"],
+        "explorer.exe" => &["Microsoft.Windows.Explorer"],
+        "windowsterminal.exe" => &["Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"],
+        "notepad.exe" => &["{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe"],
+        _ => &[],
+    }
 }
 
 fn strip_apps_folder(app_id: &str) -> &str {
@@ -496,11 +589,206 @@ fn read_storage_stream(storage: &IStorage, name: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Parses `.customDestinations-ms` and extracts serialized `IShellLinkW` task items.
-fn read_custom_destinations(path: &Path) -> Vec<JumpItem> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CustomCategoryKind {
+    Pinned,
+    Recent,
+    Tasks,
+}
+
+/// Classifies a custom category item into Pinned, Recent, or Tasks based on its
+/// category title and whether the item points to a file/project target.
+pub(crate) fn classify_custom_category(category_name: &str, item: &JumpItem) -> CustomCategoryKind {
+    let lower = category_name.to_ascii_lowercase();
+    if lower.contains("pin") || lower.contains("fijad") {
+        CustomCategoryKind::Pinned
+    } else if lower.contains("recent") || lower.contains("recient") || lower.contains("frequent") {
+        CustomCategoryKind::Recent
+    } else if lower.contains("task") || lower.contains("tarea") {
+        CustomCategoryKind::Tasks
+    } else if item_has_file_target(item) {
+        CustomCategoryKind::Recent
+    } else {
+        CustomCategoryKind::Tasks
+    }
+}
+
+/// Returns whether `item` represents a document/project/folder target rather
+/// than an executable command/task.
+fn item_has_file_target(item: &JumpItem) -> bool {
+    if item.target.is_empty() {
+        return false;
+    }
+    let target_lower = item.target.to_ascii_lowercase();
+    if target_lower.ends_with(".exe") && !item.args.is_empty() {
+        return false;
+    }
+    if target_lower.ends_with(".exe") {
+        return false;
+    }
+    true
+}
+
+/// Parses `.customDestinations-ms` into pinned, recent, and task items.
+/// Uses structured category parsing first, falling back to a signature scan if
+/// structured parsing yields nothing.
+fn read_custom_destinations(path: &Path) -> JumpList {
     let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
+        return JumpList::default();
     };
+    if bytes.len() < 12 {
+        return JumpList::default();
+    }
+
+    if let Some(parsed) = parse_custom_destinations_structured(&bytes)
+        && !parsed.is_empty()
+    {
+        return parsed;
+    }
+
+    JumpList {
+        tasks: read_custom_destinations_fallback(&bytes),
+        ..JumpList::default()
+    }
+}
+
+/// Structured parser for the Windows `.customDestinations-ms` binary format:
+/// 12-byte header followed by `category_count` typed categories (0 = Custom,
+/// 1 = Known, 2 = Tasks), each terminated by `0xBABFFBAB`.
+fn parse_custom_destinations_structured(bytes: &[u8]) -> Option<JumpList> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    let category_count = read_u32_le(bytes, 4)? as usize;
+    if category_count == 0 || category_count > 64 {
+        return None;
+    }
+
+    let mut list = JumpList::default();
+    let mut cursor = 12usize;
+
+    for _ in 0..category_count {
+        let Some(category_type) = read_u32_le(bytes, cursor) else {
+            break;
+        };
+        cursor += 4;
+
+        match category_type {
+            0 => {
+                // Custom category: name_len (u16), UTF-16LE name, item_count (u32), items...
+                let name_len = usize::from(read_u16_le(bytes, cursor)?);
+                cursor += 2;
+                let byte_len = name_len.checked_mul(2)?;
+                let name_end = cursor.checked_add(byte_len)?;
+                if name_end > bytes.len() {
+                    break;
+                }
+                let utf16: Vec<u16> = bytes[cursor..name_end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&chunk| u16::from_le_bytes(chunk))
+                    .collect();
+                let name = String::from_utf16_lossy(&utf16)
+                    .trim_end_matches('\0')
+                    .to_string();
+                cursor = name_end;
+
+                let item_count = read_u32_le(bytes, cursor)? as usize;
+                cursor += 4;
+                if item_count > 512 {
+                    break;
+                }
+
+                let Some((items, next_cursor)) =
+                    read_serialized_shell_links(bytes, cursor, item_count)
+                else {
+                    break;
+                };
+                cursor = next_cursor;
+
+                for item in items {
+                    if !is_valid_local_or_virtual(&item.target) {
+                        continue;
+                    }
+                    match classify_custom_category(&name, &item) {
+                        CustomCategoryKind::Pinned => list.pinned.push(item),
+                        CustomCategoryKind::Recent => list.recent.push(item),
+                        CustomCategoryKind::Tasks => list.tasks.push(item),
+                    }
+                }
+            }
+            1 => {
+                // Known category: known_id (u32: 1=Frequent, 2=Recent).
+                let _known_id = read_u32_le(bytes, cursor)?;
+                cursor += 4;
+            }
+            2 => {
+                // Tasks category: item_count (u32), items...
+                let item_count = read_u32_le(bytes, cursor)? as usize;
+                cursor += 4;
+                if item_count > 512 {
+                    break;
+                }
+                let Some((items, next_cursor)) =
+                    read_serialized_shell_links(bytes, cursor, item_count)
+                else {
+                    break;
+                };
+                cursor = next_cursor;
+
+                for item in items {
+                    if is_valid_local_or_virtual(&item.target) {
+                        list.tasks.push(item);
+                    }
+                }
+            }
+            _ => break,
+        }
+
+        if read_u32_le(bytes, cursor) == Some(CUSTOM_DEST_FOOTER) {
+            cursor += 4;
+        }
+    }
+
+    Some(list)
+}
+
+/// Reads `count` consecutive `[CLSID_ShellLink (16)] [IShellLinkW stream]`
+/// blocks starting at `cursor` and returns the parsed items plus the updated
+/// byte offset.
+fn read_serialized_shell_links(
+    bytes: &[u8],
+    mut cursor: usize,
+    count: usize,
+) -> Option<(Vec<JumpItem>, usize)> {
+    let mut items = Vec::with_capacity(count.min(64));
+    for _ in 0..count {
+        let clsid_end = cursor.checked_add(16)?;
+        if bytes.get(cursor..clsid_end)? != SHELL_LINK_CLSID_BYTES {
+            return None;
+        }
+        cursor = clsid_end;
+        let slice = bytes.get(cursor..)?;
+        // SAFETY: `SHCreateMemStream` copies `slice` into a COM-owned memory stream.
+        let stream = unsafe { SHCreateMemStream(Some(slice)) }?;
+        let (maybe_item, consumed) = load_shell_link_with_size(&stream, None)?;
+        if consumed == 0 {
+            return None;
+        }
+        if let Some(item) = maybe_item
+            && !item.target.is_empty()
+        {
+            items.push(item);
+        }
+        cursor = cursor.checked_add(consumed)?;
+    }
+    Some((items, cursor))
+}
+
+/// Fallback scanner for `.customDestinations-ms` files that extracts serialized
+/// `IShellLinkW` blocks by CLSID signature.
+fn read_custom_destinations_fallback(bytes: &[u8]) -> Vec<JumpItem> {
     if bytes.len() < 48 {
         return Vec::new();
     }
@@ -522,6 +810,7 @@ fn read_custom_destinations(path: &Path) -> Vec<JumpItem> {
         if let Some(stream) = unsafe { SHCreateMemStream(Some(slice)) }
             && let Some(item) = load_shell_link(&stream, None)
             && !item.target.is_empty()
+            && is_valid_local_or_virtual(&item.target)
         {
             tasks.push(item);
         }
@@ -541,14 +830,27 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// Loads an `IShellLinkW` from `stream` via `IPersistStream::Load` and extracts
 /// its metadata into a [`JumpItem`].
 fn load_shell_link(stream: &IStream, fallback_path: Option<&str>) -> Option<JumpItem> {
+    load_shell_link_with_size(stream, fallback_path).and_then(|(item, _)| item)
+}
+
+/// Loads an `IShellLinkW` from `stream`, returning `(maybe_item, bytes_consumed)`.
+/// Returns `Some((None, consumed))` for separators or entries without a target
+/// so callers parsing sequential streams stay aligned.
+fn load_shell_link_with_size(
+    stream: &IStream,
+    fallback_path: Option<&str>,
+) -> Option<(Option<JumpItem>, usize)> {
     // SAFETY: Standard COM instantiation and interface queries on live objects.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let persist: IPersistStream = link.cast().ok()?;
         persist.Load(stream).ok()?;
+        let mut pos = 0u64;
+        stream.Seek(0, STREAM_SEEK_CUR, Some(&raw mut pos)).ok()?;
+        let consumed = usize::try_from(pos).ok()?;
 
         if is_separator(&link) {
-            return None;
+            return Some((None, consumed));
         }
 
         let mut target = read_link_path(&link);
@@ -558,7 +860,7 @@ fn load_shell_link(stream: &IStream, fallback_path: Option<&str>) -> Option<Jump
             target = fallback.to_string();
         }
         if target.is_empty() {
-            return None;
+            return Some((None, consumed));
         }
 
         let args = read_link_string(|buf| link.GetArguments(buf));
@@ -573,12 +875,15 @@ fn load_shell_link(stream: &IStream, fallback_path: Option<&str>) -> Option<Jump
             .or_else(|| title_from_path(&target))
             .unwrap_or_else(|| target.clone());
 
-        Some(JumpItem {
-            title,
-            target,
-            args,
-            working_dir,
-        })
+        Some((
+            Some(JumpItem {
+                title,
+                target,
+                args,
+                working_dir,
+            }),
+            consumed,
+        ))
     }
 }
 
@@ -839,5 +1144,64 @@ mod tests {
         let mut corrupt = build_dest_list(3, &[(1, 100, -1, "a")]);
         corrupt[32 + 128..32 + 130].copy_from_slice(&u16::MAX.to_le_bytes());
         assert!(parse_dest_list(&corrupt).is_empty());
+    }
+
+    #[test]
+    fn candidate_hashes_include_known_aumids_for_excel_and_vscode() {
+        let excel = candidate_hashes(r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE");
+        assert!(excel.contains(&app_id_hash("Microsoft.Office.EXCEL.EXE.15")));
+
+        let vscode =
+            candidate_hashes(r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe");
+        assert!(vscode.contains(&app_id_hash("Microsoft.VisualStudioCode")));
+    }
+
+    #[test]
+    fn classify_custom_category_maps_pinned_recent_and_tasks() {
+        let solution = JumpItem {
+            title: "MyApp.sln".to_string(),
+            target: r"C:\src\MyApp\MyApp.sln".to_string(),
+            args: String::new(),
+            working_dir: String::new(),
+        };
+        let command = JumpItem {
+            title: "New Incognito Window".to_string(),
+            target: r"C:\Program Files\Google\Chrome\Application\chrome.exe".to_string(),
+            args: "--incognito".to_string(),
+            working_dir: String::new(),
+        };
+
+        assert_eq!(
+            classify_custom_category("Pinned", &solution),
+            CustomCategoryKind::Pinned
+        );
+        assert_eq!(
+            classify_custom_category("Fijados", &solution),
+            CustomCategoryKind::Pinned
+        );
+        assert_eq!(
+            classify_custom_category("Recent", &solution),
+            CustomCategoryKind::Recent
+        );
+        assert_eq!(
+            classify_custom_category("Recientes", &solution),
+            CustomCategoryKind::Recent
+        );
+        assert_eq!(
+            classify_custom_category("Projects", &solution),
+            CustomCategoryKind::Recent
+        );
+        assert_eq!(
+            classify_custom_category("Quick Actions", &command),
+            CustomCategoryKind::Tasks
+        );
+    }
+
+    #[test]
+    fn is_valid_local_or_virtual_accepts_unc_uris_and_relative_tasks() {
+        assert!(is_valid_local_or_virtual(r"\\fileserver\share\budget.xlsx"));
+        assert!(is_valid_local_or_virtual("https://example.com"));
+        assert!(is_valid_local_or_virtual("devenv.exe"));
+        assert!(!is_valid_local_or_virtual(""));
     }
 }

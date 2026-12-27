@@ -201,13 +201,23 @@ pub fn live_capsule_size(ctx: &Ctx, now: Instant) -> (f32, f32) {
     (w.clamp(132.0, 380.0), h)
 }
 
+fn controls_width(t: &crate::tokens::Tokens) -> f32 {
+    let btn = button_size(t);
+    let side_btn = (btn * 0.86).round();
+    let inner_gap = 2.0;
+    let cap_pad_x = 4.0;
+    let cap_w = cap_pad_x * 2.0 + side_btn * 2.0 + btn + inner_gap * 2.0;
+    let toggle_gap = (t.spacing.small * 0.75).max(6.0);
+    cap_w + toggle_gap + side_btn
+}
+
 pub fn collapsed_size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     let btn = button_size(t);
     let gap = t.spacing.small * 0.75;
     let wave_w = (btn * 0.55 * 0.16).max(2.0) * 8.2;
     let grip_w = 10.0;
-    let w = t.padding.medium * 2.0 + grip_w + wave_w + btn * 4.0 + gap * 6.0 + 6.0;
+    let w = t.padding.medium * 2.0 + grip_w + gap + wave_w + gap * 1.5 + controls_width(t);
     let h = t.padding.small * 2.0 + btn + 4.0;
     (w.max(190.0), h.max(38.0))
 }
@@ -227,92 +237,130 @@ fn grip(ui: &mut Ui, x: f32, cy: f32) -> f32 {
     step + dot
 }
 
-/// Player controls (previous, play/pause, next) plus the hide/show toggle,
-/// styled with clear fills so they stay noticeable over any background.
+/// Player controls (previous, play/pause, next) inside a subtle rounded
+/// transport capsule, plus a clean collapse/expand toggle beside it.
 fn controls_row(ui: &mut Ui, right_x: f32, cy: f32, collapsed: bool) -> f32 {
     let t = *ui.t;
     let pal = *ui.pal;
     let btn = button_size(&t);
-    let gap = t.spacing.small * 0.7;
-    let sep_gap = gap + 4.0;
-    let total_w = btn * 4.0 + gap * 2.0 + sep_gap;
-    let mut bx = right_x - total_w;
-    let y = cy - btn / 2.0;
-    let icon_sz = (btn * 0.66).max(16.0);
+    let side_btn = (btn * 0.86).round();
+    let inner_gap = 2.0;
+    let cap_pad_x = 4.0;
+    let cap_w = cap_pad_x * 2.0 + side_btn * 2.0 + btn + inner_gap * 2.0;
+    let cap_h = btn + 2.0;
+    let toggle_gap = (t.spacing.small * 0.75).max(6.0);
+    let total_w = controls_width(&t);
+
+    let capsule = Rect::new(right_x - total_w, cy - cap_h / 2.0, cap_w, cap_h);
+    let cap_r = cap_h / 2.0;
+    ui.p.rect(capsule, cap_r, pal.surface_container_high.with_alpha(0.55));
+    ui.p.outline(capsule, cap_r, 1.0, pal.outline_variant.with_alpha(0.28));
+
     let track = ui.state.media.as_ref();
     let playing = track.is_some_and(|m| m.playing);
+    let can_prev = track.is_some_and(|m| m.previous);
+    let can_toggle = track.is_some_and(|m| m.toggle);
+    let can_next = track.is_some_and(|m| m.next);
 
-    let secondary_bg = pal.surface_container_highest.with_alpha(0.92);
-    let disabled_bg = pal.surface_container_high.with_alpha(0.5);
-    let controls = [
-        (
+    let side_icon = (btn * 0.54).max(14.0);
+    let play_icon = (btn * 0.62).max(16.0);
+    let muted_fg = pal.outline.with_alpha(0.55);
+
+    // Previous (frameless ghost icon button).
+    let prev_rect = Rect::new(
+        capsule.x + cap_pad_x,
+        cy - side_btn / 2.0,
+        side_btn,
+        side_btn,
+    );
+    if can_prev {
+        ui.icon_button(
+            prev_rect,
             icons::SKIP_PREVIOUS,
-            Control::Previous,
-            track.is_some_and(|m| m.previous),
-        ),
-        (
-            if playing {
-                icons::PAUSE
-            } else {
-                icons::PLAY_ARROW
-            },
-            Control::PlayPause,
-            track.is_some_and(|m| m.toggle),
-        ),
-        (
-            icons::SKIP_NEXT,
-            Control::Next,
-            track.is_some_and(|m| m.next),
-        ),
-    ];
-
-    for (glyph, control, enabled) in controls {
-        let b = Rect::new(bx, y, btn, btn);
-        let is_play = control == Control::PlayPause;
-        if enabled {
-            let (bg, fg) = if is_play {
-                (Some(pal.primary), pal.on_primary)
-            } else {
-                (Some(secondary_bg), pal.on_surface)
-            };
-            ui.icon_button(b, glyph, icon_sz, 1.0, bg, fg, Action::Media(control));
-        } else {
-            let radius = btn / 2.0;
-            ui.p.rect(b, radius, disabled_bg);
-            let (bcx, bcy) = b.center();
-            ui.p.icon(glyph, bcx, bcy, icon_sz, 1.0, pal.outline);
-        }
-        bx += btn + gap;
+            side_icon,
+            1.0,
+            None,
+            pal.on_surface,
+            Action::Media(Control::Previous),
+        );
+    } else {
+        let (pcx, pcy) = prev_rect.center();
+        ui.p.icon(icons::SKIP_PREVIOUS, pcx, pcy, side_icon, 1.0, muted_fg);
     }
 
-    // Visual divider between playback controls and the hide/show toggle.
-    let sep_x = bx - gap / 2.0 + 1.0;
-    let sep_h = btn * 0.58;
-    ui.p.rect(
-        Rect::new(sep_x, cy - sep_h / 2.0, 1.5, sep_h),
-        0.75,
-        pal.outline.with_alpha(0.5),
-    );
-    bx += sep_gap - gap;
+    // Center Play/Pause (prominent circular accent button with subtle hover glow).
+    let play_rect = Rect::new(prev_rect.right() + inner_gap, cy - btn / 2.0, btn, btn);
+    let play_glyph = if playing {
+        icons::PAUSE
+    } else {
+        icons::PLAY_ARROW
+    };
+    if can_toggle {
+        if ui.hovered(play_rect) {
+            ui.p.glow(play_rect, btn / 2.0, pal.primary.with_alpha(0.42), 6.0);
+        }
+        ui.icon_button(
+            play_rect,
+            play_glyph,
+            play_icon,
+            1.0,
+            Some(pal.primary),
+            pal.on_primary,
+            Action::Media(Control::PlayPause),
+        );
+    } else {
+        ui.p.rect(
+            play_rect,
+            btn / 2.0,
+            pal.surface_container_highest.with_alpha(0.45),
+        );
+        let (pcx, pcy) = play_rect.center();
+        ui.p.icon(play_glyph, pcx, pcy, play_icon, 1.0, muted_fg);
+    }
 
-    let toggle_rect = Rect::new(bx, y, btn, btn);
+    // Next (frameless ghost icon button).
+    let next_rect = Rect::new(
+        play_rect.right() + inner_gap,
+        cy - side_btn / 2.0,
+        side_btn,
+        side_btn,
+    );
+    if can_next {
+        ui.icon_button(
+            next_rect,
+            icons::SKIP_NEXT,
+            side_icon,
+            1.0,
+            None,
+            pal.on_surface,
+            Action::Media(Control::Next),
+        );
+    } else {
+        let (ncx, ncy) = next_rect.center();
+        ui.p.icon(icons::SKIP_NEXT, ncx, ncy, side_icon, 1.0, muted_fg);
+    }
+
+    // Collapse/expand toggle beside the capsule (clean ghost/subtle pill).
+    let toggle_rect = Rect::new(
+        capsule.right() + toggle_gap,
+        cy - side_btn / 2.0,
+        side_btn,
+        side_btn,
+    );
+    let toggle_icon = (btn * 0.56).max(14.0);
     let (toggle_glyph, toggle_bg, toggle_fg) = if collapsed {
         (
             icons::MUSIC_NOTE,
-            Some(pal.primary_container),
-            pal.on_primary_container,
+            Some(pal.primary.with_alpha(0.14)),
+            pal.primary,
         )
     } else {
-        (
-            icons::EXPAND_LESS,
-            Some(pal.secondary_container),
-            pal.on_secondary_container,
-        )
+        (icons::EXPAND_LESS, None, pal.on_surface_variant)
     };
     ui.icon_button(
         toggle_rect,
         toggle_glyph,
-        icon_sz,
+        toggle_icon,
         1.0,
         toggle_bg,
         toggle_fg,

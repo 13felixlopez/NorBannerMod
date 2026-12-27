@@ -2953,6 +2953,22 @@ impl App {
                     Some(Action::OpenFolder(k)) => {
                         return self.folder_menu(i, k, x, y);
                     }
+                    Some(Action::ToggleBluetooth) => {
+                        self.toggle_bluetooth();
+                        return;
+                    }
+                    Some(Action::ToggleWifi) => {
+                        self.toggle_wifi();
+                        return;
+                    }
+                    Some(Action::ToggleBattery) => {
+                        self.toggle_battery();
+                        return;
+                    }
+                    Some(Action::ToggleKeyboard) => {
+                        self.perform(Action::ToggleKeyboard);
+                        return;
+                    }
                     Some(Action::OpenPath(path))
                         if screen.launcher.wanted
                             && self.state.recent_files.iter().any(|f| f.path == path) =>
@@ -3078,25 +3094,63 @@ impl App {
         const JUMPLIST_ITEMS: u32 = 1000;
         const MAX_RECENT_JUMPLIST: usize = 6;
 
-        let mut jl = norbanner_shell::jumplist::for_app(&app_id);
-        let jl_empty = |list: &norbanner_shell::jumplist::JumpList| {
-            list.pinned.is_empty() && list.recent.is_empty() && list.tasks.is_empty()
+        let mut jl_candidates: Vec<String> = Vec::new();
+        let mut push_candidate = |value: String| {
+            if !value.is_empty()
+                && !jl_candidates
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&value))
+            {
+                jl_candidates.push(value);
+            }
         };
-        if jl_empty(&jl)
-            && let Some(exe) = windows.first().and_then(|&hwnd| window_exe_path(hwnd))
-            && !exe.eq_ignore_ascii_case(&app_id)
+        if let Some(aumid) = windows
+            .first()
+            .and_then(|&hwnd| norbanner_shell::jumplist::window_app_id(hwnd))
         {
-            jl = norbanner_shell::jumplist::for_app(&exe);
+            push_candidate(aumid);
         }
-        if jl_empty(&jl)
-            && let Some(pin) = self
-                .pins
-                .iter()
-                .find(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id))
-            && !pin.id.eq_ignore_ascii_case(&app_id)
-        {
-            jl = norbanner_shell::jumplist::for_app(&pin.id);
+        push_candidate(app_id.clone());
+        let exe_path = windows.first().and_then(|&hwnd| window_exe_path(hwnd));
+        if let Some(ref exe) = exe_path {
+            push_candidate(exe.clone());
         }
+        let matched_pin = self
+            .pins
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(&app_id) || p.owns(&app_id));
+        if let Some(pin) = matched_pin {
+            push_candidate(pin.id.clone());
+        }
+        let display_name = self.state.icons.name(&app_id);
+        let exe_stem = exe_path
+            .as_deref()
+            .or(Some(app_id.as_str()))
+            .and_then(|p| Path::new(p).file_stem())
+            .and_then(|s| s.to_str())
+            .map(str::to_string);
+        for app in self.state.apps.iter() {
+            let matches_id = app.id.eq_ignore_ascii_case(&app_id)
+                || matched_pin.is_some_and(|p| app.id.eq_ignore_ascii_case(&p.id));
+            let matches_name = display_name
+                .as_deref()
+                .is_some_and(|name| !name.is_empty() && app.name.eq_ignore_ascii_case(name));
+            let matches_stem = exe_stem.as_deref().is_some_and(|stem| {
+                !stem.is_empty()
+                    && (app.name.eq_ignore_ascii_case(stem)
+                        || Path::new(&app.id)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(stem))
+                        || (stem.eq_ignore_ascii_case("devenv")
+                            && app.id.to_ascii_lowercase().contains("visualstudio.")))
+            });
+            if matches_id || matches_name || matches_stem {
+                push_candidate(app.id.clone());
+            }
+        }
+        let jl_refs: Vec<&str> = jl_candidates.iter().map(String::as_str).collect();
+        let jl = norbanner_shell::jumplist::for_candidates(&jl_refs);
 
         let mut ours: Vec<Entry> = Vec::new();
         let mut jl_items: Vec<norbanner_shell::jumplist::JumpItem> = Vec::new();
@@ -4880,6 +4934,15 @@ impl App {
             }
             Action::ActivateApp { desktop, windows } => self.activate_app(desktop, &windows),
             Action::StepDesktop(delta) => desktops::step(delta),
+            Action::ScrollBarApps(delta) => {
+                for screen in &mut self.screens {
+                    screen.bar_state.app_scroll = screen
+                        .bar_state
+                        .app_scroll
+                        .saturating_add_signed(delta as isize);
+                }
+                self.mark_all_dirty();
+            }
             Action::Media(control) => {
                 if let (Some(watch), Some(track)) = (&self.media, &self.state.media) {
                     watch.send(track, control);
@@ -6105,6 +6168,7 @@ impl App {
                         self.perform(Action::BrightnessStep(m, step))
                     }
                     Some(Action::StepDesktop(_)) => self.perform(Action::StepDesktop(-step)),
+                    Some(Action::ScrollBarApps(_)) => self.perform(Action::ScrollBarApps(-step)),
                     Some(Action::CalendarMonth(_)) => self.perform(Action::CalendarMonth(-step)),
                     Some(Action::LyricsOffset(_)) => self.perform(Action::LyricsOffset(step)),
                     Some(Action::ShelfScroll(_)) => self.perform(Action::ShelfScroll(-step)),
