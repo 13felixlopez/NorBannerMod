@@ -886,6 +886,16 @@ fn clipboard_items(filter: &str, entries: &[ClipboardEntry]) -> Vec<Item> {
             query.is_empty() || fuzzy::score(&query, &fuzzy::fold(&entry.text)).is_some()
         })
         .map(|entry| {
+            if let Some(img) = &entry.image {
+                return Item {
+                    kind: Kind::Run(Action::CopyClipboardImage(img.hash)),
+                    title: entry.text.clone(),
+                    subtitle: format!("{} · {}×{}", word("clip_image"), img.width, img.height),
+                    glyph: icons::IMAGE,
+                    tag: "",
+                    group: 0,
+                };
+            }
             let preview = clipboard_preview(&entry.text, 80);
             let (subtitle, glyph) = match &entry.color_hex {
                 Some(hex) => (format!("{} · {hex}", word("clip_color")), icons::PALETTE),

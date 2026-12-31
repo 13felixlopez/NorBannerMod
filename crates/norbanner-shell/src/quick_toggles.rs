@@ -40,14 +40,19 @@ const AIRPLANE_SUBKEY: PCWSTR =
 const RADIO_MANAGEMENT_KEY: PCWSTR = w!(r"SYSTEM\CurrentControlSet\Control\RadioManagement");
 const AIRPLANE_VALUE: PCWSTR = w!("SystemRadioState");
 const AIRPLANE_SETTINGS_URI: PCWSTR = w!("ms-settings:network-airplanemode");
+const NIGHT_LIGHT_SETTINGS_URI: PCWSTR = w!("ms-settings:nightlight");
 
 /// Minimum length of a Windows 10/11 Night Light CloudStore `Data` blob
 /// containing the timestamp bytes (`10..15`), payload length byte (`18`),
-/// and enabled marker position (`23..25`).
+/// CloudStore header signature (`19..23`), and enabled marker position
+/// (`23..25`).
 const NIGHT_LIGHT_MIN_LEN: usize = 25;
 const NIGHT_LIGHT_TIMESTAMP_START: usize = 10;
 const NIGHT_LIGHT_TIMESTAMP_END: usize = 15;
 const NIGHT_LIGHT_LEN_INDEX: usize = 18;
+const NIGHT_LIGHT_MAGIC_START: usize = 19;
+const NIGHT_LIGHT_MAGIC_END: usize = 23;
+const NIGHT_LIGHT_MAGIC: [u8; 4] = [0x43, 0x42, 0x01, 0x00];
 const NIGHT_LIGHT_MARKER_INDEX: usize = 23;
 const NIGHT_LIGHT_ON_MARKER: [u8; 2] = [0x10, 0x00];
 
@@ -146,12 +151,19 @@ pub fn set_night_light(on: bool) -> bool {
     write_night_light_blob(&updated)
 }
 
+/// Opens the Windows Settings Night Light page via `ShellExecuteW`.
+pub fn open_night_light_settings() {
+    open_settings_uri(NIGHT_LIGHT_SETTINGS_URI);
+}
+
 /// Inspects a Windows Night Light CloudStore `Data` blob and returns whether
 /// Night Light is enabled (`Some(true)`), disabled (`Some(false)`), or
 /// unparseable (`None`).
 #[must_use]
 pub fn is_night_light_blob_on(data: &[u8]) -> Option<bool> {
-    if data.len() < NIGHT_LIGHT_MIN_LEN {
+    if data.len() < NIGHT_LIGHT_MIN_LEN
+        || data[NIGHT_LIGHT_MAGIC_START..NIGHT_LIGHT_MAGIC_END] != NIGHT_LIGHT_MAGIC
+    {
         return None;
     }
     let marker = &data[NIGHT_LIGHT_MARKER_INDEX..NIGHT_LIGHT_MARKER_INDEX + 2];
@@ -278,13 +290,17 @@ pub fn airplane_mode_enabled() -> bool {
 
 /// Opens the Windows Settings Airplane Mode page via `ShellExecuteW`.
 pub fn open_airplane_settings() {
+    open_settings_uri(AIRPLANE_SETTINGS_URI);
+}
+
+fn open_settings_uri(uri: PCWSTR) {
     // SAFETY: All `PCWSTR` arguments are static null-terminated UTF-16 literals
     // that remain valid for the duration of `ShellExecuteW`.
     unsafe {
         let _ = ShellExecuteW(
             None,
             w!("open"),
-            AIRPLANE_SETTINGS_URI,
+            uri,
             PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
@@ -388,5 +404,13 @@ mod tests {
     #[test]
     fn toggle_night_light_blob_returns_none_for_short_buffer() {
         assert_eq!(toggle_night_light_blob(&[0u8; 10], true), None);
+    }
+
+    #[test]
+    fn night_light_blob_rejects_unrecognized_magic_header() {
+        let mut bad = sample_off_blob();
+        bad[NIGHT_LIGHT_MAGIC_START] = 0x00;
+        assert_eq!(is_night_light_blob_on(&bad), None);
+        assert_eq!(toggle_night_light_blob(&bad, true), None);
     }
 }

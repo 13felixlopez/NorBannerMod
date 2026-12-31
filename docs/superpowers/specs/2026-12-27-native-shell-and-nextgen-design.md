@@ -1,7 +1,7 @@
 # Norbanner — Native Windows Parity & Next-Gen Shell Design
 
 **Fecha:** 2026-12-27
-**Estado:** Aprobado para revisión final antes de planificación
+**Estado:** Fase 1 completada (`v0.2.10`–`v0.2.12`); Fase 2 parcialmente implementada (toggles rápidos, Dynamic Island con privacidad/temporizador, Spaces base y Command Hub de texto/ventanas)
 **Alcance:** Fase 1 (Paridad nativa completa en barra, tray, menú de inicio y popouts de estado) + Fase 2 (Toggles rápidos y diferenciadores Next-Gen).
 
 ---
@@ -163,8 +163,8 @@ Una vez completada y validada la Fase 1, la Fase 2 introduce el factor diferenci
 
 ## 5. Criterios de Éxito (Fase 1)
 
-- [ ] Clic derecho en un icono de la barra muestra sus archivos fijados, recientes y tareas de Windows Jump List cuando existen, y abrir cualquiera de ellos lanza el archivo/tarea correctamente.
-- [ ] Clic derecho en cualquier icono de la burbuja de tareas en 2do plano abre su menú nativo en la posición del cursor (o el menú de respaldo de Norbanner si no tiene callback / con `Shift`).
-- [ ] Al presionar la tecla Windows, el usuario puede alternar entre **Más usadas**, **Últimas usadas**, **Fijadas**, **Categorías** y **A–Z**, ver archivos recientes y usar los accesos rápidos inferiores (incluyendo energía).
-- [ ] Hacer clic en **Wi-Fi, Bluetooth, Audio, Micrófono y Batería** abre su popout dedicado funcional, sin bloquear el hilo de renderizado.
-- [ ] `cargo test` y `cargo clippy` pasan sin errores ni warnings nuevos.
+- [x] Clic derecho en un icono de la barra muestra sus archivos fijados, recientes y tareas de Windows Jump List cuando existen, y abrir cualquiera de ellos lanza el archivo/tarea correctamente.
+- [x] Clic derecho en cualquier icono de la burbuja de tareas en 2do plano abre su menú nativo en la posición del cursor (o el menú de respaldo de Norbanner si no tiene callback / con `Shift`).
+- [x] Al presionar la tecla Windows, el usuario puede alternar entre **Más usadas**, **Últimas usadas**, **Fijadas**, **Categorías** y **A–Z**, ver archivos recientes y usar los accesos rápidos inferiores (incluyendo energía).
+- [x] Hacer clic en **Wi-Fi, Bluetooth, Audio, Micrófono y Batería** abre su popout dedicado funcional, sin bloquear el hilo de renderizado.
+- [x] `cargo test` y `cargo clippy` pasan sin errores ni warnings nuevos.

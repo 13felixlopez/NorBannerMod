@@ -216,6 +216,8 @@ enum Work {
     BluetoothDone(String, bool, &'static str),
     Brightness(isize, f32),
     Weather(Result<crate::weather::Report, String>),
+    /// Active camera and microphone usage scanned off the UI thread.
+    Privacy(norbanner_shell::privacy::PrivacyState),
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
@@ -1284,6 +1286,15 @@ pub struct App {
     liquid: bool,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
+    /// Last clipboard sequence number observed via `GetClipboardSequenceNumber`.
+    clipboard_seq: Option<u32>,
+    /// Theme variant before entering a Space, restored when returning to Normal.
+    space_saved_variant: Option<String>,
+    /// Wallpaper path before entering a Space with a custom wallpaper.
+    space_saved_wallpaper: Option<PathBuf>,
+    /// Background worker that scans `ConsentStore` for active camera/mic usage.
+    privacy_tx: Option<Sender<()>>,
+    privacy_pending: bool,
 }
 
 impl App {
@@ -1456,6 +1467,11 @@ impl App {
             wall_reading: None,
             liquid: false,
             music_tick: Instant::now(),
+            clipboard_seq: None,
+            space_saved_variant: None,
+            space_saved_wallpaper: None,
+            privacy_tx: None,
+            privacy_pending: false,
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
                 .ok(),
@@ -1465,6 +1481,10 @@ impl App {
         app.state.started = Some(Instant::now());
         app.state.user_name = norbanner_shell::user::display_name();
         app.refresh_quick_toggles();
+        if app.config.launcher.persist_clipboard {
+            app.state.clipboard_history =
+                norbanner_shell::clipboard::ClipboardHistory::load(&app.clipboard_path(), 25);
+        }
         app.state.icons.start(control);
         app.install_win_events();
         app.configure_hotkeys();
@@ -4326,21 +4346,80 @@ impl App {
         self.state.airplane_mode = norbanner_shell::quick_toggles::airplane_mode_enabled();
     }
 
+    fn clipboard_path(&self) -> PathBuf {
+        self.config_path.with_file_name("clipboard.json")
+    }
+
+    fn persist_clipboard_if_enabled(&self) {
+        if self.config.launcher.persist_clipboard {
+            let _ = self.state.clipboard_history.save(&self.clipboard_path());
+        }
+    }
+
     fn poll_clipboard(&mut self) {
-        if let Some(text) = norbanner_shell::clipboard::read_text() {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()
-                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-            self.state.clipboard_history.push(text, now_ms);
+        let seq = norbanner_shell::clipboard::sequence_number();
+        if seq != 0 && self.clipboard_seq == Some(seq) {
+            return;
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        if norbanner_shell::clipboard::has_text() {
+            if let Some(text) = norbanner_shell::clipboard::read_text() {
+                if self.state.clipboard_history.push(text, now_ms) {
+                    self.persist_clipboard_if_enabled();
+                }
+                if seq != 0 {
+                    self.clipboard_seq = Some(seq);
+                }
+            }
+            return;
+        }
+        if norbanner_shell::clipboard::has_image() {
+            if let Some(image) = norbanner_shell::clipboard::read_image() {
+                self.state.clipboard_history.push_image(image, now_ms);
+                if seq != 0 {
+                    self.clipboard_seq = Some(seq);
+                }
+            }
+            return;
+        }
+        if seq != 0 {
+            self.clipboard_seq = Some(seq);
         }
     }
 
     fn poll_privacy(&mut self) {
-        let privacy = norbanner_shell::privacy::active();
-        if privacy != self.state.privacy {
-            self.state.privacy = privacy;
-            self.mark_all_dirty();
+        if self.privacy_pending {
+            return;
+        }
+        if self.privacy_tx.is_none() {
+            let (tx, rx) = mpsc::channel::<()>();
+            let work_tx = self.work_tx.clone();
+            let control = self.control.0 as isize;
+            if thread::Builder::new()
+                .name("privacy".into())
+                .spawn(move || {
+                    while rx.recv().is_ok() {
+                        let privacy = norbanner_shell::privacy::active();
+                        if work_tx.send(Work::Privacy(privacy)).is_err() {
+                            break;
+                        }
+                        wake(control);
+                    }
+                })
+                .is_ok()
+            {
+                self.privacy_tx = Some(tx);
+            } else {
+                return;
+            }
+        }
+        if let Some(tx) = &self.privacy_tx
+            && tx.send(()).is_ok()
+        {
+            self.privacy_pending = true;
         }
     }
 
@@ -4420,9 +4499,78 @@ impl App {
                 self.state.power_plan = norbanner_shell::power::active_plan();
             }
         }
-        if let Some(variant) = variant {
-            self.save_config(|c| c.theme.variant = variant.to_string());
-            self.recompute_theme();
+        let profile = match mode {
+            SpaceMode::Focus => Some(self.config.spaces.focus.clone()),
+            SpaceMode::Gaming => Some(self.config.spaces.gaming.clone()),
+            SpaceMode::Study => Some(self.config.spaces.study.clone()),
+            SpaceMode::Chill => Some(self.config.spaces.chill.clone()),
+            SpaceMode::Normal => None,
+        };
+        let effective_variant = profile
+            .as_ref()
+            .filter(|p| !p.variant.is_empty())
+            .map(|p| p.variant.as_str())
+            .or(variant);
+
+        if mode == SpaceMode::Normal {
+            if let Some(saved) = self.space_saved_variant.take() {
+                self.save_config(|c| c.theme.variant = saved);
+                self.recompute_theme();
+            }
+            if let Some(saved_wall) = self.space_saved_wallpaper.take() {
+                self.set_wallpaper(saved_wall);
+            }
+        } else {
+            if let Some(variant) = effective_variant {
+                if self.space_saved_variant.is_none() {
+                    self.space_saved_variant = Some(self.config.theme.variant.clone());
+                }
+                self.save_config(|c| c.theme.variant = variant.to_string());
+                self.recompute_theme();
+            }
+            if let Some(profile) = profile {
+                if !profile.wallpaper.is_empty() {
+                    let wall_path = PathBuf::from(&profile.wallpaper);
+                    if wall_path.is_file() {
+                        if self.space_saved_wallpaper.is_none() {
+                            self.space_saved_wallpaper = self
+                                .wallpaper_stamp
+                                .as_ref()
+                                .map(|(p, _)| p.clone())
+                                .or_else(norbanner_shell::wallpaper::current);
+                        }
+                        self.set_wallpaper(wall_path);
+                    }
+                }
+                for token in &profile.apps {
+                    let query = norbanner_core::fuzzy::fold(token);
+                    if query.is_empty() {
+                        continue;
+                    }
+                    let matched = self
+                        .state
+                        .apps
+                        .iter()
+                        .find(|app| app.id.eq_ignore_ascii_case(token))
+                        .or_else(|| {
+                            self.state.apps.iter().find(|app| {
+                                let id_low = app.id.to_lowercase();
+                                let name_fold = norbanner_core::fuzzy::fold(&app.name);
+                                id_low.contains(&query) || name_fold.contains(&query)
+                            })
+                        });
+                    if let Some(app) = matched {
+                        let already_open = self
+                            .state
+                            .windows
+                            .iter()
+                            .any(|w| w.app_id.eq_ignore_ascii_case(&app.id));
+                        if !already_open {
+                            shell_launcher::open_detached(&app.id);
+                        }
+                    }
+                }
+            }
         }
         self.state.active_space = (mode != SpaceMode::Normal).then_some(mode);
         let title = strings::word("space_active_title").replace("{}", strings::word(name_key));
@@ -4786,7 +4934,10 @@ impl App {
                     if !stays
                         && !matches!(
                             action,
-                            Action::CopyText(_) | Action::CopyClipboardEntry(_) | Action::Launch(_)
+                            Action::CopyText(_)
+                                | Action::CopyClipboardEntry(_)
+                                | Action::CopyClipboardImage(_)
+                                | Action::Launch(_)
                         )
                     {
                         self.close_keyboard_drawers();
@@ -5619,6 +5770,10 @@ impl App {
                 if norbanner_shell::quick_toggles::set_night_light(next) {
                     self.state.night_light = Some(next);
                 } else {
+                    norbanner_shell::log::line(
+                        "night light registry blob missing or unrecognized; opening Windows Settings",
+                    );
+                    norbanner_shell::quick_toggles::open_night_light_settings();
                     self.state.night_light = norbanner_shell::quick_toggles::night_light_enabled();
                 }
                 self.mark_all_dirty();
@@ -5640,11 +5795,38 @@ impl App {
             Action::SetSpace(mode) => self.apply_space(mode),
             Action::CopyClipboardEntry(text) => {
                 if norbanner_shell::clipboard::write_text(&text) {
+                    let seq = norbanner_shell::clipboard::sequence_number();
+                    if seq != 0 {
+                        self.clipboard_seq = Some(seq);
+                    }
                     let now_ms = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .ok()
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-                    self.state.clipboard_history.push(text, now_ms);
+                    if self.state.clipboard_history.push(text, now_ms) {
+                        self.persist_clipboard_if_enabled();
+                    }
+                    self.tell(
+                        crate::modules::notice::Kind::Done,
+                        strings::word("clip_copied"),
+                        "",
+                    );
+                }
+                self.close_keyboard_drawers();
+            }
+            Action::CopyClipboardImage(hash) => {
+                let bytes = self
+                    .state
+                    .clipboard_history
+                    .image_by_hash(hash)
+                    .map(|img| img.dib_bytes.clone());
+                if let Some(dib_bytes) = bytes
+                    && norbanner_shell::clipboard::write_image(&dib_bytes)
+                {
+                    let seq = norbanner_shell::clipboard::sequence_number();
+                    if seq != 0 {
+                        self.clipboard_seq = Some(seq);
+                    }
                     self.tell(
                         crate::modules::notice::Kind::Done,
                         strings::word("clip_copied"),
@@ -7137,6 +7319,13 @@ impl App {
                         }
                     }
                     self.mark_all_dirty();
+                }
+                Work::Privacy(privacy) => {
+                    self.privacy_pending = false;
+                    if privacy != self.state.privacy {
+                        self.state.privacy = privacy;
+                        self.mark_all_dirty();
+                    }
                 }
             }
         }

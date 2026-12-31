@@ -74,23 +74,22 @@ liquid.
 |---|---|---|
 | `modules/drawers` (frame + blob surface) | `screen.rs`, `render/blob.hlsl`, `norbanner_core::sdf` | ✅ |
 | Exclusive zones | `apps/shell/src/exclusive.rs`: four hidden AppBars per monitor (Explorer then fits windows, desktop icons and its panels inside the frame) | ✅ |
-| `modules/bar`: logo, workspaces, active window, tray, clock, status icons, power | `modules/bar.rs` | ✅ (tray opens Windows' hidden-icons flyout) |
+| `modules/bar`: logo, workspaces, active window, tray, clock, status icons, power | `modules/bar.rs` + `tray_host.rs` + `norbanner_shell::jumplist` | ✅ (native Jump Lists, scrollable apps, native tray menus) |
 | Hyprland workspaces | Windows virtual desktops (registry + `IVirtualDesktopManager`, switching via Ctrl+Win+←/→) | ✅ |
-| `modules/dashboard` Dash tab (user, date/time, calendar, resources, media) | `modules/dashboard.rs` | ✅ |
-| Dashboard Media and Performance tabs | — | Phase 2 |
+| `modules/dashboard` Dash, Media and Performance tabs (user, date/time, calendar, resources, media) | `modules/dashboard.rs` | ✅ |
 | Weather tab (dashboard) and bar item: conditions, details, hourly strip, 7-day forecast, auto location | `apps/shell/src/modules/weather.rs` + `apps/shell/src/weather.rs` | ✅ |
-| `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants) | `modules/launcher.rs` (Start menu apps via `shell:AppsFolder`) | ✅ |
-| `modules/session` (control centre) | `modules/session.rs` + `norbanner_shell::session` | ✅ |
-| `modules/osd` (volume, brightness) | `modules/osd.rs` (brightness via DDC/CI on external monitors) | ✅ |
+| `modules/launcher` (apps, `>` actions, calculator, wallpapers, scheme variants, Command Hub) | `modules/launcher.rs` (Start menu apps, views, recent files, clipboard history, open windows) | ✅ |
+| `modules/session` (control centre) | `modules/session.rs` + `norbanner_shell::session` + `norbanner_shell::quick_toggles` | ✅ |
+| `modules/osd` (volume, brightness, per-app mixer) | `modules/osd.rs` + `modules/mixer.rs` (brightness via DDC/CI on external monitors) | ✅ |
 | `services/Colours` (Material You from the wallpaper) | `norbanner-theme` + `norbanner_shell::wallpaper` | ✅ |
 | IPC (`caelestia shell …`) | `norbanner shell …` over `WM_COPYDATA` | ✅ |
 | Config `~/.config/caelestia/shell.json`, live reload | `%APPDATA%\Norbanner\shell.json`, live reload | ✅ |
-| `modules/nexus` (settings) | `apps/settings` (Tauri) | ✅ first version |
-| Bar popouts (network, Bluetooth, battery, tray menus, window preview) | `modules/wifi.rs`, `modules/bluetooth.rs`, `modules/battery.rs` | ✅ network/Bluetooth/battery |
+| `modules/nexus` (settings) | `apps/settings` (Tauri v2 + React, 8 languages) | ✅ |
+| Bar popouts (network, Bluetooth, battery, audio/mic mixer, tray menus, window preview) | `modules/wifi.rs`, `modules/bluetooth.rs`, `modules/battery.rs`, `modules/mixer.rs`, `modules/tray.rs` | ✅ |
 | `modules/notifications`, `modules/sidebar` | Needs `UserNotificationListener` (requires package identity) | Phase 3 |
-| `modules/utilities` (toggles, recording, idle inhibit) | — | Phase 3 |
+| `modules/utilities` (toggles, idle inhibit, recording) | `norbanner_shell::quick_toggles` (Caffeine, DND, Night Light, Airplane settings) | Partial (recording pending) |
 | `modules/lock` | Windows owns the lock screen; Norbanner uses `LockWorkStation` | Not planned |
-| `modules/background` (desktop clock, visualiser) | Needs a window behind desktop icons (WorkerW) | Phase 3 |
+| `modules/background` (desktop clock, widgets, visualiser, lyrics island) | `desktop.rs` + `modules/widgets.rs` + `modules/lyrics.rs` + `norbanner_shell::spectrum` | ✅ |
 | `modules/areapicker` (screenshots) | — | Phase 3 |
 
 ## Configuration

@@ -2534,6 +2534,7 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("clip_color", ["Color", "Color", "Couleur", "Cor"]),
+    ("clip_image", ["Image", "Imagen", "Image", "Imagem"]),
     (
         "clip_copied",
         [

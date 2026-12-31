@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LauncherView, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ColourInput, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -15,6 +15,8 @@ import { AnimatedWallpaper, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
 import { DesktopThemes } from "./DesktopThemes";
+import { LauncherCategories } from "./LauncherCategories";
+import { SpaceProfiles } from "./SpaceProfiles";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
 import { startLens, type Lens, type Look } from "./lens";
@@ -382,10 +384,11 @@ export function App() {
     saveQueue.current = saveQueue.current.then(async () => {
       try {
         const defaults = await defaultConfig();
-        // A patch merges: shortcuts go only if each is emptied.
+        // A patch merges: shortcuts and custom categories go only if each is emptied.
         const { launcher } = await loadConfig();
         const shortcuts = Object.fromEntries(Object.keys(launcher.shortcuts ?? {}).map((id) => [id, ""]));
-        const saved = await saveConfig({ ...defaults, launcher: { ...defaults.launcher, shortcuts } } as Patch<Config>);
+        const customCategories = Object.fromEntries(Object.keys(launcher.customCategories ?? {}).map((name) => [name, [] as string[]]));
+        const saved = await saveConfig({ ...defaults, launcher: { ...defaults.launcher, shortcuts, customCategories } } as Patch<Config>);
         setConfigState(saved);
         setError(null);
       } catch (e) {
@@ -445,6 +448,10 @@ export function App() {
     { section: "panels", label: t.mediaStyle, target: "music", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
+    { section: "panels", label: t.launcherDefaultView, hint: t.launcherDefaultViewHint, target: "launcher", keywords: "launcher default view vista inicial mas usadas recientes fijadas categorias" },
+    { section: "panels", label: t.launcherCustomCategories, hint: t.launcherCustomCategoriesHint, target: "launcher", keywords: "launcher custom categories categorias personalizadas grupos apps" },
+    { section: "panels", label: t.launcherPersistClipboard, hint: t.launcherPersistClipboardHint, target: "launcher", keywords: "clipboard portapapeles history historial guardar persist" },
+    { section: "panels", label: t.spaces, hint: t.spacesHint, target: "spaces", keywords: "spaces perfiles modos focus gaming study chill wallpaper apps" },
     { section: "wallpaper", label: t.galleryStyle, target: "wallpaper-gallery", keywords: "gallery style estilo galeria" },
     { section: "panels", label: t.calculator, target: "launcher", keywords: "calculator calculadora" },
     { section: "wallpaper", label: t.galleryAnimation, target: "wallpaper-gallery", keywords: "gallery wallpaper animation galeria animacion" },
@@ -1036,6 +1043,28 @@ export function App() {
           <Toggle label={t.calculator} checked={config.launcher.enableCalculator}
             onChange={(enableCalculator) => change({ launcher: { enableCalculator } })} />
         </Row>
+        <Row label={t.launcherDefaultView} hint={t.launcherDefaultViewHint}>
+          <Select label={t.launcherDefaultView} value={config.launcher.defaultView ?? "mostUsed"}
+            options={[
+              { value: "mostUsed", label: t.launcherViewMostUsed },
+              { value: "recent", label: t.launcherViewRecent },
+              { value: "pinned", label: t.launcherViewPinned },
+              { value: "categories", label: t.launcherViewCategories },
+              { value: "list", label: t.launcherViewList },
+            ]}
+            onChange={(defaultView) => change({ launcher: { defaultView: defaultView as LauncherView } })} />
+        </Row>
+        <Row label={t.launcherPersistClipboard} hint={t.launcherPersistClipboardHint}>
+          <Toggle label={t.launcherPersistClipboard} checked={config.launcher.persistClipboard ?? false}
+            onChange={(persistClipboard) => change({ launcher: { persistClipboard } })} />
+        </Row>
+        <Row label={t.launcherCustomCategories} hint={t.launcherCustomCategoriesHint} stacked>
+          <LauncherCategories t={t} categories={config.launcher.customCategories ?? {}}
+            onChange={(customCategories) => change({ launcher: { customCategories } })} />
+        </Row>
+      </Card>
+      <Card id="spaces" title={t.spaces} hint={t.spacesHint}>
+        <SpaceProfiles t={t} config={config} change={change} />
       </Card>
     </>,
     sound: <>

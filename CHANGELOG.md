@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.13]
+
+### English
+
+- **Lock-free clipboard polling & image history (`CF_DIB`)**: `poll_clipboard` now checks `GetClipboardSequenceNumber` and `IsClipboardFormatAvailable` before opening the clipboard (eliminating contention with Excel, Visual Studio, and RDP), captures bitmap images in `>clip` with lossless re-copy, and adds an opt-in *Remember clipboard history* toggle in Settings (`%APPDATA%\Norbanner\clipboard.json`).
+- **Configurable Smart Spaces & theme restoration**: Spaces (*Focus, Gaming, Study, Chill*) now support custom theme variants, wallpapers (restored automatically on returning to Normal), and auto-launched apps via `shell.json` and the new *Smart Spaces* card in Settings. Returning to Normal also restores the user's original theme variant.
+- **Launcher Settings parity**: exposed *Default view* (`launcher.defaultView`) and *Custom categories* (`launcher.customCategories`) in *Settings → Panels → Launcher* across all 8 languages.
+- **Background privacy polling & safer Night Light toggle**: moved `ConsentStore` camera/microphone registry scanning off the UI thread onto a dedicated background worker, validated the Windows CloudStore header magic before mutating Night Light, and fall back to Windows Night Light settings when the key is missing or unrecognized.
+- **NorBannerMod fork branding & docs**: updated assembly identity and HTTP `User-Agent` strings to `13felixlopez/NorBannerMod` and synchronized architecture and Phase 1 documentation.
+
+### Español
+
+- **Portapapeles sin contención, soporte de imágenes (`CF_DIB`) y persistencia opcional**: `poll_clipboard` ahora verifica `GetClipboardSequenceNumber` e `IsClipboardFormatAvailable` antes de abrir el portapapeles (evitando conflictos con Excel, Visual Studio o RDP), captura imágenes en `>clip` con copia sin pérdida y añade el interruptor opcional *Recordar historial del portapapeles* en Configuración (`%APPDATA%\Norbanner\clipboard.json`).
+- **Spaces configurables y restauración de tema/fondo**: los Spaces (*Enfoque, Gaming, Estudio, Relajado*) ahora permiten personalizar variante de tema, fondo de pantalla (que se restaura al volver a Normal) y apps a abrir automáticamente desde `shell.json` y la nueva tarjeta *Spaces inteligentes* en Configuración. Volver a Normal también restaura la variante de tema original.
+- **Paridad de configuración del Lanzador**: expuestos *Vista inicial* (`launcher.defaultView`) y *Categorías personalizadas* (`launcher.customCategories`) en *Configuración → Paneles → Lanzador* en los 8 idiomas.
+- **Escaneo de privacidad en segundo plano y Luz Nocturna más segura**: la lectura del registro de cámara/micrófono (`ConsentStore`) ahora corre en un hilo dedicado fuera de la UI; Luz Nocturna valida la firma del blob de CloudStore antes de editarlo y abre Configuración de Windows como respaldo si la clave no existe o cambió.
+- **Consistencia del fork NorBannerMod y documentación**: actualizados el manifiesto y los `User-Agent` HTTP a `13felixlopez/NorBannerMod` y sincronizada la documentación de arquitectura y Fase 1.
+
 ## [0.2.12]
 
 ### English

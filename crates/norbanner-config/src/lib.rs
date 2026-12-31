@@ -433,6 +433,9 @@ section!(
         /// ids or name tokens.
         #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
         custom_categories: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new(),
+        /// Whether clipboard text history is persisted across restarts in
+        /// `%APPDATA%\Norbanner\clipboard.json` (off by default for privacy).
+        persist_clipboard: bool = false,
     }
 );
 
@@ -912,6 +915,47 @@ impl Desktop {
     }
 }
 
+/// Custom overrides for a Smart Space preset (`focus`, `gaming`, `study`,
+/// `chill`), stored under `spaces` in `shell.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SpaceProfile {
+    /// Optional Material You scheme variant (empty keeps the preset default).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub variant: String,
+    /// Optional wallpaper path applied when entering this Space.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub wallpaper: String,
+    /// Optional app names or IDs launched when entering this Space.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+}
+
+impl SpaceProfile {
+    fn sanitized(self) -> Self {
+        Self {
+            variant: self.variant.trim().to_string(),
+            wallpaper: self.wallpaper.trim().to_string(),
+            apps: self
+                .apps
+                .into_iter()
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect(),
+        }
+    }
+}
+
+section!(
+    /// Smart Space overrides (wallpaper, theme variant and apps to launch).
+    Spaces {
+        focus: SpaceProfile = SpaceProfile::default(),
+        gaming: SpaceProfile = SpaceProfile::default(),
+        study: SpaceProfile = SpaceProfile::default(),
+        chill: SpaceProfile = SpaceProfile::default(),
+    }
+);
+
 section!(
     /// The whole configuration.
     Config {
@@ -925,6 +969,7 @@ section!(
         launcher: Launcher = Launcher::default(),
         osd: Osd = Osd::default(),
         session: Session = Session::default(),
+        spaces: Spaces = Spaces::default(),
         services: Services = Services::default(),
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
@@ -1034,6 +1079,29 @@ impl Config {
             .map(|(id, keys)| (id.trim().to_lowercase(), keys.trim().to_lowercase()))
             .filter(|(id, keys)| !id.is_empty() && !keys.is_empty())
             .collect();
+        if !matches!(
+            self.launcher.default_view.as_str(),
+            "mostUsed" | "recent" | "pinned" | "categories" | "list"
+        ) {
+            self.launcher.default_view = "mostUsed".into();
+        }
+        // Settings clears a custom category by leaving its pattern list empty.
+        self.launcher.custom_categories = std::mem::take(&mut self.launcher.custom_categories)
+            .into_iter()
+            .filter_map(|(name, patterns)| {
+                let name = name.trim().to_string();
+                let patterns: Vec<String> = patterns
+                    .into_iter()
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                (!name.is_empty() && !patterns.is_empty()).then_some((name, patterns))
+            })
+            .collect();
+        self.spaces.focus = std::mem::take(&mut self.spaces.focus).sanitized();
+        self.spaces.gaming = std::mem::take(&mut self.spaces.gaming).sanitized();
+        self.spaces.study = std::mem::take(&mut self.spaces.study).sanitized();
+        self.spaces.chill = std::mem::take(&mut self.spaces.chill).sanitized();
         // Version 4: the control centre, beside the user's picture, took over
         // what the status icons did: only the battery stays in the bar (and
         // the keyboard's language, which is more than an icon).
@@ -1310,6 +1378,55 @@ mod tests {
         let shortcuts = config.sanitized().launcher.shortcuts;
         assert_eq!(shortcuts.len(), 1);
         assert_eq!(shortcuts["wallpaper"], "ctrl+shift+w");
+    }
+
+    #[test]
+    fn launcher_default_view_and_custom_categories_are_sanitized() {
+        let mut config = Config::default();
+        config.launcher.default_view = "invalid".into();
+        config.launcher.custom_categories.insert(
+            "  Dev  ".into(),
+            vec!["  code ".into(), "   ".into(), "wt".into()],
+        );
+        config
+            .launcher
+            .custom_categories
+            .insert("Empty".into(), vec![]);
+        config
+            .launcher
+            .custom_categories
+            .insert("   ".into(), vec!["chrome".into()]);
+
+        let clean = config.sanitized().launcher;
+        assert_eq!(clean.default_view, "mostUsed");
+        assert_eq!(clean.custom_categories.len(), 1);
+        assert_eq!(
+            clean.custom_categories["Dev"],
+            vec!["code".to_string(), "wt".to_string()]
+        );
+    }
+
+    #[test]
+    fn space_profiles_and_clipboard_persistence_sanitize_and_round_trip() -> Result<(), ConfigError>
+    {
+        let mut config = Config::default();
+        config.launcher.persist_clipboard = true;
+        config.spaces.focus = SpaceProfile {
+            variant: "  vibrant ".into(),
+            wallpaper: " C:\\wall.jpg ".into(),
+            apps: vec![" code ".into(), "  ".into(), "wt".into()],
+        };
+        let clean = config.sanitized();
+        assert!(clean.launcher.persist_clipboard);
+        assert_eq!(clean.spaces.focus.variant, "vibrant");
+        assert_eq!(clean.spaces.focus.wallpaper, "C:\\wall.jpg");
+        assert_eq!(clean.spaces.focus.apps, vec!["code", "wt"]);
+
+        let json = serde_json::to_string(&clean)?;
+        let decoded: Config = serde_json::from_str(&json)?;
+        assert_eq!(decoded.spaces.focus, clean.spaces.focus);
+        assert!(decoded.launcher.persist_clipboard);
+        Ok(())
     }
 
     #[test]

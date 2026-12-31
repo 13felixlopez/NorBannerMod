@@ -223,6 +223,8 @@ pub enum Action {
     SetSpace(SpaceMode),
     /// Copies an entry from clipboard history back to the Windows clipboard.
     CopyClipboardEntry(String),
+    /// Copies a stored image entry (by content hash) from clipboard history.
+    CopyClipboardImage(u64),
 }
 
 /// What can be done to the desktop's widgets.

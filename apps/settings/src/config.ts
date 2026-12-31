@@ -11,6 +11,8 @@ export type VariantId = typeof VARIANTS[number];
 
 export const LYRICS_ANIMATIONS = ["beautiful", "sweep", "word", "line", "fade"] as const;
 export type LyricsAnimation = typeof LYRICS_ANIMATIONS[number];
+export const LAUNCHER_VIEWS = ["mostUsed", "recent", "pinned", "categories", "list"] as const;
+export type LauncherView = typeof LAUNCHER_VIEWS[number];
 
 export interface Entry { id: string; enabled: boolean }
 export const HOVER_EFFECTS = ["lift", "glow", "tile", "none"] as const;
@@ -26,6 +28,12 @@ export interface DeskWidget {
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
   name: string; widgets: DeskWidget[]; arrange: "free" | "categories"; hoverEffect: HoverEffect;
+}
+/** Custom overrides for a Smart Space preset. */
+export interface SpaceProfile {
+  variant?: string;
+  wallpaper?: string;
+  apps?: string[];
 }
 export interface Scale { scale: number }
 
@@ -106,6 +114,12 @@ export interface Config {
     shortcuts?: Record<string, string>;
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
+    /** Default home view when opening the launcher. */
+    defaultView?: LauncherView;
+    /** Custom app categories shown in the launcher: category name to app ids or name tokens. */
+    customCategories?: Record<string, string[]>;
+    /** Whether clipboard text history persists across restarts. */
+    persistClipboard?: boolean;
   };
   osd: {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
@@ -115,6 +129,12 @@ export interface Config {
     position?: "top" | "center" | "bottom";
   };
   session: { enabled: boolean; dragThreshold: number; hotkey: string };
+  spaces?: {
+    focus?: SpaceProfile;
+    gaming?: SpaceProfile;
+    study?: SpaceProfile;
+    chill?: SpaceProfile;
+  };
   services: {
     useTwelveHourClock: boolean; maxVolume: number; audioIncrement: number;
     brightnessIncrement: number; weatherLocation: string; useFahrenheit: boolean;

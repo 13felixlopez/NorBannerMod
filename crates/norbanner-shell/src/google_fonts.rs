@@ -31,7 +31,7 @@ use windows::{
 };
 
 /// A user agent Google answers with TrueType files (what GDI installs).
-const AGENT: PCWSTR = w!("Norbanner (https://github.com/NobodyNot543/Norbanner)");
+const AGENT: PCWSTR = w!("NorBannerMod (https://github.com/13felixlopez/NorBannerMod)");
 /// The catalogue is about 3 MB; a font file rarely passes a few MB.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// How long the saved catalogue is used before it is fetched again.
